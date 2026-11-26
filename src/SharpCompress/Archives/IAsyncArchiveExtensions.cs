@@ -24,12 +24,16 @@ public static class IAsyncArchiveExtensions
             CancellationToken cancellationToken = default
         )
         {
+            options ??= new ExtractionOptions();
+            var budget = ExtractionBudget.Create(options);
             if (
                 await archive.IsSolidAsync().ConfigureAwait(false)
                 || archive.Type == ArchiveType.SevenZip
             )
             {
-                var totalBytes = await archive.TotalUncompressedSizeAsync().ConfigureAwait(false);
+                var totalBytes = progress is not null
+                    ? await archive.TotalUncompressedSizeAsync().ConfigureAwait(false)
+                    : 0L;
                 var bytesRead = 0L;
                 await using var reader = await archive
                     .ExtractAllEntriesAsync()
@@ -42,19 +46,22 @@ public static class IAsyncArchiveExtensions
                         .WriteEntryToDirectoryAsync(
                             destinationDirectory,
                             options,
+                            budget,
                             cancellationToken
                         )
                         .ConfigureAwait(false);
 
-                    if (reader.Entry.IsDirectory)
+                    if (progress is not null && !reader.Entry.IsDirectory)
                     {
-                        continue;
+                        bytesRead += reader.Entry.Size;
+                        progress.Report(
+                            new ProgressReport(
+                                reader.Entry.Key ?? string.Empty,
+                                bytesRead,
+                                totalBytes
+                            )
+                        );
                     }
-
-                    bytesRead += reader.Entry.Size;
-                    progress?.Report(
-                        new ProgressReport(reader.Entry.Key ?? string.Empty, bytesRead, totalBytes)
-                    );
                 }
             }
             else
@@ -64,6 +71,7 @@ public static class IAsyncArchiveExtensions
                         destinationDirectory,
                         options,
                         progress,
+                        budget,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -72,17 +80,19 @@ public static class IAsyncArchiveExtensions
 
         private async ValueTask WriteToDirectoryAsyncInternal(
             string destinationDirectory,
-            ExtractionOptions? options,
+            ExtractionOptions options,
             IProgress<ProgressReport>? progress,
+            ExtractionBudget? budget,
             CancellationToken cancellationToken
         )
         {
-            options ??= new ExtractionOptions();
             var fullDestinationDirectoryPath = DirectoryManagement.GetFullDestinationDirectoryPath(
                 destinationDirectory
             );
 
-            var totalBytes = await archive.TotalUncompressedSizeAsync().ConfigureAwait(false);
+            var totalBytes = progress is not null
+                ? await archive.TotalUncompressedSizeAsync().ConfigureAwait(false)
+                : 0L;
             var bytesRead = 0L;
 
             await foreach (
@@ -111,15 +121,20 @@ public static class IAsyncArchiveExtensions
                         fullDestinationDirectoryPath,
                         options,
                         async (path, ct) =>
-                            await entry.WriteToFileAsync(path, options, ct).ConfigureAwait(false),
+                            await entry
+                                .WriteToFileAsync(path, options, budget, ct)
+                                .ConfigureAwait(false),
                         cancellationToken
                     )
                     .ConfigureAwait(false);
 
-                bytesRead += entry.Size;
-                progress?.Report(
-                    new ProgressReport(entry.Key ?? string.Empty, bytesRead, totalBytes)
-                );
+                if (progress is not null)
+                {
+                    bytesRead += entry.Size;
+                    progress.Report(
+                        new ProgressReport(entry.Key ?? string.Empty, bytesRead, totalBytes)
+                    );
+                }
             }
         }
     }

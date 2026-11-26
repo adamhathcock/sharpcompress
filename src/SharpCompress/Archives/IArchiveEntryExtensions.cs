@@ -30,13 +30,21 @@ public static class IArchiveEntryExtensions
             Stream streamToWriteTo,
             ExtractionOptions options,
             IProgress<ProgressReport>? progress = null
-        ) => archiveEntry.WriteTo(streamToWriteTo, options.BufferSize, options, progress);
+        ) =>
+            archiveEntry.WriteTo(
+                streamToWriteTo,
+                options.BufferSize,
+                options,
+                progress,
+                ExtractionBudget.Create(options)
+            );
 
         private void WriteTo(
             Stream streamToWriteTo,
             int? bufferSize,
             ExtractionOptions? options = null,
-            IProgress<ProgressReport>? progress = null
+            IProgress<ProgressReport>? progress = null,
+            ExtractionBudget? budget = null
         )
         {
             if (archiveEntry.IsDirectory)
@@ -49,7 +57,14 @@ public static class IArchiveEntryExtensions
                 ? entryStream
                 : IEntryExtensions.WrapWithChecksumValidation(archiveEntry, entryStream, options);
             var sourceStream = WrapWithProgress(checkedStream, archiveEntry, progress);
-            sourceStream.CopyTo(streamToWriteTo, bufferSize ?? Constants.BufferSize);
+            if (budget is null)
+            {
+                sourceStream.CopyTo(streamToWriteTo, bufferSize ?? Constants.BufferSize);
+            }
+            else
+            {
+                budget.CopyTo(sourceStream, streamToWriteTo, bufferSize ?? Constants.BufferSize);
+            }
         }
 
         /// <summary>
@@ -91,6 +106,7 @@ public static class IArchiveEntryExtensions
                     options.BufferSize,
                     options,
                     progress,
+                    ExtractionBudget.Create(options),
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -100,6 +116,7 @@ public static class IArchiveEntryExtensions
             int? bufferSize,
             ExtractionOptions? options = null,
             IProgress<ProgressReport>? progress = null,
+            ExtractionBudget? budget = null,
             CancellationToken cancellationToken = default
         )
         {
@@ -121,9 +138,28 @@ public static class IArchiveEntryExtensions
                 ? entryStream
                 : IEntryExtensions.WrapWithChecksumValidation(archiveEntry, entryStream, options);
             var sourceStream = WrapWithProgress(checkedStream, archiveEntry, progress);
-            await sourceStream
-                .CopyToAsync(streamToWriteTo, bufferSize ?? Constants.BufferSize, cancellationToken)
-                .ConfigureAwait(false);
+            if (budget is null)
+            {
+                await sourceStream
+                    .CopyToAsync(
+                        streamToWriteTo,
+                        bufferSize ?? Constants.BufferSize,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await budget
+                    .CopyToAsync(
+                        sourceStream,
+                        streamToWriteTo,
+                        bufferSize ?? Constants.BufferSize,
+                        abort: null,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
         }
     }
 
@@ -198,7 +234,14 @@ public static class IArchiveEntryExtensions
         /// <summary>
         /// Extract to specific file
         /// </summary>
-        public void WriteToFile(string destinationFileName, ExtractionOptions? options = null)
+        public void WriteToFile(string destinationFileName, ExtractionOptions? options = null) =>
+            entry.WriteToFile(destinationFileName, options, ExtractionBudget.Create(options));
+
+        internal void WriteToFile(
+            string destinationFileName,
+            ExtractionOptions? options,
+            ExtractionBudget? budget
+        )
         {
             options ??= new ExtractionOptions();
             entry.WriteEntryToFile(
@@ -207,7 +250,7 @@ public static class IArchiveEntryExtensions
                 (x, fm) =>
                 {
                     using var fs = File.Open(x, fm);
-                    entry.WriteTo(fs, options?.BufferSize ?? Constants.BufferSize, options, null);
+                    entry.WriteTo(fs, options.BufferSize, options, budget: budget);
                 }
             );
         }
@@ -215,10 +258,23 @@ public static class IArchiveEntryExtensions
         /// <summary>
         /// Extract to specific file asynchronously
         /// </summary>
-        public async ValueTask WriteToFileAsync(
+        public ValueTask WriteToFileAsync(
             string destinationFileName,
             ExtractionOptions? options = null,
             CancellationToken cancellationToken = default
+        ) =>
+            entry.WriteToFileAsync(
+                destinationFileName,
+                options,
+                ExtractionBudget.Create(options),
+                cancellationToken
+            );
+
+        internal async ValueTask WriteToFileAsync(
+            string destinationFileName,
+            ExtractionOptions? options,
+            ExtractionBudget? budget,
+            CancellationToken cancellationToken
         )
         {
             options ??= new ExtractionOptions();
@@ -230,7 +286,13 @@ public static class IArchiveEntryExtensions
                     {
                         using var fs = File.Open(x, fm);
                         await entry
-                            .WriteToAsync(fs, options.BufferSize, options, null, ct)
+                            .WriteToAsync(
+                                fs,
+                                options.BufferSize,
+                                options,
+                                budget: budget,
+                                cancellationToken: ct
+                            )
                             .ConfigureAwait(false);
                     },
                     cancellationToken

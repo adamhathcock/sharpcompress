@@ -44,6 +44,18 @@ public sealed record ExtractionOptions : IExtractionOptions
     public int BufferSize { get; set; } = Constants.BufferSize;
 
     /// <summary>
+    /// Maximum number of bytes written for an individual entry. Null (the default) means
+    /// unlimited. Zero allows empty entries but no payload bytes.
+    /// </summary>
+    public long? MaxEntryBytes { get; set; }
+
+    /// <summary>
+    /// Maximum number of bytes written across all entries in one extraction operation.
+    /// Null (the default) means unlimited. Separate extraction calls have separate budgets.
+    /// </summary>
+    public long? MaxTotalBytes { get; set; }
+
+    /// <summary>
     /// Validate archive entry checksums during extraction when checksum metadata is available.
     /// </summary>
     /// <remarks>
