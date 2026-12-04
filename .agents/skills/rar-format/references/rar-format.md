@@ -103,7 +103,11 @@ RAR signatures:
 | RAR4 marker | `52 61 72 21 1a 07 00` | Supported read path |
 | RAR5 marker | `52 61 72 21 1a 07 01 00` | Supported read path |
 
-RAR archives can be preceded by a self-extracting module. `MarkHeader.Read` scans for the marker when `ReaderOptions.LookForHeader` is enabled. SharpCompress uses a maximum SFX scan size from the UnRAR implementation notes.
+RAR archives can be preceded by a self-extracting module (SFX). The [RARLAB format note](https://www.rarlab.com/technote.htm) leaves the prefix size and contents unspecified and records a 1 MiB implementation assumption at the time of writing. The UnRAR 5.5.8 source in `reference/unrar/rardefs.hpp` defines `MAXSFXSIZE` as `0x200000` (2 MiB); [UnRAR 7.3.2](https://www.rarlab.com/rar/unrarsrc-7.3.2.tar.gz) raises it to `0x400000` (4 MiB) and scans in overlapping chunks in `archive.cpp`. The 2 MiB limit on the size of a RAR5 block header is a separate constraint.
+
+[SharpCompress #1516](https://github.com/adamhathcock/sharpcompress/issues/1516) raised `ReaderOptions.LookForHeader` from `0x80000 - 16` to an inclusive 4 MiB marker offset. `MarkHeader.Read` and `ReadAsync` serve detection (`RarArchive.IsRarFile` / `IsRarFileAsync`) as well as archive and reader header enumeration. They stop at the first supported marker. The marker itself has no checksum: validating a candidate means checking a following header. RAR4 stores the low 16 bits of the header CRC32; RAR5 stores the full CRC32, and an archive encryption header can precede the main archive header. The RARLAB note describes the checksummed data for each RAR5 block.
+
+RAR supports forward-only readers. `ReaderFactory` auto-detection rewinds to its recording start before handing off to the RAR reader. With `LookForHeader` enabled, the default buffer covers the 4 MiB prefix and 8-byte marker. A smaller explicit `ReaderOptions.RewindableBufferSize` limits the probe so a failed RAR detection can still rewind. Without a replay buffer or native seeking, `MarkHeader` reads a byte at a time and stops immediately after the marker. For tests, use nonzero prefixes with both RAR4 and RAR5 fixtures and assert the detected type; an all-zero prefix can be recognized as an empty TAR by generic factory detection.
 
 ## RAR5 Vint Encoding
 

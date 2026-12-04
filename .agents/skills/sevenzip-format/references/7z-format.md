@@ -6,7 +6,7 @@ Raw download used for this conversion: https://raw.githubusercontent.com/jljuste
 
 Downloaded and converted on 2026-05-23.
 
-This is a Markdown conversion of the LZMA SDK plaintext 7z archive format description. Pseudo-grammar blocks preserve the source field names and spelling.
+This is a Markdown conversion of the LZMA SDK plaintext 7z archive format description with implementation notes on embedded archive detection. Pseudo-grammar blocks preserve the source field names and spelling.
 
 ## Contents
 
@@ -16,6 +16,7 @@ This is a Markdown conversion of the LZMA SDK plaintext 7z archive format descri
 - [Property IDs](#property-ids)
 - [7z Format Headers](#7z-format-headers)
   - [SignatureHeader](#signatureheader)
+  - [Embedded 7z Detection](#embedded-7z-detection)
   - [ArchiveProperties](#archiveproperties)
   - [Digests](#digests-numstreams)
   - [PackInfo](#packinfo)
@@ -203,6 +204,14 @@ StartHeader
   UINT32 NextHeaderCRC
 }
 ```
+
+### Embedded 7z Detection
+
+- The signature header is 32 bytes. `StartHeaderCRC` is the little-endian CRC32 stored at byte offset 8; it covers the 20 bytes starting at offset 12 (the offset, size, and CRC of the next header). `NextHeaderCRC` separately covers the next header contents.
+- [7-Zip 26.06's archive-opening code](https://github.com/ip7z/7zip/blob/26.06/CPP/7zip/UI/Common/OpenArchive.cpp#L45) defaults `kMaxCheckStartPosition` to `1 << 23` (8 MiB). This is a tool search limit; open mode and format selection can change how 7-Zip searches. For example, 7-Zip 26.01 with `-t7z` recognized `7Zip.nonsolid.7z` behind an 8 MiB prefix and rejected it behind a 9 MiB prefix. Without `-t7z`, the result also depended on the filename extension.
+- [7-Zip's 7z reader](https://github.com/ip7z/7zip/blob/26.06/CPP/7zip/Archive/7z/7zIn.cpp#L323-L401) scans in chunks and checks `StartHeaderCRC` before accepting an embedded candidate. If it fails, scanning continues after that candidate.
+- [SharpCompress #1516](https://github.com/adamhathcock/sharpcompress/issues/1516) raised `LookForHeader` from `0x80000 - 20` to an inclusive 8 MiB offset on seekable streams. Detection (`Archives/SevenZip/SevenZipArchive.Factory.cs`) and opening (`Common/SevenZip/ArchiveReader.Async.cs`) share the buffered scan in `Common/SevenZip/SevenZipSignature.cs`. The scan stops on the first six-byte signature; the database reader checks the CRC later and cannot resume the search.
+- For regression tests, prepend nonzero junk to `7Zip.nonsolid.7z` and verify both the detected type and entry access. A zero-filled prefix can be recognized as an empty TAR by the earlier TAR factory probe. Cover the scan boundary and a false signature before the real one; a chunked scanner also needs coverage for a header that spans two chunks.
 
 ### ArchiveProperties
 
