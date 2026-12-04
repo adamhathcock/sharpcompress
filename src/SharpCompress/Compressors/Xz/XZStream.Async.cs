@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -65,6 +66,7 @@ public sealed partial class XZStream
     /// <summary>
     /// Read and validate XZ data without adapting memory reads through Task-based array overloads.
     /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default
@@ -97,6 +99,7 @@ public sealed partial class XZStream
         return bytesRead;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadBlocksAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken
