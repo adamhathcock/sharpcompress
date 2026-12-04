@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +13,17 @@ public sealed partial class Deflate64Stream
 {
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async Task<int> ReadAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => await ReadCoreAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<int> ReadCoreAsync(
         byte[] buffer,
         int offset,
         int count,
@@ -42,9 +54,17 @@ public sealed partial class Deflate64Stream
                 break;
             }
 
+#if SYNC_ONLY
+            var bytes = _stream.Read(_buffer, 0, _buffer.Length);
+#else
             var bytes = await _stream
+#if LEGACY_DOTNET
                 .ReadAsync(_buffer, 0, _buffer.Length, cancellationToken)
+#else
+                .ReadAsync(_buffer.AsMemory(), cancellationToken)
+#endif
                 .ConfigureAwait(false);
+#endif
             if (bytes <= 0)
             {
                 break;
@@ -63,6 +83,7 @@ public sealed partial class Deflate64Stream
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default
@@ -70,17 +91,11 @@ public sealed partial class Deflate64Stream
     {
         EnsureNotDisposed();
 
-        // InflaterManaged doesn't have a Span-based Inflate method, so we need to work with arrays
-        // For large buffers, we could rent from ArrayPool, but for simplicity we'll use the buffer's array if available
-        if (
-            System.Runtime.InteropServices.MemoryMarshal.TryGetArray<byte>(
-                buffer,
-                out var arraySegment
-            )
-        )
+        // InflaterManaged writes into arrays; avoid a copy for array-backed output.
+        if (MemoryMarshal.TryGetArray<byte>(buffer, out var arraySegment))
         {
             // Fast path: the Memory<byte> is backed by an array
-            return await ReadAsync(
+            return await ReadCoreAsync(
                     arraySegment.Array!,
                     arraySegment.Offset,
                     arraySegment.Count,
@@ -94,7 +109,7 @@ public sealed partial class Deflate64Stream
             var tempBuffer = System.Buffers.ArrayPool<byte>.Shared.Rent(buffer.Length);
             try
             {
-                var bytesRead = await ReadAsync(tempBuffer, 0, buffer.Length, cancellationToken)
+                var bytesRead = await ReadCoreAsync(tempBuffer, 0, buffer.Length, cancellationToken)
                     .ConfigureAwait(false);
                 tempBuffer.AsMemory(0, bytesRead).CopyTo(buffer);
                 return bytesRead;
