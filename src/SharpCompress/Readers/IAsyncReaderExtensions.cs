@@ -14,17 +14,32 @@ public static class IAsyncReaderExtensions
         /// <summary>
         /// Extract to specific directory asynchronously, retaining filename
         /// </summary>
-        public async ValueTask WriteEntryToDirectoryAsync(
+        public ValueTask WriteEntryToDirectoryAsync(
             string destinationDirectory,
             ExtractionOptions? options = null,
             CancellationToken cancellationToken = default
+        ) =>
+            reader.WriteEntryToDirectoryAsync(
+                destinationDirectory,
+                options,
+                ExtractionBudget.Create(options),
+                cancellationToken
+            );
+
+        internal async ValueTask WriteEntryToDirectoryAsync(
+            string destinationDirectory,
+            ExtractionOptions? options,
+            ExtractionBudget? budget,
+            CancellationToken cancellationToken
         ) =>
             await reader
                 .Entry.WriteEntryToDirectoryAsync(
                     destinationDirectory,
                     options,
                     async (path, ct) =>
-                        await reader.WriteEntryToFileAsync(path, options, ct).ConfigureAwait(false),
+                        await reader
+                            .WriteEntryToFileAsync(path, options, budget, ct)
+                            .ConfigureAwait(false),
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -32,10 +47,23 @@ public static class IAsyncReaderExtensions
         /// <summary>
         /// Extract to specific file asynchronously
         /// </summary>
-        public async ValueTask WriteEntryToFileAsync(
+        public ValueTask WriteEntryToFileAsync(
             string destinationFileName,
             ExtractionOptions? options = null,
             CancellationToken cancellationToken = default
+        ) =>
+            reader.WriteEntryToFileAsync(
+                destinationFileName,
+                options,
+                ExtractionBudget.Create(options),
+                cancellationToken
+            );
+
+        private async ValueTask WriteEntryToFileAsync(
+            string destinationFileName,
+            ExtractionOptions? options,
+            ExtractionBudget? budget,
+            CancellationToken cancellationToken
         )
         {
             options ??= new ExtractionOptions();
@@ -46,7 +74,8 @@ public static class IAsyncReaderExtensions
                     async (x, fm, ct) =>
                     {
                         using var fs = File.Open(x, fm);
-                        await CopyEntryToAsync(reader, fs, options, ct).ConfigureAwait(false);
+                        await CopyEntryToAsync(reader, fs, options, budget, ct)
+                            .ConfigureAwait(false);
                     },
                     cancellationToken
                 )
@@ -62,34 +91,26 @@ public static class IAsyncReaderExtensions
             CancellationToken cancellationToken = default
         )
         {
+            options ??= new ExtractionOptions();
+            var budget = ExtractionBudget.Create(options);
             while (await reader.MoveToNextEntryAsync(cancellationToken).ConfigureAwait(false))
             {
                 await reader
-                    .WriteEntryToDirectoryAsync(destinationDirectory, options, cancellationToken)
+                    .WriteEntryToDirectoryAsync(
+                        destinationDirectory,
+                        options,
+                        budget,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false);
             }
         }
 
-        public async ValueTask WriteEntryToAsync(
+        public ValueTask WriteEntryToAsync(
             string destinationFileName,
             ExtractionOptions? options = null,
             CancellationToken cancellationToken = default
-        )
-        {
-            options ??= new ExtractionOptions();
-            await reader
-                .Entry.WriteEntryToFileAsync(
-                    destinationFileName,
-                    options,
-                    async (x, fm, ct) =>
-                    {
-                        using var fs = File.Open(x, fm);
-                        await CopyEntryToAsync(reader, fs, options, ct).ConfigureAwait(false);
-                    },
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
+        ) => reader.WriteEntryToFileAsync(destinationFileName, options, cancellationToken);
 
         public async ValueTask WriteEntryToAsync(
             FileInfo destinationFileInfo,
@@ -105,6 +126,7 @@ public static class IAsyncReaderExtensions
         IAsyncReader reader,
         Stream writableStream,
         ExtractionOptions options,
+        ExtractionBudget? budget,
         CancellationToken cancellationToken
     )
     {
@@ -123,9 +145,25 @@ public static class IAsyncReaderExtensions
             options
         );
         var sourceStream = WrapWithProgress(checkedStream, reader.Entry);
-        await sourceStream
-            .CopyToAsync(writableStream, options.BufferSize, cancellationToken)
-            .ConfigureAwait(false);
+        if (budget is null)
+        {
+            await sourceStream
+                .CopyToAsync(writableStream, options.BufferSize, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            // Don't drain the remaining decompressed data when the entry stream is disposed.
+            await budget
+                .CopyToAsync(
+                    sourceStream,
+                    writableStream,
+                    options.BufferSize,
+                    reader.Cancel,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
     }
 
     private static Stream WrapWithProgress(Stream source, IEntry entry)

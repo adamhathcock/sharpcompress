@@ -29,9 +29,11 @@ public static class IReaderExtensions
             ExtractionOptions? options = null
         )
         {
+            options ??= new ExtractionOptions();
+            var budget = ExtractionBudget.Create(options);
             while (reader.MoveToNextEntry())
             {
-                reader.WriteEntryToDirectory(destinationDirectory, options);
+                reader.WriteEntryToDirectory(destinationDirectory, options, budget);
             }
         }
 
@@ -42,16 +44,37 @@ public static class IReaderExtensions
             string destinationDirectory,
             ExtractionOptions? options = null
         ) =>
+            reader.WriteEntryToDirectory(
+                destinationDirectory,
+                options,
+                ExtractionBudget.Create(options)
+            );
+
+        private void WriteEntryToDirectory(
+            string destinationDirectory,
+            ExtractionOptions? options,
+            ExtractionBudget? budget
+        ) =>
             reader.Entry.WriteEntryToDirectory(
                 destinationDirectory,
                 options,
-                (path) => reader.WriteEntryToFile(path, options)
+                (path) => reader.WriteEntryToFile(path, options, budget)
             );
 
         /// <summary>
         /// Extract to specific file
         /// </summary>
-        public void WriteEntryToFile(string destinationFileName, ExtractionOptions? options = null)
+        public void WriteEntryToFile(
+            string destinationFileName,
+            ExtractionOptions? options = null
+        ) =>
+            reader.WriteEntryToFile(destinationFileName, options, ExtractionBudget.Create(options));
+
+        private void WriteEntryToFile(
+            string destinationFileName,
+            ExtractionOptions? options,
+            ExtractionBudget? budget
+        )
         {
             options ??= new ExtractionOptions();
             reader.Entry.WriteEntryToFile(
@@ -60,7 +83,7 @@ public static class IReaderExtensions
                 (x, fm) =>
                 {
                     using var fs = File.Open(x, fm);
-                    CopyEntryTo(reader, fs, options ?? new ExtractionOptions());
+                    CopyEntryTo(reader, fs, options, budget);
                 }
             );
         }
@@ -69,7 +92,8 @@ public static class IReaderExtensions
     private static void CopyEntryTo(
         IReader reader,
         Stream writableStream,
-        ExtractionOptions options
+        ExtractionOptions options,
+        ExtractionBudget? budget
     )
     {
         using var entryStream = reader.OpenEntryStream();
@@ -79,7 +103,15 @@ public static class IReaderExtensions
             options
         );
         var sourceStream = WrapWithProgress(checkedStream, reader.Entry);
-        sourceStream.CopyTo(writableStream, options.BufferSize);
+        if (budget is null)
+        {
+            sourceStream.CopyTo(writableStream, options.BufferSize);
+        }
+        else
+        {
+            // Don't drain the remaining decompressed data when the entry stream is disposed.
+            budget.CopyTo(sourceStream, writableStream, options.BufferSize, reader.Cancel);
+        }
     }
 
     private static Stream WrapWithProgress(Stream source, IEntry entry)
