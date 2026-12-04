@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
@@ -89,6 +90,9 @@ public partial class LzmaStream
         return lzma;
     }*/
 
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+#endif
     private async ValueTask DecodeChunkHeaderAsync(CancellationToken cancellationToken = default)
     {
 #if !LEGACY_DOTNET
@@ -331,6 +335,7 @@ public partial class LzmaStream
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default

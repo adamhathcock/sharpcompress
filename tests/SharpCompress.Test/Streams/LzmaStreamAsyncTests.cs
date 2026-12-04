@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.LZMA;
@@ -60,6 +61,44 @@ public class LzmaStreamAsyncTests : TestBase
         Assert.Equal(1, await stream.ReadAsync(buffer.AsMemory()));
 
         Assert.Throws<InvalidOperationException>(() => stream.Read(buffer, 0, buffer.Length));
+    }
+
+    [Fact]
+    public async Task LzmaStream_AsynchronousMemoryReadsResumeAcrossRangeDecoderRefills()
+    {
+        using var input = new SuspendedLzmaInput(LzmaData) { Position = 13 };
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        var outputSize = BitConverter.ToInt64(LzmaData, 5);
+        await using var stream = await LzmaStream.CreateAsync(
+            properties,
+            input,
+            input.Length - input.Position,
+            outputSize
+        );
+        using var output = new MemoryStream();
+        var buffer = new byte[17];
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(), CancellationToken.None)) != 0)
+        {
+            output.Write(buffer, 0, read);
+        }
+
+        Assert.Equal(LzmaResultData, output.ToArray());
+    }
+
+    private sealed class SuspendedLzmaInput(byte[] bytes) : MemoryStream(bytes, writable: false)
+    {
+        public override async Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            return base.Read(buffer, offset, count);
+        }
     }
 #endif
 

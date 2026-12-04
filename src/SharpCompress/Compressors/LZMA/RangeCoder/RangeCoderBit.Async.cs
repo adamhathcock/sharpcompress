@@ -1,5 +1,6 @@
 #nullable disable
 
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -54,6 +55,9 @@ internal partial struct BitDecoder
         return DecodeAsyncHelper(decoder.Normalize2Async(cancellationToken), 1);
     }
 
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
     private static async ValueTask<uint> DecodeAsyncHelper(ValueTask normalizeTask, uint result)
     {
         await normalizeTask.ConfigureAwait(false);

@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -83,6 +84,7 @@ internal partial class Encoder
 internal partial class Decoder
 {
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask InitLzma2ChunkAsync(
         Stream stream,
         int compressedSize,
@@ -172,6 +174,9 @@ internal partial class Decoder
         }
     }
 
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+#endif
     public async ValueTask Normalize2Async(CancellationToken cancellationToken = default)
     {
         if (_range < K_TOP_VALUE)
@@ -190,6 +195,9 @@ internal partial class Decoder
         }
     }
 
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
     public async ValueTask<uint> DecodeDirectBitsAsync(
         int numTotalBits,
         CancellationToken cancellationToken = default

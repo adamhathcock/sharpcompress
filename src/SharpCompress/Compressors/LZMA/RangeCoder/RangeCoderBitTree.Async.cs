@@ -1,5 +1,6 @@
 #nullable disable
 
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -67,6 +68,9 @@ internal readonly partial struct BitTreeEncoder
 
 internal readonly partial struct BitTreeDecoder
 {
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
     public async ValueTask<uint> DecodeAsync(
         Decoder rangeDecoder,
         CancellationToken cancellationToken = default
@@ -84,6 +88,9 @@ internal readonly partial struct BitTreeDecoder
         return m - ((uint)1 << _numBitLevels);
     }
 
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
     public async ValueTask<uint> ReverseDecodeAsync(
         Decoder rangeDecoder,
         CancellationToken cancellationToken = default
@@ -103,6 +110,9 @@ internal readonly partial struct BitTreeDecoder
         return symbol;
     }
 
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
     public static async ValueTask<uint> ReverseDecodeAsync(
         BitDecoder[] models,
         uint startIndex,
