@@ -11,18 +11,34 @@ internal sealed partial class ReaderExtractor
     /// <summary>
     /// Extract to specific directory asynchronously, retaining filename
     /// </summary>
-    public async ValueTask WriteEntryToDirectoryAsync(
+    public ValueTask WriteEntryToDirectoryAsync(
         IAsyncReader reader,
         string destinationDirectory,
         ExtractionOptions? options = null,
         CancellationToken cancellationToken = default
+    ) =>
+        WriteEntryToDirectoryAsync(
+            reader,
+            destinationDirectory,
+            options,
+            ExtractionBudget.Create(options),
+            cancellationToken
+        );
+
+    public async ValueTask WriteEntryToDirectoryAsync(
+        IAsyncReader reader,
+        string destinationDirectory,
+        ExtractionOptions? options,
+        ExtractionBudget? budget,
+        CancellationToken cancellationToken
     ) =>
         await reader
             .Entry.WriteEntryToDirectoryAsync(
                 destinationDirectory,
                 options,
                 async (path, ct) =>
-                    await WriteEntryToFileAsync(reader, path, options, ct).ConfigureAwait(false),
+                    await WriteEntryToFileAsync(reader, path, options, budget, ct)
+                        .ConfigureAwait(false),
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -30,11 +46,26 @@ internal sealed partial class ReaderExtractor
     /// <summary>
     /// Extract to specific file asynchronously
     /// </summary>
-    public async ValueTask WriteEntryToFileAsync(
+    public ValueTask WriteEntryToFileAsync(
         IAsyncReader reader,
         string destinationFileName,
         ExtractionOptions? options = null,
         CancellationToken cancellationToken = default
+    ) =>
+        WriteEntryToFileAsync(
+            reader,
+            destinationFileName,
+            options,
+            ExtractionBudget.Create(options),
+            cancellationToken
+        );
+
+    private async ValueTask WriteEntryToFileAsync(
+        IAsyncReader reader,
+        string destinationFileName,
+        ExtractionOptions? options,
+        ExtractionBudget? budget,
+        CancellationToken cancellationToken
     )
     {
         options ??= new ExtractionOptions();
@@ -46,7 +77,7 @@ internal sealed partial class ReaderExtractor
                 {
                     var fs = File.Open(x, fm);
                     await using var scope = fs.DisposeAsyncScope().ConfigureAwait(false);
-                    await CopyEntryToAsync(reader, fs, options, ct).ConfigureAwait(false);
+                    await CopyEntryToAsync(reader, fs, options, budget, ct).ConfigureAwait(false);
                 },
                 cancellationToken
             )
@@ -63,12 +94,15 @@ internal sealed partial class ReaderExtractor
         CancellationToken cancellationToken = default
     )
     {
+        options ??= new ExtractionOptions();
+        var budget = ExtractionBudget.Create(options);
         while (await reader.MoveToNextEntryAsync(cancellationToken).ConfigureAwait(false))
         {
             await WriteEntryToDirectoryAsync(
                     reader,
                     destinationDirectory,
                     options,
+                    budget,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -79,6 +113,7 @@ internal sealed partial class ReaderExtractor
         IAsyncReader reader,
         Stream writableStream,
         ExtractionOptions options,
+        ExtractionBudget? budget,
         CancellationToken cancellationToken
     )
     {
@@ -95,8 +130,24 @@ internal sealed partial class ReaderExtractor
             reader.Entry,
             reader.Entry.Options.Progress
         );
-        await sourceStream
-            .CopyToAsync(writableStream, options.BufferSize, cancellationToken)
-            .ConfigureAwait(false);
+        if (budget is null)
+        {
+            await sourceStream
+                .CopyToAsync(writableStream, options.BufferSize, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            // Don't drain the remaining decompressed data when the entry stream is disposed.
+            await budget
+                .CopyToAsync(
+                    sourceStream,
+                    writableStream,
+                    options.BufferSize,
+                    reader.Cancel,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
     }
 }

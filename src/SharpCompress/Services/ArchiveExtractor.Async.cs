@@ -24,12 +24,16 @@ internal sealed partial class ArchiveExtractor
         CancellationToken cancellationToken = default
     )
     {
+        options ??= new ExtractionOptions();
+        var budget = ExtractionBudget.Create(options);
         if (
             await archive.IsSolidAsync().ConfigureAwait(false)
             || archive.Type == ArchiveType.SevenZip
         )
         {
-            var totalBytes = await archive.TotalUncompressedSizeAsync().ConfigureAwait(false);
+            var totalBytes = progress is not null
+                ? await archive.TotalUncompressedSizeAsync().ConfigureAwait(false)
+                : 0L;
             var bytesRead = 0L;
             await using var reader = await archive.ExtractAllEntriesAsync().ConfigureAwait(false);
             while (await reader.MoveToNextEntryAsync(cancellationToken).ConfigureAwait(false))
@@ -41,19 +45,18 @@ internal sealed partial class ArchiveExtractor
                         reader,
                         destinationDirectory,
                         options,
+                        budget,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
 
-                if (reader.Entry.IsDirectory)
+                if (progress is not null && !reader.Entry.IsDirectory)
                 {
-                    continue;
+                    bytesRead += reader.Entry.Size;
+                    progress.Report(
+                        new ProgressReport(reader.Entry.Key ?? string.Empty, bytesRead, totalBytes)
+                    );
                 }
-
-                bytesRead += reader.Entry.Size;
-                progress?.Report(
-                    new ProgressReport(reader.Entry.Key ?? string.Empty, bytesRead, totalBytes)
-                );
             }
         }
         else
@@ -63,6 +66,7 @@ internal sealed partial class ArchiveExtractor
                     destinationDirectory,
                     options,
                     progress,
+                    budget,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -72,17 +76,19 @@ internal sealed partial class ArchiveExtractor
     private async ValueTask WriteToDirectoryAsyncInternal(
         IAsyncArchive archive,
         string destinationDirectory,
-        ExtractionOptions? options,
+        ExtractionOptions options,
         IProgress<ProgressReport>? progress,
+        ExtractionBudget? budget,
         CancellationToken cancellationToken
     )
     {
-        options ??= new ExtractionOptions();
         var fullDestinationDirectoryPath = DirectoryManagement.GetFullDestinationDirectoryPath(
             destinationDirectory
         );
 
-        var totalBytes = await archive.TotalUncompressedSizeAsync().ConfigureAwait(false);
+        var totalBytes = progress is not null
+            ? await archive.TotalUncompressedSizeAsync().ConfigureAwait(false)
+            : 0L;
         var bytesRead = 0L;
 
         await foreach (
@@ -112,14 +118,19 @@ internal sealed partial class ArchiveExtractor
                     options,
                     async (path, ct) =>
                         await entries
-                            .WriteToFileAsync(entry, path, options, ct)
+                            .WriteToFileAsync(entry, path, options, budget, ct)
                             .ConfigureAwait(false),
                     cancellationToken
                 )
                 .ConfigureAwait(false);
 
-            bytesRead += entry.Size;
-            progress?.Report(new ProgressReport(entry.Key ?? string.Empty, bytesRead, totalBytes));
+            if (progress is not null)
+            {
+                bytesRead += entry.Size;
+                progress.Report(
+                    new ProgressReport(entry.Key ?? string.Empty, bytesRead, totalBytes)
+                );
+            }
         }
     }
 }

@@ -19,9 +19,11 @@ internal sealed partial class ArchiveEntryExtractor : IArchiveEntryExtractor
         int? bufferSize,
         ExtractionOptions? options = null,
         IProgress<ProgressReport>? progress = null,
+        ExtractionBudget? budget = null,
         CancellationToken cancellationToken = default
     )
     {
+        budget ??= ExtractionBudget.Create(options);
         if (archiveEntry.IsDirectory)
         {
             throw new ExtractionException("Entry is a file directory and cannot be extracted.");
@@ -43,8 +45,24 @@ internal sealed partial class ArchiveEntryExtractor : IArchiveEntryExtractor
             archiveEntry,
             progress
         );
-        await sourceStream
-            .CopyToAsync(streamToWriteTo, bufferSize ?? Constants.BufferSize, cancellationToken)
-            .ConfigureAwait(false);
+        var actualBufferSize = bufferSize ?? Constants.BufferSize;
+        if (budget is null)
+        {
+            await sourceStream
+                .CopyToAsync(streamToWriteTo, actualBufferSize, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await budget
+                .CopyToAsync(
+                    sourceStream,
+                    streamToWriteTo,
+                    actualBufferSize,
+                    null,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
     }
 }
