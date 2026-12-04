@@ -26,7 +26,10 @@ public partial class TarWriter
 
         if (_finalizeArchiveOnClose)
         {
-            await OutputStream.NotNull().WriteAsync(new byte[1024], 0, 1024).ConfigureAwait(false);
+            await OutputStream
+                .NotNull()
+                .WriteAsync(TarHeader.ZeroPadding, 0, TarHeader.ZeroPadding.Length)
+                .ConfigureAwait(false);
         }
         if (OutputStream is IFinishable finishable)
         {
@@ -72,7 +75,9 @@ public partial class TarWriter
         header.Size = 0;
         header.EntryType = EntryType.Directory;
         header.Metadata = metadata;
-        await header.WriteAsync(OutputStream.NotNull(), cancellationToken).ConfigureAwait(false);
+        await header
+            .WriteAsync(OutputStream.NotNull(), HeaderBuffer, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -120,7 +125,9 @@ public partial class TarWriter
         header.Name = NormalizeFilename(filename);
         header.Size = realSize;
         header.Metadata = metadata;
-        await header.WriteAsync(OutputStream.NotNull(), cancellationToken).ConfigureAwait(false);
+        await header
+            .WriteAsync(OutputStream.NotNull(), HeaderBuffer, cancellationToken)
+            .ConfigureAwait(false);
         var progressStream = WrapWithProgress(source, filename);
         var written = await progressStream
             .TransferToAsync(
@@ -140,7 +147,7 @@ public partial class TarWriter
         {
             await OutputStream
                 .NotNull()
-                .WriteAsync(new byte[zeros], 0, zeros, cancellationToken)
+                .WriteAsync(TarHeader.ZeroPadding, 0, zeros, cancellationToken)
                 .ConfigureAwait(false);
         }
     }

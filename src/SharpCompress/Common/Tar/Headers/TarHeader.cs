@@ -107,25 +107,27 @@ internal sealed partial class TarHeader
         }
     }
 
-    internal void Write(Stream output)
+    internal static readonly byte[] ZeroPadding = new byte[2 * BLOCK_SIZE];
+
+    internal void Write(Stream output, byte[]? buffer = null)
     {
+        buffer ??= new byte[BLOCK_SIZE];
         switch (WriteFormat)
         {
             case TarHeaderWriteFormat.GNU_TAR_LONG_LINK:
-                WriteGnuTarLongLink(output);
+                WriteGnuTarLongLink(output, buffer);
                 break;
             case TarHeaderWriteFormat.USTAR:
-                WriteUstar(output);
+                WriteUstar(output, buffer);
                 break;
             default:
                 throw new ArchiveOperationException("This should be impossible...");
         }
     }
 
-    internal void WriteUstar(Stream output)
+    private void WriteUstar(Stream output, byte[] buffer)
     {
-        var buffer = new byte[BLOCK_SIZE];
-
+        Array.Clear(buffer, 0, buffer.Length);
         WriteMetadata(buffer);
 
         //ArchiveEncoding.UTF8.GetBytes("magic").CopyTo(buffer, 257);
@@ -223,10 +225,9 @@ internal sealed partial class TarHeader
         output.Write(buffer, 0, buffer.Length);
     }
 
-    internal void WriteGnuTarLongLink(Stream output)
+    private void WriteGnuTarLongLink(Stream output, byte[] buffer)
     {
-        var buffer = new byte[BLOCK_SIZE];
-
+        Array.Clear(buffer, 0, buffer.Length);
         WriteMetadata(buffer);
 
         var name = Name.NotNull("Name is null");
@@ -261,7 +262,7 @@ internal sealed partial class TarHeader
                 0,
                 100 - ArchiveEncoding.GetEncoding().GetMaxByteCount(1)
             );
-            WriteGnuTarLongLink(output);
+            WriteGnuTarLongLink(output, buffer);
         }
     }
 
@@ -278,9 +279,7 @@ internal sealed partial class TarHeader
         var paddingLength = GetPaddingLength(payload.Length);
         if (paddingLength > 0)
         {
-            Span<byte> padding = stackalloc byte[paddingLength];
-            padding.Clear();
-            output.Write(padding);
+            output.Write(ZeroPadding, 0, paddingLength);
         }
     }
 
