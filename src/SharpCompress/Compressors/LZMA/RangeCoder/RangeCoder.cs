@@ -150,9 +150,8 @@ internal partial class Decoder
     }
 
 #if !LEGACY_DOTNET
-    // Buffered input used only by the unsafe fast LZMA decode path (see LzmaDecoder.Fast.cs).
-    // Avoids issuing a virtual Stream.ReadByte() call per consumed byte, which otherwise
-    // dominates decode time (millions of calls for a typical archive).
+    // Shared by the fast decoder and bounded async range reads. Bulk refills avoid a stream
+    // call per compressed byte, while _total tracks bytes consumed rather than bytes prefetched.
     private const int FastBufferSize = 1 << 16;
     private byte[] _fastBuffer;
     private int _fastBufferPos;

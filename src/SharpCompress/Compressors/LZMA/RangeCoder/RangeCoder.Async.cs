@@ -135,10 +135,31 @@ internal partial class Decoder
 
     private byte[] SingleByteBuffer => _singleByteBuffer ??= new byte[1];
 
-    public async ValueTask InitAsync(Stream stream, CancellationToken cancellationToken = default)
+    public ValueTask InitAsync(Stream stream, CancellationToken cancellationToken = default) =>
+        InitAsync(stream, -1, cancellationToken);
+
+    public async ValueTask InitAsync(
+        Stream stream,
+        long inputSize,
+        CancellationToken cancellationToken = default
+    )
     {
         _stream = stream;
 
+#if !LEGACY_DOTNET
+        if (inputSize is >= 0 and < 5)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
+        }
+        _fastLimit = inputSize;
+        _fastBufferPos = 0;
+        _fastBufferLen = 0;
+        _fastEndOfStream = false;
+        _fastBufferSafeUnbounded = stream is SharpCompress.IO.BufferedSubStream;
+#endif
+
+        // Initialization is shared with callers that may choose synchronous decoding.
+        // Do not read ahead until the first asynchronous range read.
         _code = 0;
         _range = 0xFFFFFFFF;
         var buffer = SingleByteBuffer;
@@ -156,19 +177,60 @@ internal partial class Decoder
         _total = 5;
     }
 
+    private ValueTask<byte> ReadRangeByteAsync(CancellationToken cancellationToken)
+    {
+#if !LEGACY_DOTNET
+        if (_fastBufferPos < _fastBufferLen)
+        {
+            return new ValueTask<byte>(_fastBuffer[_fastBufferPos++]);
+        }
+#endif
+        return RefillRangeByteAsync(cancellationToken);
+    }
+
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
+    private async ValueTask<byte> RefillRangeByteAsync(CancellationToken cancellationToken)
+    {
+#if !LEGACY_DOTNET
+        if (_fastLimit >= 0)
+        {
+            // ZIP entries with unknown compressed sizes may share their source with the
+            // next entry. Only prefetch when the caller supplied an explicit boundary.
+            var remaining = _fastLimit - _total;
+            if (remaining <= 0)
+            {
+                throw new IncompleteArchiveException("Unexpected end of stream.");
+            }
+
+            var count = (int)Math.Min(FastBufferSize, remaining);
+            _fastBuffer ??= System.Buffers.ArrayPool<byte>.Shared.Rent(count);
+            _fastBufferLen = await _stream
+                .ReadAsync(_fastBuffer.AsMemory(0, count), cancellationToken)
+                .ConfigureAwait(false);
+            if (_fastBufferLen == 0)
+            {
+                throw new IncompleteArchiveException("Unexpected end of stream.");
+            }
+            _fastBufferPos = 1;
+            return _fastBuffer[0];
+        }
+#endif
+        var buffer = SingleByteBuffer;
+        if (await _stream.ReadAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false) == 0)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
+        }
+        return buffer[0];
+    }
+
     public async ValueTask NormalizeAsync(CancellationToken cancellationToken = default)
     {
         while (_range < K_TOP_VALUE)
         {
-            var buffer = SingleByteBuffer;
-            var read = await _stream
-                .ReadAsync(buffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
-            }
-            _code = (_code << 8) | buffer[0];
+            _code =
+                (_code << 8) | await ReadRangeByteAsync(cancellationToken).ConfigureAwait(false);
             _range <<= 8;
             _total++;
         }
@@ -181,15 +243,8 @@ internal partial class Decoder
     {
         if (_range < K_TOP_VALUE)
         {
-            var buffer = SingleByteBuffer;
-            var read = await _stream
-                .ReadAsync(buffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
-            }
-            _code = (_code << 8) | buffer[0];
+            _code =
+                (_code << 8) | await ReadRangeByteAsync(cancellationToken).ConfigureAwait(false);
             _range <<= 8;
             _total++;
         }
@@ -206,7 +261,6 @@ internal partial class Decoder
         var range = _range;
         var code = _code;
         uint result = 0;
-        var buffer = SingleByteBuffer;
         for (var i = numTotalBits; i > 0; i--)
         {
             range >>= 1;
@@ -216,14 +270,8 @@ internal partial class Decoder
 
             if (range < K_TOP_VALUE)
             {
-                var read = await _stream
-                    .ReadAsync(buffer, 0, 1, cancellationToken)
-                    .ConfigureAwait(false);
-                if (read == 0)
-                {
-                    throw new IncompleteArchiveException("Unexpected end of stream.");
-                }
-                code = (code << 8) | buffer[0];
+                code =
+                    (code << 8) | await ReadRangeByteAsync(cancellationToken).ConfigureAwait(false);
                 range <<= 8;
                 _total++;
             }

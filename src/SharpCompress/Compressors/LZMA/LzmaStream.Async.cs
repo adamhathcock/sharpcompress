@@ -53,7 +53,9 @@ public partial class LzmaStream
                     await lzma._outWindow.TrainAsync(presetDictionary).ConfigureAwait(false);
                 }
 
-                await lzma._rangeDecoder.InitAsync(inputStream).ConfigureAwait(false);
+                await lzma
+                    ._rangeDecoder.InitAsync(inputStream, inputSize: inputSize)
+                    .ConfigureAwait(false);
             }
             else
             {

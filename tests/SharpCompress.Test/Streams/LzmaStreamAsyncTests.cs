@@ -86,6 +86,53 @@ public class LzmaStreamAsyncTests : TestBase
         Assert.Equal(LzmaResultData, output.ToArray());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LzmaStream_AsyncRangeReadsLeaveFollowingBytesUnread(bool knownCompressedSize)
+    {
+        using var packed = new MemoryStream();
+        packed.Write(LzmaData);
+        packed.WriteByte(0xAB);
+        packed.Position = 13;
+        using var input = new RangeReadInput(packed);
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        var compressedSize = knownCompressedSize ? LzmaData.Length - 13 : -1;
+        await using var stream = await LzmaStream.CreateAsync(
+            properties,
+            input,
+            compressedSize,
+            LzmaResultData.Length,
+            leaveOpen: true
+        );
+        using var output = new MemoryStream();
+        var buffer = new byte[17];
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(), CancellationToken.None)) != 0)
+        {
+            output.Write(buffer, 0, read);
+        }
+
+        Assert.Equal(LzmaResultData, output.ToArray());
+        Assert.Equal(knownCompressedSize, input.RequestedMultipleBytes);
+        Assert.Equal(0xAB, packed.ReadByte());
+    }
+
+    private sealed class RangeReadInput(Stream stream)
+        : TestStream(stream, read: true, write: false, seek: false)
+    {
+        public bool RequestedMultipleBytes { get; private set; }
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            RequestedMultipleBytes |= buffer.Length > 1;
+            return base.ReadAsync(buffer[..Math.Min(buffer.Length, 7)], cancellationToken);
+        }
+    }
+
     private sealed class SuspendedLzmaInput(byte[] bytes) : MemoryStream(bytes, writable: false)
     {
         public override async Task<int> ReadAsync(
