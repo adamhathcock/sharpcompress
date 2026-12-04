@@ -30,6 +30,10 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
 
     internal HeaderFlags Flags { get; set; }
 
+    internal bool IsEncrypted => (Flags & HeaderFlags.Encrypted) != 0;
+
+    internal bool UsesDataDescriptor => (Flags & HeaderFlags.UsePostDataDescriptor) != 0;
+
     internal ZipCompressionMethod CompressionMethod { get; set; }
 
     internal long CompressedSize { get; set; }

@@ -16,7 +16,7 @@ internal partial class LocalEntryHeader : ZipFileEntry
         OriginalLastModifiedTime = LastModifiedTime = reader.ReadUInt16();
         OriginalLastModifiedDate = LastModifiedDate = reader.ReadUInt16();
         Crc = reader.ReadUInt32();
-        IsCrcAvailable = !Flags.HasFlag(HeaderFlags.UsePostDataDescriptor);
+        IsCrcAvailable = !UsesDataDescriptor;
         CompressedSize = reader.ReadUInt32();
         UncompressedSize = reader.ReadUInt32();
         var nameLength = reader.ReadUInt16();
@@ -36,7 +36,7 @@ internal partial class LocalEntryHeader : ZipFileEntry
         //         the filename and comment fields for this file
         //         MUST be encoded using UTF-8. (see APPENDIX D)
 
-        if (Flags.HasFlag(HeaderFlags.Efs))
+        if ((Flags & HeaderFlags.Efs) != 0)
         {
             Name = ArchiveEncoding.Decode(name, EncodingType.UTF8);
         }

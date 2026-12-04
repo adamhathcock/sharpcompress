@@ -44,7 +44,7 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         //         the filename and comment fields for this file
         //         MUST be encoded using UTF-8. (see APPENDIX D)
 
-        if (Flags.HasFlag(HeaderFlags.Efs))
+        if ((Flags & HeaderFlags.Efs) != 0)
         {
             Name = ArchiveEncoding.Decode(name, EncodingType.UTF8);
             Comment = ArchiveEncoding.Decode(comment, EncodingType.UTF8);
