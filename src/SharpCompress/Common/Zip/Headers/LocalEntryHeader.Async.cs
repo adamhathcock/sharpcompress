@@ -1,5 +1,4 @@
-using System.IO;
-using System.Linq;
+using System;
 using System.Threading.Tasks;
 using SharpCompress.IO;
 
@@ -25,8 +24,8 @@ internal partial class LocalEntryHeader
         UncompressedSize = await reader.ReadUInt32Async().ConfigureAwait(false);
         var nameLength = await reader.ReadUInt16Async().ConfigureAwait(false);
         var extraLength = await reader.ReadUInt16Async().ConfigureAwait(false);
-        var name = new byte[nameLength];
-        var extra = new byte[extraLength];
+        var name = nameLength == 0 ? Array.Empty<byte>() : new byte[nameLength];
+        var extra = extraLength == 0 ? Array.Empty<byte>() : new byte[extraLength];
         await reader.ReadBytesAsync(name, 0, nameLength).ConfigureAwait(false);
         await reader.ReadBytesAsync(extra, 0, extraLength).ConfigureAwait(false);
 

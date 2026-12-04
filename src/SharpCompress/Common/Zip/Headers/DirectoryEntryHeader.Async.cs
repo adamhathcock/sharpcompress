@@ -1,5 +1,4 @@
-using System.IO;
-using System.Linq;
+using System;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.IO;
@@ -32,9 +31,9 @@ internal partial class DirectoryEntryHeader
         InternalFileAttributes = await reader.ReadUInt16Async().ConfigureAwait(false);
         ExternalFileAttributes = await reader.ReadUInt32Async().ConfigureAwait(false);
         RelativeOffsetOfEntryHeader = await reader.ReadUInt32Async().ConfigureAwait(false);
-        var name = new byte[nameLength];
-        var extra = new byte[extraLength];
-        var comment = new byte[commentLength];
+        var name = nameLength == 0 ? Array.Empty<byte>() : new byte[nameLength];
+        var extra = extraLength == 0 ? Array.Empty<byte>() : new byte[extraLength];
+        var comment = commentLength == 0 ? Array.Empty<byte>() : new byte[commentLength];
         await reader.ReadBytesAsync(name, 0, nameLength).ConfigureAwait(false);
         await reader.ReadBytesAsync(extra, 0, extraLength).ConfigureAwait(false);
         await reader.ReadBytesAsync(comment, 0, commentLength).ConfigureAwait(false);

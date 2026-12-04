@@ -1,5 +1,4 @@
 using System.IO;
-using System.Linq;
 
 namespace SharpCompress.Common.Zip.Headers;
 
@@ -45,17 +44,11 @@ internal partial class LocalEntryHeader : ZipFileEntry
             Name = ArchiveEncoding.Decode(name);
         }
 
-        LoadExtra(extra);
-
-        var unicodePathExtra = Extra.FirstOrDefault(u =>
-            u.Type == ExtraDataType.UnicodePathExtraField
-        );
-        if (unicodePathExtra != null && ArchiveEncoding.Forced == null)
+        var (unicodePathExtra, zip64ExtraData, unixTimeExtra) = LoadExtra(extra);
+        if (unicodePathExtra is not null && ArchiveEncoding.Forced is null)
         {
-            Name = ((ExtraUnicodePathExtraField)unicodePathExtra).UnicodeName;
+            Name = unicodePathExtra.UnicodeName;
         }
-
-        var zip64ExtraData = Extra.OfType<Zip64ExtendedInformationExtraField>().FirstOrDefault();
 
         // Remember ZIP64 before the extra field replaces size sentinels with values
         // that may be small (or zero placeholders). Descriptor width must not depend
@@ -79,35 +72,7 @@ internal partial class LocalEntryHeader : ZipFileEntry
             }
         }
 
-        var unixTimeExtra = Extra.FirstOrDefault(u => u.Type == ExtraDataType.UnixTimeExtraField);
-
-        if (unixTimeExtra is not null)
-        {
-            // Tuple order is last modified time, last access time, and creation time.
-            var unixTimeTuple = ((UnixTimeExtraField)unixTimeExtra).UnicodeTimes;
-
-            if (unixTimeTuple.Item1.HasValue)
-            {
-                var dosTime = Utility.DateTimeToDosTime(unixTimeTuple.Item1.Value);
-
-                LastModifiedDate = (ushort)(dosTime >> 16);
-                LastModifiedTime = (ushort)(dosTime & 0x0FFFF);
-            }
-            else if (unixTimeTuple.Item2.HasValue)
-            {
-                var dosTime = Utility.DateTimeToDosTime(unixTimeTuple.Item2.Value);
-
-                LastModifiedDate = (ushort)(dosTime >> 16);
-                LastModifiedTime = (ushort)(dosTime & 0x0FFFF);
-            }
-            else if (unixTimeTuple.Item3.HasValue)
-            {
-                var dosTime = Utility.DateTimeToDosTime(unixTimeTuple.Item3.Value);
-
-                LastModifiedDate = (ushort)(dosTime >> 16);
-                LastModifiedTime = (ushort)(dosTime & 0x0FFFF);
-            }
-        }
+        ApplyUnixTime(unixTimeExtra);
     }
 
     internal ushort Version { get; private set; }

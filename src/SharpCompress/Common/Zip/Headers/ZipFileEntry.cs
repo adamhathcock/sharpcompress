@@ -42,7 +42,9 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
 
     internal long UncompressedSize { get; set; }
 
-    internal List<ExtraData> Extra { get; set; } = new();
+    private List<ExtraData>? _extra;
+
+    internal IReadOnlyList<ExtraData> Extra => _extra is null ? Array.Empty<ExtraData>() : _extra;
 
     public string? Password { get; set; }
 
@@ -74,8 +76,15 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
 
     internal bool IsCrcAvailable { get; set; }
 
-    protected void LoadExtra(byte[] extra)
+    protected (
+        ExtraUnicodePathExtraField? UnicodePath,
+        Zip64ExtendedInformationExtraField? Zip64,
+        UnixTimeExtraField? UnixTime
+    ) LoadExtra(byte[] extra)
     {
+        ExtraUnicodePathExtraField? unicodePath = null;
+        Zip64ExtendedInformationExtraField? zip64 = null;
+        UnixTimeExtraField? unixTime = null;
         for (var i = 0; i < extra.Length; )
         {
             // Ensure we have at least a header (2-byte ID + 2-byte length)
@@ -111,11 +120,37 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
                 break; // allow processing other blocks
             }
 
-            var data = new byte[length];
-            Buffer.BlockCopy(extra, i + 4, data, 0, length);
-            Extra.Add(LocalEntryHeaderExtraFactory.Create(type, length, data));
+            var data = length == 0 ? Array.Empty<byte>() : extra.AsSpan(i + 4, length).ToArray();
+            var field = LocalEntryHeaderExtraFactory.Create(type, length, data);
+            (_extra ??= new List<ExtraData>()).Add(field);
+            // Keep the first occurrence, as the previous per-field lookups did.
+            switch (field)
+            {
+                case ExtraUnicodePathExtraField path:
+                    unicodePath ??= path;
+                    break;
+                case Zip64ExtendedInformationExtraField sizes:
+                    zip64 ??= sizes;
+                    break;
+                case UnixTimeExtraField time:
+                    unixTime ??= time;
+                    break;
+            }
 
             i += length + 4;
+        }
+        return (unicodePath, zip64, unixTime);
+    }
+
+    protected void ApplyUnixTime(UnixTimeExtraField? field)
+    {
+        var times = field?.UnicodeTimes;
+        var timestamp = times?.Item1 ?? times?.Item2 ?? times?.Item3;
+        if (timestamp.HasValue)
+        {
+            var dosTime = Utility.DateTimeToDosTime(timestamp.Value);
+            LastModifiedDate = (ushort)(dosTime >> 16);
+            LastModifiedTime = (ushort)dosTime;
         }
     }
 
