@@ -55,11 +55,12 @@ internal sealed partial class ArchiveExtractor(
     )
     {
         options ??= new ExtractionOptions();
+        var budget = ExtractionBudget.Create(options);
         var fullDestinationDirectoryPath = DirectoryManagement.GetFullDestinationDirectoryPath(
             destinationDirectory
         );
 
-        var totalBytes = archive.TotalUncompressedSize;
+        var totalBytes = progress is not null ? archive.TotalUncompressedSize : 0L;
         var bytesRead = 0L;
 
         foreach (var entry in archive.Entries)
@@ -71,11 +72,16 @@ internal sealed partial class ArchiveExtractor(
             }
 
             entry.WriteEntryToDirectoryCore(fullDestinationDirectoryPath, options, path =>
-                entries.WriteToFile(entry, path, options)
+                entries.WriteToFile(entry, path, options, budget)
             );
 
-            bytesRead += entry.Size;
-            progress?.Report(new ProgressReport(entry.Key ?? string.Empty, bytesRead, totalBytes));
+            if (progress is not null)
+            {
+                bytesRead += entry.Size;
+                progress.Report(
+                    new ProgressReport(entry.Key ?? string.Empty, bytesRead, totalBytes)
+                );
+            }
         }
     }
 }

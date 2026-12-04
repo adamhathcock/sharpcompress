@@ -65,7 +65,8 @@ internal partial interface IArchiveEntryExtractor
         Stream streamToWriteTo,
         int? bufferSize,
         ExtractionOptions? options = null,
-        IProgress<ProgressReport>? progress = null
+        IProgress<ProgressReport>? progress = null,
+        ExtractionBudget? budget = null
     );
     void WriteToDirectory(
         IArchiveEntry entry,
@@ -75,6 +76,7 @@ internal partial interface IArchiveEntryExtractor
     void WriteToFile(
         IArchiveEntry entry,
         string destinationFileName,
-        ExtractionOptions? options = null
+        ExtractionOptions? options = null,
+        ExtractionBudget? budget = null
     );
 }

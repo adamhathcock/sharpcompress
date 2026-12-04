@@ -111,6 +111,24 @@ using (var archive = RarArchive.OpenArchive("Test.rar", ReaderOptions.ForFilePat
 }
 ```
 
+### Limit output when extracting untrusted archives
+
+Set explicit limits based on how much output your application can accept. These limits are opt-in, and the total budget is reset for each extraction call.
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive("upload.zip");
+archive.WriteToDirectory(
+    outputDirectory,
+    new ExtractionOptions
+    {
+        MaxEntryBytes = 100L * 1024 * 1024,
+        MaxTotalBytes = 500L * 1024 * 1024,
+    }
+);
+```
+
+Extract into a dedicated directory so you can discard it if `ExtractionException` is thrown. Use a filesystem quota as well if you need to cap overall disk use, including filesystem metadata.
+
 ### Iterate over all files from a Rar file using RarArchive
 
 ```C#

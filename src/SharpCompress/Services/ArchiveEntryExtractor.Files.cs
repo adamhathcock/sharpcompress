@@ -14,25 +14,30 @@ internal sealed partial class ArchiveEntryExtractor
         string destinationDirectory,
         ExtractionOptions? options = null,
         CancellationToken cancellationToken = default
-    ) =>
+    )
+    {
+        var budget = ExtractionBudget.Create(options);
         await entry
             .WriteEntryToDirectoryAsync(
                 destinationDirectory,
                 options,
                 async (path, ct) =>
-                    await WriteToFileAsync(entry, path, options, ct).ConfigureAwait(false),
+                    await WriteToFileAsync(entry, path, options, budget, ct).ConfigureAwait(false),
                 cancellationToken
             )
             .ConfigureAwait(false);
+    }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public async ValueTask WriteToFileAsync(
         IArchiveEntry entry,
         string destinationFileName,
         ExtractionOptions? options = null,
+        ExtractionBudget? budget = null,
         CancellationToken cancellationToken = default
     )
     {
+        budget ??= ExtractionBudget.Create(options);
         options ??= new ExtractionOptions();
         await entry
             .WriteEntryToFileAsync(
@@ -46,7 +51,14 @@ internal sealed partial class ArchiveEntryExtractor
                     var fs = File.Open(x, fm);
                     await using var scope = fs.DisposeAsyncScope().ConfigureAwait(false);
 #endif
-                    await WriteToAsync(entry, fs, options.BufferSize, options, null, ct)
+                    await WriteToAsync(
+                            entry,
+                            fs,
+                            options.BufferSize,
+                            options,
+                            budget: budget,
+                            cancellationToken: ct
+                        )
                         .ConfigureAwait(false);
                 },
                 cancellationToken
