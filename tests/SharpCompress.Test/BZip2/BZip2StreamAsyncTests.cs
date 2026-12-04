@@ -6,6 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.BZip2;
+using SharpCompress.IO;
+using SharpCompress.Providers;
+using SharpCompress.Providers.Default;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
@@ -13,6 +16,69 @@ namespace SharpCompress.Test.BZip2;
 
 public class BZip2StreamAsyncTests
 {
+    [Fact]
+    public async Task BZip2Provider_BuffersBoundedInputAndLeavesFollowingBytesUnread()
+    {
+        var payload = CreateTestData(10000);
+        using var packed = new MemoryStream();
+        using (
+            var encoder = BZip2Stream.Create(
+                packed,
+                SharpCompress.Compressors.CompressionMode.Compress,
+                false,
+                leaveOpen: true
+            )
+        )
+        {
+            encoder.Write(payload, 0, payload.Length);
+        }
+        var compressedLength = packed.Length;
+        packed.WriteByte(0xAB);
+        packed.Position = 0;
+        using var fragmented = new BZip2RefillInput(packed);
+        using var entry = new ReadOnlySubStream(fragmented, compressedLength);
+        var provider = new BZip2CompressionProvider();
+        using var decoder = await provider.CreateDecompressStreamAsync(
+            entry,
+            new CompressionContext { InputSize = compressedLength },
+            CancellationToken.None
+        );
+        using var actual = new MemoryStream();
+        await decoder.CopyToAsync(actual, 1024, CancellationToken.None);
+
+        Assert.Equal(payload, actual.ToArray());
+        Assert.True(fragmented.RequestedMultipleBytes);
+        Assert.Equal(0xAB, packed.ReadByte());
+    }
+
+    private sealed class BZip2RefillInput(Stream stream)
+        : TestStream(stream, read: true, write: false, seek: false)
+    {
+        public bool RequestedMultipleBytes { get; private set; }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            RequestedMultipleBytes |= count > 1;
+            return base.ReadAsync(buffer, offset, Math.Min(count, 7), cancellationToken);
+        }
+
+#if !LEGACY_DOTNET
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            RequestedMultipleBytes |= buffer.Length > 1;
+            return base.ReadAsync(buffer[..Math.Min(buffer.Length, 7)], cancellationToken);
+        }
+#endif
+    }
+
     [Fact]
     public async Task BZip2Stream_Throws_On_Read_After_Corrupt_Checksum_Async()
     {
