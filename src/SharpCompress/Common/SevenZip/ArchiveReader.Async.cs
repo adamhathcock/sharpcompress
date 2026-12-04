@@ -13,6 +13,7 @@ namespace SharpCompress.Common.SevenZip;
 
 internal sealed partial class ArchiveReader
 {
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public async ValueTask OpenAsync(
         Stream stream,
         bool lookForHeader,
@@ -21,35 +22,25 @@ internal sealed partial class ArchiveReader
     {
         Close();
 
-        _streamOrigin = stream.Position;
-        _streamEnding = stream.Length;
-
-        var canScan = lookForHeader ? 0x80000 - 20 : 0;
-        while (true)
+        if (lookForHeader)
         {
-            // TODO: Check Signature!
-            _header = new byte[0x20];
-            await stream.ReadExactAsync(_header, 0, 0x20, cancellationToken).ConfigureAwait(false);
-
             if (
-                !lookForHeader
-                || _header
-                    .AsSpan(0, length: 6)
-                    .SequenceEqual<byte>([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C])
+                !await SevenZipSignature
+                    .FindAsync(stream, lookForHeader, cancellationToken)
+                    .ConfigureAwait(false)
             )
-            {
-                break;
-            }
-
-            if (canScan == 0)
             {
                 throw new InvalidFormatException("Unable to find 7z signature");
             }
-
-            canScan--;
-            stream.Position = ++_streamOrigin;
+            stream.Position -= SevenZipSignature.Size;
         }
 
+        _streamOrigin = stream.Position;
+        _streamEnding = stream.Length;
+        _header = new byte[0x20];
+        await stream
+            .ReadExactAsync(_header, 0, _header.Length, cancellationToken)
+            .ConfigureAwait(false);
         _stream = stream;
     }
 

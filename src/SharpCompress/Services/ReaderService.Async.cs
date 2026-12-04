@@ -69,7 +69,7 @@ internal sealed partial class ReaderService
 
         var sharpCompressStream = SharpCompressStream.Create(
             stream,
-            bufferSize: options.RewindableBufferSize
+            bufferSize: GetRewindableBufferSize(options)
         );
         sharpCompressStream.StartRecording();
 

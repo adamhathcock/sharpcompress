@@ -2,27 +2,13 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.IO;
 
 namespace SharpCompress.Common.Rar.Headers;
 
 internal partial class MarkHeader
 {
-    private static async ValueTask<byte> GetByteAsync(
-        Stream stream,
-        CancellationToken cancellationToken
-    )
-    {
-        var buffer = new byte[1];
-        var bytesRead = await stream
-            .ReadAsync(buffer, 0, 1, cancellationToken)
-            .ConfigureAwait(false);
-        if (bytesRead == 1)
-        {
-            return buffer[0];
-        }
-        throw new IncompleteArchiveException("Unexpected end of stream.");
-    }
-
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public static async ValueTask<MarkHeader> ReadAsync(
         Stream stream,
         bool leaveStreamOpen,
@@ -30,91 +16,65 @@ internal partial class MarkHeader
         CancellationToken cancellationToken = default
     )
     {
-        var maxScanIndex = lookForHeader ? MAX_SFX_SIZE : 0;
         try
         {
-            var start = -1;
-            var b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-            start++;
-            while (start <= maxScanIndex)
+            var recordingCapacity = (stream as SharpCompressStream)?.RecordingBufferCapacity;
+            if (lookForHeader && (recordingCapacity.HasValue || CanReadAhead(stream)))
             {
-                if (b == 0x52)
+                // A reader probing a forward-only stream must still be able to rewind on failure.
+                var size = await SeekableSignatureScanner
+                    .ScanAsync(
+                        stream,
+                        MaxSfxOffset,
+                        SignatureStart,
+                        MaxSignatureSize,
+                        Match,
+                        cancellationToken,
+                        recordingCapacity ?? SfxProbeSize
+                    )
+                    .ConfigureAwait(false);
+                if (size != 0)
                 {
-                    b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                    start++;
-                    if (b == 0x61)
-                    {
-                        b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                        start++;
-                        if (b != 0x72)
-                        {
-                            continue;
-                        }
-
-                        b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                        start++;
-                        if (b != 0x21)
-                        {
-                            continue;
-                        }
-
-                        b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                        start++;
-                        if (b != 0x1a)
-                        {
-                            continue;
-                        }
-
-                        b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                        start++;
-                        if (b != 0x07)
-                        {
-                            continue;
-                        }
-
-                        b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                        start++;
-                        if (b == 1)
-                        {
-                            b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                            start++;
-                            if (b != 0)
-                            {
-                                continue;
-                            }
-
-                            return new MarkHeader(true); // Rar5
-                        }
-                        else if (b == 0)
-                        {
-                            return new MarkHeader(false); // Rar4
-                        }
-                    }
-                    else if (b == 0x45)
-                    {
-                        b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                        start++;
-                        if (b != 0x7e)
-                        {
-                            continue;
-                        }
-
-                        b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                        start++;
-                        if (b != 0x5e)
-                        {
-                            continue;
-                        }
-
-                        throw new InvalidFormatException(
-                            "Rar format version pre-4 is unsupported."
-                        );
-                    }
+                    return new MarkHeader(size == MaxSignatureSize);
                 }
-                else
+            }
+            else
+            {
+                // Without read-ahead, leave the stream exactly after the marker.
+                var maxOffset = lookForHeader ? MaxSfxOffset : 0;
+                var buffer = new byte[MaxSignatureSize];
+                var length = 0;
+                for (var offset = 0; offset - length <= maxOffset; offset++)
                 {
-                    b = await GetByteAsync(stream, cancellationToken).ConfigureAwait(false);
-                    start++;
+                    if (
+                        await stream
+                            .ReadAsync(buffer, length, 1, cancellationToken)
+                            .ConfigureAwait(false) != 1
+                    )
+                    {
+                        throw new IncompleteArchiveException("Unexpected end of stream.");
+                    }
+
+                    // The first byte cannot occur elsewhere in a marker. It starts a new candidate.
+                    if (buffer[length] == SignatureStart)
+                    {
+                        buffer[0] = SignatureStart;
+                        length = 1;
+                    }
+                    else if (length != 0)
+                    {
+                        length++;
+                        var candidate = buffer.AsSpan(0, length);
+                        var size = Match(candidate);
+                        if (size != 0)
+                        {
+                            return new MarkHeader(size == MaxSignatureSize);
+                        }
+                        if (!IsPartialMatch(candidate))
+                        {
+                            length = 0;
+                        }
+                    }
                 }
             }
         }
@@ -122,7 +82,11 @@ internal partial class MarkHeader
         {
             if (!leaveStreamOpen)
             {
+#if SYNC_ONLY
+                stream.Dispose();
+#else
                 await stream.DisposeAsyncCompat().ConfigureAwait(false);
+#endif
             }
             throw new InvalidFormatException("Error trying to read rar signature.", e);
         }

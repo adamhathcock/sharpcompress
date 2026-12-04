@@ -9,8 +9,8 @@ Use this skill for 7z container-format work. It provides a local Markdown conver
 
 ## Reference
 
-- Read [references/7z-format.md](references/7z-format.md) when the task depends on 7z binary layout, header property IDs, stream/folder relationships, metadata fields, or encoded headers.
-- Treat the reference as the LZMA SDK 7z format description version 4.59. It describes the container grammar, not compression method internals; method-specific codec details are outside this skill.
+- Read [references/7z-format.md](references/7z-format.md) when the task depends on 7z binary layout, header property IDs, stream/folder relationships, metadata fields, or encoded headers. For embedded and self-extracting archives, see [Embedded 7z Detection](references/7z-format.md#embedded-7z-detection) for search limits, candidate validation, and SharpCompress entry points.
+- The grammar comes from the LZMA SDK 7z format description version 4.59. The embedded detection section also cites 7-Zip and SharpCompress implementation behavior. Method-specific codec details are outside this skill.
 - Preserve source field names and numeric IDs when mapping the spec to code. The converted reference keeps source spelling inside syntax blocks where exact matching may matter.
 
 ## Workflow
