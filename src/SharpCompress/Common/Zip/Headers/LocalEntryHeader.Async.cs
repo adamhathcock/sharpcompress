@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Threading.Tasks;
 using SharpCompress.IO;
 
@@ -8,22 +9,18 @@ internal partial class LocalEntryHeader
 {
     internal override async ValueTask Read(AsyncBinaryReader reader)
     {
-        Version = await reader.ReadUInt16Async().ConfigureAwait(false);
-        Flags = (HeaderFlags)await reader.ReadUInt16Async().ConfigureAwait(false);
-        CompressionMethod = (ZipCompressionMethod)
-            await reader.ReadUInt16Async().ConfigureAwait(false);
-        OriginalLastModifiedTime = LastModifiedTime = await reader
-            .ReadUInt16Async()
-            .ConfigureAwait(false);
-        OriginalLastModifiedDate = LastModifiedDate = await reader
-            .ReadUInt16Async()
-            .ConfigureAwait(false);
-        Crc = await reader.ReadUInt32Async().ConfigureAwait(false);
-        IsCrcAvailable = !UsesDataDescriptor;
-        CompressedSize = await reader.ReadUInt32Async().ConfigureAwait(false);
-        UncompressedSize = await reader.ReadUInt32Async().ConfigureAwait(false);
-        var nameLength = await reader.ReadUInt16Async().ConfigureAwait(false);
-        var extraLength = await reader.ReadUInt16Async().ConfigureAwait(false);
+        ushort nameLength;
+        ushort extraLength;
+        var header = ArrayPool<byte>.Shared.Rent(FixedHeaderSize);
+        try
+        {
+            await reader.ReadBytesAsync(header, 0, FixedHeaderSize).ConfigureAwait(false);
+            (nameLength, extraLength) = ParseFixedHeader(header.AsSpan(0, FixedHeaderSize));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(header);
+        }
         var name = nameLength == 0 ? Array.Empty<byte>() : new byte[nameLength];
         var extra = extraLength == 0 ? Array.Empty<byte>() : new byte[extraLength];
         await reader.ReadBytesAsync(name, 0, nameLength).ConfigureAwait(false);

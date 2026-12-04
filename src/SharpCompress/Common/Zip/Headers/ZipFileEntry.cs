@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -75,6 +76,41 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
     internal uint Crc { get; set; }
 
     internal bool IsCrcAvailable { get; set; }
+
+    protected static void ReadFixedHeader(BinaryReader reader, Span<byte> destination)
+    {
+#if LEGACY_DOTNET
+        var buffer = ArrayPool<byte>.Shared.Rent(destination.Length);
+        try
+        {
+            var offset = 0;
+            while (offset < destination.Length)
+            {
+                var read = reader.Read(buffer, offset, destination.Length - offset);
+                if (read == 0)
+                {
+                    throw new EndOfStreamException();
+                }
+                offset += read;
+            }
+            buffer.AsSpan(0, destination.Length).CopyTo(destination);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+#else
+        while (!destination.IsEmpty)
+        {
+            var read = reader.Read(destination);
+            if (read == 0)
+            {
+                throw new EndOfStreamException();
+            }
+            destination = destination[read..];
+        }
+#endif
+    }
 
     protected (
         ExtraUnicodePathExtraField? UnicodePath,

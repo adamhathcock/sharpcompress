@@ -1,37 +1,57 @@
+using System;
+using System.Buffers.Binary;
 using System.IO;
 
 namespace SharpCompress.Common.Zip.Headers;
 
 internal partial class DirectoryEntryHeader : ZipFileEntry
 {
+    private const int FixedHeaderSize = 42; // Excludes the signature already read by the factory.
+
     public DirectoryEntryHeader(IArchiveEncoding archiveEncoding)
         : base(ZipHeaderType.DirectoryEntry, archiveEncoding) { }
 
     internal override void Read(BinaryReader reader)
     {
-        Version = reader.ReadUInt16();
-        VersionNeededToExtract = reader.ReadUInt16();
-        Flags = (HeaderFlags)reader.ReadUInt16();
-        CompressionMethod = (ZipCompressionMethod)reader.ReadUInt16();
-        OriginalLastModifiedTime = LastModifiedTime = reader.ReadUInt16();
-        OriginalLastModifiedDate = LastModifiedDate = reader.ReadUInt16();
-        Crc = reader.ReadUInt32();
-        IsCrcAvailable = true;
-        CompressedSize = reader.ReadUInt32();
-        UncompressedSize = reader.ReadUInt32();
-        var nameLength = reader.ReadUInt16();
-        var extraLength = reader.ReadUInt16();
-        var commentLength = reader.ReadUInt16();
-        DiskNumberStart = reader.ReadUInt16();
-        InternalFileAttributes = reader.ReadUInt16();
-        ExternalFileAttributes = reader.ReadUInt32();
-        RelativeOffsetOfEntryHeader = reader.ReadUInt32();
+        Span<byte> header = stackalloc byte[FixedHeaderSize];
+        ReadFixedHeader(reader, header);
+        var (nameLength, extraLength, commentLength) = ParseFixedHeader(header);
 
         var name = reader.ReadBytes(nameLength);
         var extra = reader.ReadBytes(extraLength);
         var comment = reader.ReadBytes(commentLength);
 
         ProcessReadData(name, extra, comment);
+    }
+
+    private (ushort NameLength, ushort ExtraLength, ushort CommentLength) ParseFixedHeader(
+        ReadOnlySpan<byte> header
+    )
+    {
+        Version = BinaryPrimitives.ReadUInt16LittleEndian(header);
+        VersionNeededToExtract = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(2));
+        Flags = (HeaderFlags)BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(4));
+        CompressionMethod = (ZipCompressionMethod)
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(6));
+        OriginalLastModifiedTime = LastModifiedTime = BinaryPrimitives.ReadUInt16LittleEndian(
+            header.Slice(8)
+        );
+        OriginalLastModifiedDate = LastModifiedDate = BinaryPrimitives.ReadUInt16LittleEndian(
+            header.Slice(10)
+        );
+        Crc = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(12));
+        IsCrcAvailable = true;
+        CompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(16));
+        UncompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(20));
+        DiskNumberStart = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(30));
+        InternalFileAttributes = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(32));
+        ExternalFileAttributes = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(34));
+        RelativeOffsetOfEntryHeader = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(38));
+        return (
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(24)),
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(26)),
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(28))
+        );
     }
 
     private void ProcessReadData(byte[] name, byte[] extra, byte[] comment)
