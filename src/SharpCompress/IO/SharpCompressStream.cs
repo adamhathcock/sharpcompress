@@ -87,6 +87,8 @@ public partial class SharpCompressStream : Stream, IStreamStack
     /// </summary>
     internal virtual bool IsRecording => _isRecording;
 
+    internal int? RecordingBufferCapacity => IsRecording ? _ringBuffer?.Capacity : null;
+
     protected override void Dispose(bool disposing)
     {
         if (isDisposed)

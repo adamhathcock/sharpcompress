@@ -1,6 +1,7 @@
 using System;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
+using SharpCompress.Common.Rar.Headers;
 using SharpCompress.Compressors;
 using SharpCompress.Providers;
 
@@ -61,7 +62,8 @@ public sealed record ReaderOptions : IReaderOptions
     public IArchiveEncoding ArchiveEncoding { get; set; } = new ArchiveEncoding();
 
     /// <summary>
-    /// Look for RarArchive (Check for self-extracting archives or cases where RarArchive isn't at the start of the file)
+    /// Search for embedded or self-extracting archives within 4 MiB for RAR and 8 MiB for 7z.
+    /// Searching beyond the start of a 7z stream requires a seekable stream.
     /// </summary>
     public bool LookForHeader { get; set; }
 
@@ -103,8 +105,9 @@ public sealed record ReaderOptions : IReaderOptions
     /// by rewinding and re-reading the same data.
     /// </para>
     /// <para>
-    /// <b>Default:</b> Constants.RewindableBufferSize (163840 bytes / 160KB) - sized to cover
-    /// ZStandard's worst-case first block on a tar archive (~131KB including header overhead).
+    /// <b>Default:</b> <see cref="Constants.RewindableBufferSize"/>.
+    /// With <see cref="LookForHeader"/> enabled, reader auto-detection defaults to at least
+    /// 4 MiB plus the RAR signature size so it can replay the entire search.
     /// </para>
     /// <para>
     /// <b>Typical usage:</b> 500-1000 bytes for most archives
@@ -112,7 +115,7 @@ public sealed record ReaderOptions : IReaderOptions
     /// <para>
     /// <b>Increase if:</b>
     /// <list type="bullet">
-    /// <item>Opening self-extracting RAR archives (may need 512KB+)</item>
+    /// <item>Using a custom buffer size for embedded RAR archives; it must hold the prefix and signature.</item>
     /// <item>Format detection fails with "recording anchor" errors</item>
     /// <item>Using custom formats with large headers</item>
     /// </list>
@@ -124,10 +127,9 @@ public sealed record ReaderOptions : IReaderOptions
     /// </remarks>
     /// <example>
     /// <code>
-    /// // For self-extracting archives, use larger buffer
+    /// // For self-extracting RAR archives, use the default buffer for the larger search
     /// var options = new ReaderOptions
     /// {
-    ///     RewindableBufferSize = 1_048_576, // 1MB
     ///     LookForHeader = true
     /// };
     /// using var reader = ReaderFactory.OpenReader(networkStream, options);
@@ -186,7 +188,10 @@ public sealed record ReaderOptions : IReaderOptions
     /// Creates ReaderOptions for self-extracting archives that require header search.
     /// </summary>
     public static ReaderOptions ForSelfExtractingArchive(string? password = null) =>
-        Default.WithLookForHeader(true).WithPassword(password).WithRewindableBufferSize(1_048_576); // 1MB for SFX archives
+        Default
+            .WithLookForHeader(true)
+            .WithPassword(password)
+            .WithRewindableBufferSize(MarkHeader.SfxProbeSize);
 
     // Note: Parameterized constructors have been removed.
     // Use fluent With*() helpers or object initializers instead:

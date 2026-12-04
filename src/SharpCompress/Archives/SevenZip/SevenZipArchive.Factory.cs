@@ -1,10 +1,10 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Common.SevenZip;
 using SharpCompress.IO;
 using SharpCompress.Readers;
 
@@ -150,7 +150,7 @@ public partial class SevenZipArchive
     {
         try
         {
-            return SignatureMatch(stream, readerOptions?.LookForHeader ?? false);
+            return SevenZipSignature.Find(stream, readerOptions?.LookForHeader ?? false);
         }
         catch
         {
@@ -174,90 +174,13 @@ public partial class SevenZipArchive
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            return await SignatureMatchAsync(
-                    stream,
-                    readerOptions?.LookForHeader ?? false,
-                    cancellationToken
-                )
+            return await SevenZipSignature
+                .FindAsync(stream, readerOptions?.LookForHeader ?? false, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch
         {
             return false;
-        }
-    }
-
-    private static ReadOnlySpan<byte> Signature => [(byte)'7', (byte)'z', 0xBC, 0xAF, 0x27, 0x1C];
-
-    private static bool SignatureMatch(Stream stream, bool lookForHeader)
-    {
-        var buffer = ArrayPool<byte>.Shared.Rent(6);
-        try
-        {
-            var maxScanOffset = lookForHeader ? 0x80000 - 20 : 0;
-            for (var offset = 0; offset <= maxScanOffset; offset++)
-            {
-                stream.ReadExact(buffer, 0, 6);
-                if (buffer.AsSpan().Slice(0, 6).SequenceEqual(Signature))
-                {
-                    return true;
-                }
-
-                if (!lookForHeader || !stream.CanSeek || stream.Length - stream.Position < 6)
-                {
-                    return false;
-                }
-
-                stream.Position -= 5;
-            }
-
-            return false;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-    }
-
-    private static async ValueTask<bool> SignatureMatchAsync(
-        Stream stream,
-        bool lookForHeader,
-        CancellationToken cancellationToken
-    )
-    {
-        var buffer = ArrayPool<byte>.Shared.Rent(6);
-        try
-        {
-            var maxScanOffset = lookForHeader ? 0x80000 - 20 : 0;
-            for (var offset = 0; offset <= maxScanOffset; offset++)
-            {
-                if (
-                    !await stream
-                        .ReadFullyAsync(buffer, 0, 6, cancellationToken)
-                        .ConfigureAwait(false)
-                )
-                {
-                    return false;
-                }
-
-                if (buffer.AsSpan().Slice(0, 6).SequenceEqual(Signature))
-                {
-                    return true;
-                }
-
-                if (!lookForHeader || !stream.CanSeek || stream.Length - stream.Position < 6)
-                {
-                    return false;
-                }
-
-                stream.Position -= 5;
-            }
-
-            return false;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 }

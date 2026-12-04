@@ -443,7 +443,7 @@ var sfx = ReaderOptions.ForSelfExtractingArchive("password");
 // Faster detection when the container is known
 var hinted = ReaderOptions.ForExternalStream.WithExtensionHint("tar.gz");
 
-// Increase for non-seekable streams with large detection probes, such as SFX RAR
+// Override the rewind buffer for a non-seekable stream with a large detection probe
 var buffered = ReaderOptions.ForExternalStream.WithRewindableBufferSize(1_048_576);
 
 // Opt in to formats' optional parallel decode (e.g. 7-Zip's automatic parallel LZMA2
@@ -466,6 +466,12 @@ var extractionOptions = new ExtractionOptions
 // - file path / FileInfo overloads use LeaveStreamOpen = false
 // - stream overloads use LeaveStreamOpen = true
 ```
+
+`LookForHeader` searches for embedded RAR signatures up to 4 MiB from the starting
+position and 7z signatures up to 8 MiB on seekable streams. For non-seekable reader
+auto-detection with `LookForHeader` enabled, leave `RewindableBufferSize` unset to
+use the larger default. If you set it explicitly, it must cover the RAR prefix
+and signature.
 
 Alternative: traditional object initializer:
 

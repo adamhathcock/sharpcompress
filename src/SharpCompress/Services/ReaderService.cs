@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using Pure.DI;
 using SharpCompress.Common;
+using SharpCompress.Common.Rar.Headers;
 using SharpCompress.Factories;
 using SharpCompress.IO;
 using SharpCompress.Readers;
@@ -44,7 +45,7 @@ internal sealed partial class ReaderService(IFactoryCatalog catalog) : IReaderSe
 
         var sharpCompressStream = SharpCompressStream.Create(
             stream,
-            bufferSize: options.RewindableBufferSize
+            bufferSize: GetRewindableBufferSize(options)
         );
         sharpCompressStream.StartRecording();
 
@@ -88,4 +89,12 @@ internal sealed partial class ReaderService(IFactoryCatalog catalog) : IReaderSe
             "Cannot determine compressed stream type.  Supported Reader Formats: Ace, Arc, Arj, Zip, GZip, BZip2, Tar, Rar, LZip, Lzw, XZ, ZStandard"
         );
     }
+
+    private static int? GetRewindableBufferSize(ReaderOptions options) =>
+        options.RewindableBufferSize
+        ?? (
+            options.LookForHeader
+                ? Math.Max(Constants.RewindableBufferSize, MarkHeader.SfxProbeSize)
+                : null
+        );
 }

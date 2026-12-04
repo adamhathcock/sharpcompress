@@ -1,13 +1,20 @@
 using System;
 using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
+using SharpCompress.IO;
 
 namespace SharpCompress.Common.Rar.Headers;
 
 internal partial class MarkHeader : IRarHeader
 {
-    private const int MAX_SFX_SIZE = 0x80000 - 16; //archive.cpp line 136
+    private const int MaxSfxOffset = 4 * 1024 * 1024;
+    private const int MaxSignatureSize = 8;
+    private const byte SignatureStart = 0x52;
+    internal const int SfxProbeSize = MaxSfxOffset + MaxSignatureSize;
+
+    private static ReadOnlySpan<byte> Rar4Signature => [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
+    private static ReadOnlySpan<byte> Rar5Signature =>
+        [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
+    private static ReadOnlySpan<byte> OldSignature => [0x52, 0x45, 0x7E, 0x5E];
 
     internal bool OldNumberingFormat { get; private set; }
 
@@ -17,118 +24,30 @@ internal partial class MarkHeader : IRarHeader
 
     public HeaderType HeaderType => HeaderType.Mark;
 
-    private static byte GetByte(Stream stream)
+    // A rolling buffer advertises CanSeek, but only supports seeking within its retained bytes.
+    private static bool CanReadAhead(Stream stream) =>
+        stream.CanSeek
+        && (stream is not SharpCompressStream wrapper || wrapper.BaseStream().CanSeek);
+
+    private static int Match(ReadOnlySpan<byte> candidate)
     {
-        var b = stream.ReadByte();
-        if (b != -1)
+        if (candidate.StartsWith(Rar4Signature))
         {
-            return (byte)b;
+            return Rar4Signature.Length;
         }
-        throw new IncompleteArchiveException("Unexpected end of stream.");
+        if (candidate.StartsWith(Rar5Signature))
+        {
+            return Rar5Signature.Length;
+        }
+        if (candidate.StartsWith(OldSignature))
+        {
+            throw new InvalidFormatException("Rar format version pre-4 is unsupported.");
+        }
+        return 0;
     }
 
-    public static MarkHeader Read(Stream stream, bool leaveStreamOpen, bool lookForHeader)
-    {
-        var maxScanIndex = lookForHeader ? MAX_SFX_SIZE : 0;
-        try
-        {
-            var start = -1;
-            var b = GetByte(stream);
-            start++;
-            while (start <= maxScanIndex)
-            {
-                // Rar old signature: 52 45 7E 5E
-                // Rar4 signature:    52 61 72 21 1A 07 00
-                // Rar5 signature:    52 61 72 21 1A 07 01 00
-                if (b == 0x52)
-                {
-                    b = GetByte(stream);
-                    start++;
-                    if (b == 0x61)
-                    {
-                        b = GetByte(stream);
-                        start++;
-                        if (b != 0x72)
-                        {
-                            continue;
-                        }
-
-                        b = GetByte(stream);
-                        start++;
-                        if (b != 0x21)
-                        {
-                            continue;
-                        }
-
-                        b = GetByte(stream);
-                        start++;
-                        if (b != 0x1a)
-                        {
-                            continue;
-                        }
-
-                        b = GetByte(stream);
-                        start++;
-                        if (b != 0x07)
-                        {
-                            continue;
-                        }
-
-                        b = GetByte(stream);
-                        start++;
-                        if (b == 1)
-                        {
-                            b = GetByte(stream);
-                            start++;
-                            if (b != 0)
-                            {
-                                continue;
-                            }
-
-                            return new MarkHeader(true); // Rar5
-                        }
-                        else if (b == 0)
-                        {
-                            return new MarkHeader(false); // Rar4
-                        }
-                    }
-                    else if (b == 0x45)
-                    {
-                        b = GetByte(stream);
-                        start++;
-                        if (b != 0x7e)
-                        {
-                            continue;
-                        }
-
-                        b = GetByte(stream);
-                        start++;
-                        if (b != 0x5e)
-                        {
-                            continue;
-                        }
-
-                        throw new InvalidFormatException(
-                            "Rar format version pre-4 is unsupported."
-                        );
-                    }
-                }
-                else
-                {
-                    b = GetByte(stream);
-                    start++;
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            if (!leaveStreamOpen)
-            {
-                stream.Dispose();
-            }
-            throw new InvalidFormatException("Error trying to read rar signature.", e);
-        }
-
-        throw new InvalidFormatException("Rar signature not found");
-    }
+    private static bool IsPartialMatch(ReadOnlySpan<byte> candidate) =>
+        Rar4Signature.StartsWith(candidate)
+        || Rar5Signature.StartsWith(candidate)
+        || OldSignature.StartsWith(candidate);
 }

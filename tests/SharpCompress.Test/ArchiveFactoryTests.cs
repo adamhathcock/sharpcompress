@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
@@ -193,6 +194,108 @@ public class ArchiveFactoryTests : TestBase
 
         Assert.True(result.IsArchive);
         Assert.Equal(expectedType, result.Type);
+    }
+
+    [Theory]
+    [InlineData("7Zip.nonsolid.7z", ArchiveType.SevenZip, 8 * 1024 * 1024)]
+    [InlineData("Rar.rar", ArchiveType.Rar, 4 * 1024 * 1024)]
+    [InlineData("Rar5.rar", ArchiveType.Rar, 4 * 1024 * 1024)]
+    [InlineData("7Zip.nonsolid.7z", ArchiveType.SevenZip, 16 * 1024 - 3)]
+    [InlineData("Rar5.rar", ArchiveType.Rar, 16 * 1024 - 3)]
+    public async ValueTask OpenArchive_WithEmbeddedHeader_ReadsEntries(
+        string archiveName,
+        ArchiveType archiveType,
+        int prefixLength
+    )
+    {
+        using var stream = CreatePrefixedArchiveStream(archiveName, prefixLength, (byte)'X');
+        stream.Position = 0;
+        var options = ReaderOptions.ForExternalStream.WithLookForHeader(true);
+
+        Assert.True(ArchiveFactory.IsArchive(stream, options, out var type));
+        Assert.Equal(archiveType, type);
+        Assert.Equal(
+            (true, (ArchiveType?)archiveType),
+            await ArchiveFactory.IsArchiveAsync(stream, options)
+        );
+        Assert.Equal(0, stream.Position);
+
+        using (var archive = ArchiveFactory.OpenArchive(stream, options))
+        using (
+            var entryStream = archive.Entries.First(entry => !entry.IsDirectory).OpenEntryStream()
+        )
+        {
+            Assert.NotEqual(-1, entryStream.ReadByte());
+        }
+
+        stream.Position = 0;
+        await using var asyncArchive = await ArchiveFactory.OpenAsyncArchive(stream, options);
+        Assert.Contains(await asyncArchive.EntriesAsync.ToListAsync(), entry => !entry.IsDirectory);
+    }
+
+    [Theory]
+    [InlineData("7Zip.nonsolid.7z", 8 * 1024 * 1024 + 1)]
+    [InlineData("Rar5.rar", 4 * 1024 * 1024 + 1)]
+    public async ValueTask IsArchive_WithHeaderBeyondSearchLimit_ReturnsFalse(
+        string archiveName,
+        int prefixLength
+    )
+    {
+        using var stream = CreatePrefixedArchiveStream(archiveName, prefixLength, (byte)'X');
+        stream.Position = 0;
+        var options = ReaderOptions.ForExternalStream.WithLookForHeader(true);
+
+        Assert.False(ArchiveFactory.IsArchive(stream, options, out _));
+        Assert.False((await ArchiveFactory.IsArchiveAsync(stream, options)).IsArchive);
+    }
+
+    [Theory]
+    [InlineData("Rar.rar")]
+    [InlineData("Rar5.rar")]
+    public async ValueTask OpenReader_WithLargeRarPrefix_ReadsForwardOnlyStream(string archiveName)
+    {
+        using var stream = CreatePrefixedArchiveStream(archiveName, 3 * 1024 * 1024, (byte)'X');
+        stream.Position = 0;
+        using var forwardOnly = new ForwardOnlyStream(stream);
+        var options = ReaderOptions.ForExternalStream.WithLookForHeader(true);
+
+        using (var reader = ReaderFactory.OpenReader(forwardOnly, options))
+        {
+            Assert.Equal(ArchiveType.Rar, reader.Type);
+            Assert.True(reader.MoveToNextEntry());
+        }
+
+        stream.Position = 0;
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(forwardOnly, options);
+        Assert.Equal(ArchiveType.Rar, asyncReader.Type);
+        Assert.True(await asyncReader.MoveToNextEntryAsync());
+    }
+
+    [Fact]
+    public async ValueTask OpenReader_WithSmallRewindBuffer_ContinuesProbingAfterRar()
+    {
+        using var stream = new MemoryStream();
+        using (var tar = File.OpenRead(GetTestArchivePath("Tar.tar")))
+        {
+            tar.CopyTo(stream);
+        }
+        stream.SetLength(2 * 1024 * 1024);
+        stream.Position = 0;
+        using var forwardOnly = new ForwardOnlyStream(stream);
+        var options = ReaderOptions
+            .ForExternalStream.WithLookForHeader(true)
+            .WithRewindableBufferSize(1024 * 1024);
+
+        using (var reader = ReaderFactory.OpenReader(forwardOnly, options))
+        {
+            Assert.Equal(ArchiveType.Tar, reader.Type);
+            Assert.True(reader.MoveToNextEntry());
+        }
+
+        stream.Position = 0;
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(forwardOnly, options);
+        Assert.Equal(ArchiveType.Tar, asyncReader.Type);
+        Assert.True(await asyncReader.MoveToNextEntryAsync());
     }
 
     [Theory]
@@ -1019,10 +1122,15 @@ public class ArchiveFactoryTests : TestBase
         Assert.True(info.IsMultiVolume);
     }
 
-    private MemoryStream CreatePrefixedArchiveStream(string archiveName, int prefixLength)
+    private MemoryStream CreatePrefixedArchiveStream(
+        string archiveName,
+        int prefixLength,
+        byte prefixByte = 0
+    )
     {
         var archiveBytes = File.ReadAllBytes(GetTestArchivePath(archiveName));
         var buffer = new byte[prefixLength + archiveBytes.Length];
+        buffer.AsSpan(0, prefixLength).Fill(prefixByte);
 
         archiveBytes.CopyTo(buffer, prefixLength);
 
