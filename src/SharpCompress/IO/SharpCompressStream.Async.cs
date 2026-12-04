@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -119,6 +120,7 @@ public partial class SharpCompressStream
         return ReadAsyncCore(buffer, cancellationToken);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadAsyncCore(
         Memory<byte> buffer,
         CancellationToken cancellationToken
@@ -140,6 +142,7 @@ public partial class SharpCompressStream
     /// <summary>
     /// Async version of ReadWithRingBuffer for Memory&lt;byte&gt;.
     /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadWithRingBufferAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken
