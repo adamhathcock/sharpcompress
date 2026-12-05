@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -284,6 +285,7 @@ internal sealed class Lzma2EncoderStream : Stream
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask FlushChunkAsync(CancellationToken cancellationToken = default)
     {
         if (_bufferPosition == 0)
@@ -418,6 +420,7 @@ internal sealed class Lzma2EncoderStream : Stream
         compressedData.WriteTo(_output);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteCompressedChunkAsync(
         int uncompressedSize,
         PooledMemoryStream compressedData,
@@ -489,6 +492,7 @@ internal sealed class Lzma2EncoderStream : Stream
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteUncompressedChunksAsync(
         ReadOnlyMemory<byte> data,
         CancellationToken cancellationToken = default
