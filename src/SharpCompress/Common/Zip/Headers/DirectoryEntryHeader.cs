@@ -57,12 +57,14 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
 
         LoadExtra(extra);
 
-        var unicodePathExtra = Extra.FirstOrDefault(u =>
-            u.Type == ExtraDataType.UnicodePathExtraField
-        );
-        if (unicodePathExtra != null && ArchiveEncoding.Forced == null)
+        var unicodePathExtra = Extra.OfType<ExtraUnicodePathExtraField>().FirstOrDefault();
+        if (
+            unicodePathExtra != null
+            && ArchiveEncoding.Forced == null
+            && unicodePathExtra.TryGetUnicodeName(name, out var unicodeName)
+        )
         {
-            Name = ((ExtraUnicodePathExtraField)unicodePathExtra).UnicodeName;
+            Name = unicodeName;
         }
 
         var zip64ExtraData = Extra.OfType<Zip64ExtendedInformationExtraField>().FirstOrDefault();

@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Text;
+using SharpCompress.Compressors.Xz;
 
 namespace SharpCompress.Common.Zip.Headers;
 
@@ -38,15 +39,7 @@ internal sealed class ExtraUnicodePathExtraField : ExtraData
 
     internal byte Version => DataBytes[0];
 
-    internal byte[] NameCrc32
-    {
-        get
-        {
-            var crc = new byte[4];
-            Buffer.BlockCopy(DataBytes, 1, crc, 0, 4);
-            return crc;
-        }
-    }
+    internal uint NameCrc32 => BinaryPrimitives.ReadUInt32LittleEndian(DataBytes.AsSpan(1, 4));
 
     internal string UnicodeName
     {
@@ -57,6 +50,22 @@ internal sealed class ExtraUnicodePathExtraField : ExtraData
             var nameStr = Encoding.UTF8.GetString(DataBytes, 5, length);
             return nameStr;
         }
+    }
+
+    // APPNOTE 4.6.9: the field only applies when its version is 1 and its CRC
+    // matches the File Name field it was written for. Otherwise the File Name
+    // field has been changed since (for example by a tool that renamed the
+    // entry) and the header name is used.
+    internal bool TryGetUnicodeName(byte[] headerName, out string unicodeName)
+    {
+        if (DataBytes.Length < 5 || Version != 1 || NameCrc32 != Crc32.Compute(headerName))
+        {
+            unicodeName = string.Empty;
+            return false;
+        }
+
+        unicodeName = UnicodeName;
+        return true;
     }
 }
 
