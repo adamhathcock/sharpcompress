@@ -350,9 +350,23 @@ public partial class ZipWriter
 
             decompressed += (uint)count;
             crc.SlurpBlock(buffer, offset, count);
-            await writeStream
-                .WriteAsync(buffer, offset, count, cancellationToken)
-                .ConfigureAwait(false);
+#if SYNC_ONLY
+            writeStream.Write(buffer, offset, count);
+#else
+            // The built-in Zstandard encoder exposes a memory overload on every target.
+            if (writeStream is Compressors.ZStandard.CompressionStream zstandard)
+            {
+                await zstandard
+                    .WriteAsync(buffer.AsMemory(offset, count), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await writeStream
+                    .WriteAsync(buffer, offset, count, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+#endif
 
             CheckPostWriteLimits();
         }
