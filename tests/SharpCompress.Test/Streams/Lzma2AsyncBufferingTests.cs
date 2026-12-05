@@ -26,6 +26,46 @@ public class Lzma2AsyncBufferingTests
         );
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepeatedByteMatchesCrossDictionaryAndReadBoundaries(bool useAsync)
+    {
+        var expected = new byte[65_537];
+        expected.AsSpan(0, 4093).Fill(0xA5);
+        expected.AsSpan(4093).Fill(0x5A);
+        using var packed = new MemoryStream();
+        byte[] properties;
+        using (var encoder = new Lzma2EncoderStream(packed, 4096, 32))
+        {
+            properties = encoder.Properties;
+            encoder.Write(expected, 0, expected.Length);
+        }
+
+        packed.Position = 0;
+        await using var decoder = await LzmaStream.CreateAsync(
+            properties,
+            packed,
+            packed.Length,
+            expected.Length
+        );
+        using var output = new MemoryStream();
+        var buffer = new byte[173];
+        while (true)
+        {
+            var read = useAsync
+                ? await decoder.ReadAsync(buffer.AsMemory(), CancellationToken.None)
+                : decoder.Read(buffer, 0, buffer.Length);
+            if (read == 0)
+            {
+                break;
+            }
+            output.Write(buffer, 0, read);
+        }
+
+        Assert.Equal(expected, output.ToArray());
+    }
+
+    [Theory]
     [InlineData(false, 1)]
     [InlineData(true, 1)]
     [InlineData(false, 7)]

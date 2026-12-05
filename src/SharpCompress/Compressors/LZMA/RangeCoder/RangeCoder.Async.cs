@@ -115,12 +115,14 @@ internal partial class Decoder
         while (_fastBufferLen < remaining)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var requested = remaining - _fastBufferLen;
             var read = await _stream
-                .ReadAsync(
-                    _fastBuffer.AsMemory(_fastBufferLen, remaining - _fastBufferLen),
-                    cancellationToken
-                )
+                .ReadAsync(_fastBuffer.AsMemory(_fastBufferLen, requested), cancellationToken)
                 .ConfigureAwait(false);
+            if ((uint)read > (uint)requested)
+            {
+                throw new InvalidFormatException("LZMA: invalid compressed input read count.");
+            }
             if (read == 0)
             {
                 break;

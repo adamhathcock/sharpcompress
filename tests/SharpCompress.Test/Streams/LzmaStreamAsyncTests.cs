@@ -227,11 +227,29 @@ public class LzmaStreamAsyncTests : TestBase
         Assert.Equal(LzmaResultData, output.ToArray());
     }
 
+    [Fact]
+    public async Task LzmaStream_RejectsOversizedReadCountBeforeDecodingBufferedInput()
+    {
+        using var packed = new MemoryStream(LzmaData) { Position = 13 };
+        using var input = new RangeReadInput(packed) { ReportOversizedBulkRead = true };
+        await using var decoder = await LzmaStream.CreateAsync(
+            LzmaData.AsSpan(0, 5).ToArray(),
+            input,
+            inputSize: LzmaData.Length - 13,
+            outputSize: LzmaResultData.Length
+        );
+
+        await Assert.ThrowsAsync<InvalidFormatException>(() =>
+            decoder.ReadAsync(new byte[1], 0, 1, CancellationToken.None)
+        );
+    }
+
     private sealed class RangeReadInput(Stream stream)
         : TestStream(stream, read: true, write: false, seek: false)
     {
         public bool RequestedMultipleBytes { get; private set; }
         public CancellationTokenSource? CancelAfterBulkRead { get; set; }
+        public bool ReportOversizedBulkRead { get; set; }
 
         public override ValueTask<int> ReadAsync(
             Memory<byte> buffer,
@@ -239,6 +257,10 @@ public class LzmaStreamAsyncTests : TestBase
         )
         {
             RequestedMultipleBytes |= buffer.Length > 1;
+            if (buffer.Length > 1 && ReportOversizedBulkRead)
+            {
+                return new ValueTask<int>(buffer.Length + 1);
+            }
             var read = base.ReadAsync(buffer[..Math.Min(buffer.Length, 7)], cancellationToken);
             if (buffer.Length > 1)
             {
