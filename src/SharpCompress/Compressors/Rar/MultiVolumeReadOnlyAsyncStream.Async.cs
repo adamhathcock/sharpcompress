@@ -21,28 +21,51 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
         return stream;
     }
 
-#if NET8_0_OR_GREATER
     public override async ValueTask DisposeAsync()
     {
-        await base.DisposeAsync().ConfigureAwait(false);
-        if (filePartEnumerator != null)
+        try
         {
-            await filePartEnumerator.DisposeAsync().ConfigureAwait(false);
+            await DisposeFilePartsAsync().ConfigureAwait(false);
         }
-        currentStream = null;
+        finally
+        {
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
     }
-#else
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        //acceptable for now?
-#pragma warning disable VSTHRD002 // Avoid problematic synchronous waits
-        filePartEnumerator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-#pragma warning restore VSTHRD002 // Avoid problematic synchronous waits
+        if (!disposing)
+        {
+            return;
+        }
 
-        currentStream = null;
+        // An explicitly synchronous caller still needs to release the async enumerator.
+        var disposal = DisposeFilePartsAsync();
+#pragma warning disable VSTHRD002 // Avoid problematic synchronous waits
+        if (disposal.IsCompleted)
+        {
+            disposal.GetAwaiter().GetResult();
+        }
+        else
+        {
+            // A pending IValueTaskSource need not support blocking in GetResult.
+            disposal.AsTask().GetAwaiter().GetResult();
+        }
+#pragma warning restore VSTHRD002 // Avoid problematic synchronous waits
     }
-#endif
+
+    private ValueTask DisposeFilePartsAsync()
+    {
+        if (isDisposed)
+        {
+            return default;
+        }
+        isDisposed = true;
+        currentStream = null;
+        return filePartEnumerator.DisposeAsync();
+    }
 
     public override async Task<int> ReadAsync(
         byte[] buffer,

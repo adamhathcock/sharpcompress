@@ -15,6 +15,24 @@ namespace SharpCompress.Compressors.Rar;
 
 internal partial class RarStream
 {
+    public override async ValueTask DisposeAsync()
+    {
+        if (isDisposed)
+        {
+            return;
+        }
+
+        ReleaseReadBuffer();
+        try
+        {
+            await readStream.DisposeAsyncCompat().ConfigureAwait(false);
+        }
+        finally
+        {
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     /// <summary>
     /// Asynchronously initializes the RAR stream for reading.
     /// </summary>
