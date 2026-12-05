@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA.RangeCoder;
 
@@ -151,11 +152,17 @@ internal partial class Decoder
         {
             throw new IncompleteArchiveException("Unexpected end of stream.");
         }
-        _fastLimit = inputSize;
+        // A directly packed 7z input is bounded even when its coder does not
+        // require consuming every packed byte. Use its remaining length only
+        // for read-ahead; LzmaStream still validates against inputSize.
+        _fastLimit =
+            inputSize < 0 && stream is BufferedSubStream packedInput
+                ? packedInput.Length
+                : inputSize;
         _fastBufferPos = 0;
         _fastBufferLen = 0;
         _fastEndOfStream = false;
-        _fastBufferSafeUnbounded = stream is SharpCompress.IO.BufferedSubStream;
+        _fastBufferSafeUnbounded = stream is BufferedSubStream;
 #endif
 
         // Initialization is shared with callers that may choose synchronous decoding.

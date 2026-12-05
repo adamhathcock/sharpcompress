@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.Xz;
+using SharpCompress.IO;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
@@ -116,6 +117,34 @@ public class LzmaStreamAsyncTests : TestBase
         Assert.Equal(LzmaResultData, output.ToArray());
         Assert.Equal(knownCompressedSize, input.RequestedMultipleBytes);
         Assert.Equal(0xAB, packed.ReadByte());
+    }
+
+    [Fact]
+    public async Task LzmaStream_AsyncReadsAheadWithinPackedSubstreamWithoutRequiringExactSize()
+    {
+        const int headerSize = 13;
+        using var input = new MemoryStream();
+        input.Write(LzmaData);
+        input.WriteByte(0xA5); // Padding inside the pack stream.
+        input.WriteByte(0xAB); // Next pack stream.
+        using var packed = new BufferedSubStream(
+            input,
+            headerSize,
+            LzmaData.Length - headerSize + 1
+        );
+        await using var decoder = await LzmaStream.CreateAsync(
+            LzmaData.AsSpan(0, 5).ToArray(),
+            packed,
+            inputSize: -1,
+            outputSize: LzmaResultData.Length,
+            leaveOpen: true
+        );
+        using var output = new MemoryStream();
+        await decoder.CopyToAsync(output, CancellationToken.None);
+
+        Assert.Equal(LzmaResultData, output.ToArray());
+        Assert.Equal(0, packed.Length);
+        Assert.Equal(0xAB, input.ReadByte());
     }
 
     private sealed class RangeReadInput(Stream stream)
