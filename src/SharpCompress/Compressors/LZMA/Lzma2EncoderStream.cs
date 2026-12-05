@@ -329,11 +329,11 @@ internal sealed class Lzma2EncoderStream : Stream
 
     private PooledMemoryStream? TryCompressBlock(byte[] data, int length)
     {
-        using var inputMs = new MemoryStream(data, 0, length, writable: false);
+        using var input = _encoder.BorrowInput(data.AsMemory(0, length));
         var outputMs = new PooledMemoryStream();
         try
         {
-            _encoder.Code(inputMs, outputMs, length, -1, null);
+            _encoder.Code(input.Stream, outputMs, length, -1, null);
             // This encoder does not emit an end marker. All bytes emitted before
             // the final range flush are needed to decode the input symbols, so
             // trimming the flush cannot make this lower bound any smaller.

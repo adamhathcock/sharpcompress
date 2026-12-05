@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.RangeCoder;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
 
@@ -511,6 +512,7 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
 
     private Optimal[] _optimum;
     private BinTree _matchFinder;
+    private ReadOnlyMemoryStream _inputAdapter;
     private readonly RangeCoder.Encoder _rangeEncoder = new();
     internal long FinalRangeFlushBytes => _rangeEncoder.FinalRangeFlushBytes;
 
@@ -625,6 +627,8 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
     public void Dispose()
     {
         ReleaseOutStream();
+        _inputAdapter?.Dispose();
+        _inputAdapter = null;
         _lenEncoder.Dispose();
         _repMatchLenEncoder.Dispose();
         if (_optimum is not null)
@@ -635,6 +639,32 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         _literalEncoder.Dispose();
         _matchFinder?.Dispose();
         _matchFinder = null;
+    }
+
+    internal InputScope BorrowInput(byte[] buffer, int index, int count)
+    {
+        ThrowHelper.ThrowIfNull(buffer, nameof(buffer));
+        ThrowHelper.ThrowIfNegative(index, nameof(index));
+        ThrowHelper.ThrowIfNegative(count, nameof(count));
+        if (index > buffer.Length - count)
+        {
+            throw new ArgumentException("Offset and length exceed the buffer bounds.");
+        }
+        return BorrowInput(buffer.AsMemory(index, count));
+    }
+
+    internal InputScope BorrowInput(ReadOnlyMemory<byte> memory)
+    {
+        var input = _inputAdapter ??= new ReadOnlyMemoryStream(default);
+        input.Reset(memory);
+        return new InputScope(input);
+    }
+
+    internal readonly struct InputScope(ReadOnlyMemoryStream input) : IDisposable
+    {
+        public Stream Stream => input;
+
+        public void Dispose() => input.Reset(default);
     }
 
     private void SetWriteEndMarkerMode(bool writeEndMarker) => _writeEndMark = writeEndMarker;

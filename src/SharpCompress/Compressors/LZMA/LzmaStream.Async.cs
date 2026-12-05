@@ -488,8 +488,9 @@ public partial class LzmaStream
         cancellationToken.ThrowIfCancellationRequested();
         if (_encoder != null)
         {
+            using var input = _encoder.BorrowInput(buffer, offset, count);
             _position = await _encoder
-                .CodeAsync(new MemoryStream(buffer, offset, count), false, cancellationToken)
+                .CodeAsync(input.Stream, false, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
@@ -504,9 +505,9 @@ public partial class LzmaStream
         cancellationToken.ThrowIfCancellationRequested();
         if (_encoder != null)
         {
-            using var input = new ReadOnlyMemoryStream(buffer);
+            using var input = _encoder.BorrowInput(buffer);
             _position = await _encoder
-                .CodeAsync(input, false, cancellationToken)
+                .CodeAsync(input.Stream, false, cancellationToken)
                 .ConfigureAwait(false);
         }
     }

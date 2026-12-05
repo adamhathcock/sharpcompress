@@ -662,7 +662,8 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         ThrowIfDisposed();
         if (_encoder != null)
         {
-            _position = _encoder.Code(new MemoryStream(buffer, offset, count), false);
+            using var input = _encoder.BorrowInput(buffer, offset, count);
+            _position = _encoder.Code(input.Stream, false);
         }
     }
 

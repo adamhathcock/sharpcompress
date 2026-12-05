@@ -321,10 +321,22 @@ public class LzmaScratchTests
         var properties = encoder.Properties;
         await using (encoder)
         {
-            for (var i = 0; i < 4; i++)
-            {
-                await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
-            }
+            encoder.Write(bytes, 7, 4096);
+            var coreEncoder = typeof(LzmaStream)
+                .GetField("_encoder", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(encoder)!;
+            var inputField = coreEncoder
+                .GetType()
+                .GetField("_inputAdapter", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var input = Assert.IsAssignableFrom<Stream>(inputField.GetValue(coreEncoder));
+            Assert.Equal(0, input.Length);
+
+            await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
+            await encoder.WriteAsync(bytes, 7, 4096, CancellationToken.None);
+            await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
+            Assert.Same(input, inputField.GetValue(coreEncoder));
+            Assert.Equal(0, input.Length);
+
             using var cancelled = new CancellationTokenSource();
             cancelled.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
