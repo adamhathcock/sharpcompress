@@ -135,6 +135,7 @@ internal sealed class Lzma2EncoderStream : Stream
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public override async ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
         CancellationToken cancellationToken = default
@@ -205,6 +206,7 @@ internal sealed class Lzma2EncoderStream : Stream
 
     private static readonly byte[] _endMarker = [0x00];
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
 #if STREAM_DISPOSEASYNC
     public override async ValueTask DisposeAsync()
 #else
