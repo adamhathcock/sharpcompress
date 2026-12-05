@@ -229,25 +229,32 @@ public class LzmaScratchTests
         var trial = encoder
             .GetType()
             .GetField("_trialDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(encoder)!;
-        var literals = trial
-            .GetType()
-            .GetField("_literalDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(trial)!;
-        Assert.Null(
-            literals
+            .GetValue(encoder);
+        if (!random)
+        {
+            Assert.NotNull(trial);
+        }
+        if (trial is not null)
+        {
+            var literals = trial
                 .GetType()
-                .GetField("_models", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(literals)
-        );
+                .GetField("_literalDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(trial)!;
+            Assert.Null(
+                literals
+                    .GetType()
+                    .GetField("_models", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(literals)
+            );
 #if !LEGACY_DOTNET
-        Assert.Null(
-            trial
-                .GetType()
-                .GetField("_fLiteral", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(trial)
-        );
+            Assert.Null(
+                trial
+                    .GetType()
+                    .GetField("_fLiteral", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(trial)
+            );
 #endif
+        }
         packed.Position = 0;
         using var decoder = LzmaStream.Create(
             properties,

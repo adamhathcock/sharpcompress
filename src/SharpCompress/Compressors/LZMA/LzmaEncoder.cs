@@ -494,6 +494,7 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
     private Optimal[] _optimum;
     private BinTree _matchFinder;
     private readonly RangeCoder.Encoder _rangeEncoder = new();
+    internal long FinalRangeFlushBytes => _rangeEncoder.FinalRangeFlushBytes;
 
     private readonly BitEncoder[] _isMatch = new BitEncoder[
         Base.K_NUM_STATES << Base.K_NUM_POS_STATES_BITS_MAX

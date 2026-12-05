@@ -261,11 +261,10 @@ internal sealed class Lzma2EncoderStream : Stream
         var uncompressedData = _buffer.AsSpan(0, uncompressedSize);
         _bufferPosition = 0;
 
-        // Try compressing the data
-        PooledMemoryStream compressed;
+        PooledMemoryStream? compressed;
         try
         {
-            compressed = CompressBlock(_buffer, uncompressedSize);
+            compressed = TryCompressBlock(_buffer, uncompressedSize);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
@@ -275,11 +274,7 @@ internal sealed class Lzma2EncoderStream : Stream
         }
 
         using var compressedScope = compressed;
-        // Check if compressed output fits in a single chunk and is actually smaller
-        if (
-            compressed.Length <= MAX_COMPRESSED_CHUNK_SIZE
-            && compressed.Length < uncompressedData.Length
-        )
+        if (compressed is not null)
         {
             WriteCompressedChunk(uncompressedData.Length, compressed, (int)compressed.Length);
         }
@@ -300,10 +295,10 @@ internal sealed class Lzma2EncoderStream : Stream
         var uncompressedData = _buffer.AsMemory(0, uncompressedSize);
         _bufferPosition = 0;
 
-        PooledMemoryStream compressed;
+        PooledMemoryStream? compressed;
         try
         {
-            compressed = CompressBlock(_buffer, uncompressedSize);
+            compressed = TryCompressBlock(_buffer, uncompressedSize);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
@@ -313,10 +308,7 @@ internal sealed class Lzma2EncoderStream : Stream
         }
 
         using var compressedScope = compressed;
-        if (
-            compressed.Length <= MAX_COMPRESSED_CHUNK_SIZE
-            && compressed.Length < uncompressedData.Length
-        )
+        if (compressed is not null)
         {
             await WriteCompressedChunkAsync(
                     uncompressedData.Length,
@@ -333,16 +325,31 @@ internal sealed class Lzma2EncoderStream : Stream
         }
     }
 
-    private PooledMemoryStream CompressBlock(byte[] data, int length)
+    private PooledMemoryStream? TryCompressBlock(byte[] data, int length)
     {
         using var inputMs = new MemoryStream(data, 0, length, writable: false);
         var outputMs = new PooledMemoryStream();
         try
         {
             _encoder.Code(inputMs, outputMs, length, -1, null);
+            // This encoder does not emit an end marker. All bytes emitted before
+            // the final range flush are needed to decode the input symbols, so
+            // trimming the flush cannot make this lower bound any smaller.
+            var bytesBeforeFlush = outputMs.Length - _encoder.FinalRangeFlushBytes;
+            if (bytesBeforeFlush > MAX_COMPRESSED_CHUNK_SIZE || bytesBeforeFlush >= length)
+            {
+                outputMs.Dispose();
+                return null;
+            }
+
             // Trial-decode to exclude trailing range-encoder bytes from the chunk size.
             outputMs.Position = 0;
             var consumed = FindConsumedBytes(outputMs, length);
+            if (consumed > MAX_COMPRESSED_CHUNK_SIZE || consumed >= length)
+            {
+                outputMs.Dispose();
+                return null;
+            }
             outputMs.SetLength(consumed);
             outputMs.Position = 0;
             // The caller owns the pooled output until the chunk write completes.

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA;
@@ -22,18 +23,21 @@ public class Lzma2EncoderBufferTests
             new Random(42).NextBytes(data);
         }
         using var packed = new MemoryStream();
-        using (var encoder = new Lzma2EncoderStream(packed, 1 << 16, 32))
+        using var encoder = new Lzma2EncoderStream(packed, 1 << 16, 32);
+        if (useAsync)
         {
-            if (useAsync)
-            {
-                await encoder.WriteAsync(data, 0, data.Length, CancellationToken.None);
-                await encoder.DisposeAsync();
-            }
-            else
-            {
-                encoder.Write(data, 0, data.Length);
-            }
+            await encoder.WriteAsync(data, 0, data.Length, CancellationToken.None);
+            await encoder.DisposeAsync();
         }
+        else
+        {
+            encoder.Write(data, 0, data.Length);
+            encoder.Dispose();
+        }
+        var trialDecoder = typeof(Lzma2EncoderStream)
+            .GetField("_trialDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(encoder);
+        Assert.Equal(incompressible, trialDecoder is null);
         packed.Position = 0;
         using var decoded = new MemoryStream();
         if (useAsync)

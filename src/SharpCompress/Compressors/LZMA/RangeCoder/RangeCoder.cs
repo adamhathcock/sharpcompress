@@ -43,12 +43,19 @@ internal partial class Encoder
         _asyncOutputCount = 0;
     }
 
+    internal long FinalRangeFlushBytes { get; private set; }
+
     public void FlushData()
     {
-        for (var i = 0; i < 5; i++)
+        const int shifts = 5;
+        // Each shift adds one pending byte; anything no longer pending was emitted.
+        // The flush can also release a run of previously delayed carry bytes.
+        var pending = (long)_cacheSize + shifts;
+        for (var i = 0; i < shifts; i++)
         {
             ShiftLow();
         }
+        FinalRangeFlushBytes = pending - _cacheSize;
     }
 
     public void FlushStream() => _stream.Flush();
