@@ -3,6 +3,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -46,6 +47,7 @@ internal partial class RarStream
     /// <summary>
     /// Internal async implementation of ReadAsync.
     /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadImplAsync(
         byte[] buffer,
         int offset,
@@ -94,6 +96,7 @@ internal partial class RarStream
     /// <summary>
     /// Asynchronously reads bytes from the current stream into a memory buffer.
     /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default
