@@ -152,6 +152,43 @@ public class TarWriterAsyncTests : WriterTests
         Assert.Equal(longName.Replace('\\', '/'), archive.Entries.Single().Key);
     }
 
+    [Theory]
+    [InlineData(155, 10)]
+    [InlineData(50, 100)]
+    [InlineData(155, 100)]
+    public async ValueTask Tar_Ustar_HeaderFormat_FillsPrefixAndNameFields_Async(
+        int prefixLength,
+        int nameLength
+    )
+    {
+        // POSIX lets the 155 byte prefix and the 100 byte name use every byte
+        // without a terminating NUL.
+        var longName = new string('a', prefixLength) + "/" + new string('b', nameLength);
+
+        using var stream = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true, TarHeaderWriteFormat.USTAR);
+        await using (var writer = new TarWriter(new AsyncOnlyStream(stream), options))
+        using (var content = new MemoryStream(Encoding.UTF8.GetBytes("hello")))
+        {
+            await writer.WriteAsync(longName, content, null);
+        }
+
+        var header = stream.ToArray();
+        Assert.Equal(
+            new string('b', nameLength),
+            Encoding.ASCII.GetString(header, 0, 100).TrimEnd('\0')
+        );
+        Assert.Equal(
+            new string('a', prefixLength),
+            Encoding.ASCII.GetString(header, 345, 155).TrimEnd('\0')
+        );
+
+        stream.Position = 0;
+        using var archive = TarArchive.OpenArchive(stream);
+        Assert.Single(archive.Entries);
+        Assert.Equal(longName, archive.Entries.Single().Key);
+    }
+
     [Fact]
     public async ValueTask Tar_GnuLongLink_HeaderFormat_WritesLongPath_Async()
     {
