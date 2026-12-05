@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,7 +9,9 @@ namespace SharpCompress.Compressors.BZip2;
 
 internal sealed partial class CBZip2OutputStream : IAsyncDisposable
 {
-    private readonly byte[] bsAsyncWriteBuffer = new byte[1];
+    private const int AsyncWriteBufferSize = 8192;
+    private byte[] _asyncWriteBuffer;
+    private int _asyncWriteCount;
 
     /// <summary>
     /// Ensures the BZip2 stream header ('B', 'Z', 'h', blocksize) has been written
@@ -157,6 +160,8 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
         }
 
         await MoveToFrontCodeAndSendAsync(cancellationToken).ConfigureAwait(false);
+        // Leave no pending bytes at a block boundary, including if sync writes follow.
+        await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask EndCompressionAsync(CancellationToken cancellationToken)
@@ -177,32 +182,49 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
     {
         while (bsLive > 0)
         {
-            var ch = bsBuff >> 24;
-            bsAsyncWriteBuffer[0] = (byte)ch;
-            await bsStream
-                .WriteAsync(bsAsyncWriteBuffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            bsBuff <<= 8;
-            bsLive -= 8;
-            bytesOut++;
+            if (_asyncWriteCount == AsyncWriteBufferSize)
+            {
+                await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
+            }
+            BufferBitOutputByte();
         }
+        await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask BsWAsync(int n, int v, CancellationToken cancellationToken)
     {
         while (bsLive >= 8)
         {
-            var ch = bsBuff >> 24;
-            bsAsyncWriteBuffer[0] = (byte)ch;
-            await bsStream
-                .WriteAsync(bsAsyncWriteBuffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            bsBuff <<= 8;
-            bsLive -= 8;
-            bytesOut++;
+            if (_asyncWriteCount == AsyncWriteBufferSize)
+            {
+                await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
+            }
+            BufferBitOutputByte();
         }
         bsBuff |= v << (32 - bsLive - n);
         bsLive += n;
+    }
+
+    private void BufferBitOutputByte()
+    {
+        _asyncWriteBuffer ??= new byte[AsyncWriteBufferSize];
+        _asyncWriteBuffer[_asyncWriteCount++] = (byte)(bsBuff >> 24);
+        bsBuff <<= 8;
+        bsLive -= 8;
+        bytesOut++;
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask FlushBitOutputAsync(CancellationToken cancellationToken)
+    {
+        if (_asyncWriteCount != 0)
+        {
+            await bsStream
+                .WriteAsync(_asyncWriteBuffer, 0, _asyncWriteCount, cancellationToken)
+                .ConfigureAwait(false);
+            _asyncWriteCount = 0;
+        }
     }
 
     private ValueTask BsPutUCharAsync(int c, CancellationToken cancellationToken) =>

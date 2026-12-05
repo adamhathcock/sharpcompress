@@ -17,6 +17,47 @@ namespace SharpCompress.Test.BZip2;
 public class BZip2StreamAsyncTests
 {
     [Fact]
+    public async Task BZip2_Async_Bit_Output_Batches_Writes_Without_Changing_Bytes()
+    {
+        var payload = new byte[220_000];
+        new Random(42).NextBytes(payload);
+        using var expected = new MemoryStream();
+        using (var encoder = new CBZip2OutputStream(expected, 1, leaveOpen: true))
+        {
+            encoder.Write(payload, 0, payload.Length);
+        }
+
+        using var actual = new WriteCountingStream();
+        await using (var encoder = new CBZip2OutputStream(actual, 1, leaveOpen: true))
+        {
+            await encoder.WriteAsync(payload, 0, 110_000, CancellationToken.None);
+            encoder.Write(payload, 110_000, 110_000);
+        }
+
+        Assert.Equal(expected.ToArray(), actual.ToArray());
+        Assert.InRange(actual.AsyncWrites, 2, 24);
+        Assert.True(actual.LargestAsyncWrite > 1);
+    }
+
+    private sealed class WriteCountingStream : MemoryStream
+    {
+        public int AsyncWrites { get; private set; }
+        public int LargestAsyncWrite { get; private set; }
+
+        public override Task WriteAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            AsyncWrites++;
+            LargestAsyncWrite = Math.Max(LargestAsyncWrite, count);
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task BZip2Provider_BuffersBoundedInputAndLeavesFollowingBytesUnread()
     {
         var payload = CreateTestData(10000);

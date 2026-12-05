@@ -1,8 +1,8 @@
 #nullable disable
 
 using System;
-using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -12,6 +12,10 @@ namespace SharpCompress.Compressors.BZip2;
 
 internal partial class CBZip2InputStream
 {
+    private byte[] _asyncReadByteBuffer;
+
+    private byte[] AsyncReadByteBuffer => _asyncReadByteBuffer ??= new byte[1];
+
     public async ValueTask<int> ReadByteAsync(CancellationToken cancellationToken)
     {
         if (streamEnd)
@@ -48,7 +52,7 @@ internal partial class CBZip2InputStream
         CancellationToken cancellationToken
     )
     {
-        var singleByte = new byte[1];
+        var singleByte = AsyncReadByteBuffer;
         var read0 = await bsStream
             .ReadAsync(singleByte, 0, 1, cancellationToken)
             .ConfigureAwait(false);
@@ -354,7 +358,7 @@ internal partial class CBZip2InputStream
         int EOB,
             groupNo,
             groupPos;
-        var singleByte = new byte[1];
+        var singleByte = AsyncReadByteBuffer;
 
         limitLast = BZip2Constants.baseBlockSize * blockSize100k;
         origPtr = await BsGetIntVSAsync(24, cancellationToken).ConfigureAwait(false);
@@ -883,6 +887,7 @@ internal partial class CBZip2InputStream
         return k;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> BsRAsync(int n, CancellationToken cancellationToken)
     {
         int v;
@@ -898,7 +903,7 @@ internal partial class CBZip2InputStream
             }
             int zzi;
             int thech = '\0';
-            var b = ArrayPool<byte>.Shared.Rent(1);
+            var b = AsyncReadByteBuffer;
             try
             {
                 await bsStream.ReadExactAsync(b, 0, 1, cancellationToken).ConfigureAwait(false);
@@ -911,10 +916,6 @@ internal partial class CBZip2InputStream
                 {
                     return 0;
                 }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(b);
             }
             if (thech == '\uffff')
             {
