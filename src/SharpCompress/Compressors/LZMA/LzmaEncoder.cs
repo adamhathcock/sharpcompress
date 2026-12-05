@@ -3,6 +3,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -1753,6 +1754,7 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<(long inSize, long outSize, bool finished)> CodeOneBlockAsync(
         CancellationToken cancellationToken = default
     )
@@ -2133,6 +2135,7 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<long> CodeAsync(
         Stream inStream,
         bool final,
