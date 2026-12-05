@@ -414,6 +414,33 @@ public partial class Decoder : ICoder, ISetDecoderProperties, IDisposable
         }
     }
 
+    internal void DecodeTrial(Stream input, int outputSize, RangeCoder.Decoder rangeDecoder)
+    {
+        if (_outWindow is null)
+        {
+            CreateDictionary();
+        }
+        else
+        {
+            // Each encoder chunk starts with an empty dictionary, even when
+            // the trial retains the backing array from the previous chunk.
+            _outWindow.Reset();
+        }
+
+        _outWindow.Init(Stream.Null);
+        _outWindow.SetLimit(outputSize);
+        try
+        {
+            rangeDecoder.Init(input);
+            Code(_dictionarySize, _outWindow, rangeDecoder);
+        }
+        finally
+        {
+            rangeDecoder.ReleaseStream(keepFastBuffer: true);
+            _outWindow.ReleaseStream();
+        }
+    }
+
 #if !LEGACY_DOTNET
     // On modern .NET targets, the hot decode loop uses the unsafe flat-array fast path
     // (see LzmaDecoder.Fast.cs) instead of the per-array, method-call based loop below.

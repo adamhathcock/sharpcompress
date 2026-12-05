@@ -34,6 +34,7 @@ internal sealed class Lzma2EncoderStream : Stream
     private readonly Encoder _encoder;
     private PooledMemoryStream? _compressedOutput;
     private Decoder? _trialDecoder;
+    private RangeCoder.Decoder? _trialRangeDecoder;
     private int _bufferPosition;
     private bool _isFirstChunk = true;
     private bool _isDisposed;
@@ -245,13 +246,20 @@ internal sealed class Lzma2EncoderStream : Stream
         {
             _compressedOutput?.Dispose();
             _compressedOutput = null;
-            _trialDecoder?.Dispose();
+            ReleaseTrialBuffers();
             _encoder.Dispose();
         }
         finally
         {
             _bufferPool.Return(_buffer);
         }
+    }
+
+    private void ReleaseTrialBuffers()
+    {
+        _trialRangeDecoder?.ReleaseStream();
+        _trialRangeDecoder = null;
+        _trialDecoder?.Dispose();
     }
 
     private void FlushChunk()
@@ -366,7 +374,7 @@ internal sealed class Lzma2EncoderStream : Stream
         catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
             // A failed trial must not carry dictionary/output state into the next block.
-            _trialDecoder?.Dispose();
+            ReleaseTrialBuffers();
             _trialDecoder = null;
             return null;
         }
@@ -386,8 +394,8 @@ internal sealed class Lzma2EncoderStream : Stream
         // An independent LZMA input limit must not disable LZMA2 compression.
         var decoder = _trialDecoder ??= new Decoder(enforceDictionarySizeLimit: false);
         decoder.SetDecoderProperties(props);
-
-        decoder.Code(input, Stream.Null, input.Length, uncompressedSize, null);
+        var rangeDecoder = _trialRangeDecoder ??= new RangeCoder.Decoder();
+        decoder.DecodeTrial(input, uncompressedSize, rangeDecoder);
 
         return (int)input.Position;
     }

@@ -161,12 +161,14 @@ internal partial class Decoder
 #endif
     }
 
-    public void ReleaseStream()
+    public void ReleaseStream(bool keepFastBuffer = false)
     {
 #if !LEGACY_DOTNET
-        ReleaseFastBuffer();
+        if (!keepFastBuffer)
+        {
+            ReleaseFastBuffer();
+        }
 #endif
-        // Stream.ReleaseStream();
         _stream = null;
     }
 
