@@ -16,6 +16,41 @@ namespace SharpCompress.Test.BZip2;
 
 public class BZip2StreamAsyncTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BZip2_Decodes_Concatenated_Members_With_Different_Block_Sizes(bool useAsync)
+    {
+        var payload = new byte[220_000];
+        new Random(42).NextBytes(payload);
+        using var compressed = new MemoryStream();
+        using (var encoder = new CBZip2OutputStream(compressed, 9, leaveOpen: true)) { }
+        using (var encoder = new CBZip2OutputStream(compressed, 1, leaveOpen: true))
+        {
+            encoder.Write(payload, 0, payload.Length - 1024);
+        }
+        using (var encoder = new CBZip2OutputStream(compressed, 9, leaveOpen: true))
+        {
+            encoder.Write(payload, payload.Length - 1024, 1024);
+        }
+        compressed.Position = 0;
+
+        using var decoded = new MemoryStream();
+        using var decoder = useAsync
+            ? await CBZip2InputStream.CreateAsync(compressed, decompressConcatenated: true)
+            : CBZip2InputStream.Create(compressed, decompressConcatenated: true, leaveOpen: false);
+        if (useAsync)
+        {
+            await decoder.CopyToAsync(decoded, CancellationToken.None);
+        }
+        else
+        {
+            decoder.CopyTo(decoded);
+        }
+
+        Assert.Equal(payload, decoded.ToArray());
+    }
+
     [Fact]
     public async Task BZip2_Async_Bit_Output_Batches_Writes_Without_Changing_Bytes()
     {

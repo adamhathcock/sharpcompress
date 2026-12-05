@@ -118,8 +118,8 @@ internal partial class CBZip2InputStream : Stream
     private readonly char[] selector = new char[BZip2Constants.MAX_SELECTORS];
     private readonly char[] selectorMtf = new char[BZip2Constants.MAX_SELECTORS];
 
-    private int[] tt;
-    private char[] ll8;
+    private int[] tt = Array.Empty<int>();
+    private char[] ll8 = Array.Empty<char>();
 
     /*
     freq table collected to save a pass over the data
@@ -180,8 +180,7 @@ internal partial class CBZip2InputStream : Stream
         count,
         chPrev,
         ch2;
-    private int i,
-        tPos;
+    private int tPos;
     private int rNToGo;
     private int rTPos;
     private int j2;
@@ -211,8 +210,6 @@ internal partial class CBZip2InputStream : Stream
             leaveOpen,
             tolerateTruncatedStream
         );
-        cbZip2InputStream.ll8 = null;
-        cbZip2InputStream.tt = null;
         cbZip2InputStream.BsSetStream(zStream);
         if (!cbZip2InputStream.Initialize(true))
         {
@@ -307,7 +304,7 @@ internal partial class CBZip2InputStream : Stream
             return false;
         }
 
-        SetDecompressStructureSizes(magic3 - '0');
+        blockSize100k = magic3 - '0';
         bsLive = 0;
         computedCombinedCRC = 0;
         return true;
@@ -830,18 +827,14 @@ internal partial class CBZip2InputStream : Stream
 
             if (nextSym == BZip2Constants.RUNA || nextSym == BZip2Constants.RUNB)
             {
-                char ch;
-                var s = -1;
+                var s = 0;
                 var N = 1;
                 do
                 {
-                    if (nextSym == BZip2Constants.RUNA)
+                    s += nextSym == BZip2Constants.RUNA ? N : 2 * N;
+                    if (s > limitLast - (last + 1))
                     {
-                        s += (0 + 1) * N;
-                    }
-                    else if (nextSym == BZip2Constants.RUNB)
-                    {
-                        s += (1 + 1) * N;
+                        throw new InvalidFormatException("BZip2: block data out of bounds");
                     }
                     N *= 2;
                     {
@@ -908,21 +901,7 @@ internal partial class CBZip2InputStream : Stream
                     }
                 } while (nextSym == BZip2Constants.RUNA || nextSym == BZip2Constants.RUNB);
 
-                s++;
-                ch = seqToUnseq[yy[0]];
-                unzftab[ch] += s;
-
-                while (s > 0)
-                {
-                    last++;
-                    ll8[last] = ch;
-                    s--;
-                }
-
-                if (last >= limitLast)
-                {
-                    BlockOverrun();
-                }
+                AppendBlockRun(seqToUnseq[yy[0]], s, limitLast);
             }
             else
             {
@@ -939,6 +918,10 @@ internal partial class CBZip2InputStream : Stream
                 }
                 tmp = yy[nextSym - 1];
                 unzftab[seqToUnseq[tmp]]++;
+                if (last >= ll8.Length)
+                {
+                    GrowBlockBuffer(last + 1, limitLast);
+                }
                 ll8[last] = seqToUnseq[tmp];
 
                 /*
@@ -1026,39 +1009,12 @@ internal partial class CBZip2InputStream : Stream
 
     private void SetupBlock()
     {
-        Span<int> cftab = stackalloc int[257];
-        char ch;
-
-        cftab[0] = 0;
-        for (i = 1; i <= 256; i++)
+        if (streamEnd)
         {
-            cftab[i] = unzftab[i - 1];
-        }
-        for (i = 1; i <= 256; i++)
-        {
-            cftab[i] += cftab[i - 1];
+            return;
         }
 
-        for (i = 0; i <= last; i++)
-        {
-            ch = ll8[i];
-            if (cftab[ch] < 0 || cftab[ch] >= tt.Length)
-            {
-                throw new InvalidFormatException("BZip2: block data out of bounds");
-            }
-            tt[cftab[ch]] = i;
-            cftab[ch]++;
-        }
-
-        if (origPtr < 0 || origPtr >= tt.Length)
-        {
-            throw new InvalidFormatException("BZip2: origPtr out of bounds");
-        }
-        tPos = tt[origPtr];
-
-        count = 0;
-        i2 = 0;
-        ch2 = 256; /* not a char and not EOF */
+        BuildBlockIndex();
 
         if (blockRandomised)
         {
@@ -1070,6 +1026,46 @@ internal partial class CBZip2InputStream : Stream
         {
             SetupNoRandPartA();
         }
+    }
+
+    private void BuildBlockIndex()
+    {
+        var blockLength = last + 1;
+        if ((uint)origPtr >= (uint)blockLength)
+        {
+            throw new InvalidFormatException("BZip2: origPtr out of bounds");
+        }
+
+        // The header gives a maximum block size. The inverse transform only needs
+        // an index for the bytes actually decoded in this block.
+        if (tt.Length < blockLength)
+        {
+            tt = new int[blockLength];
+        }
+
+        Span<int> cftab = stackalloc int[257];
+        cftab[0] = 0;
+        for (var i = 1; i <= 256; i++)
+        {
+            cftab[i] = cftab[i - 1] + unzftab[i - 1];
+        }
+
+        for (var i = 0; i < blockLength; i++)
+        {
+            var ch = ll8[i];
+            if ((uint)cftab[ch] >= (uint)blockLength)
+            {
+                throw new InvalidFormatException("BZip2: block data out of bounds");
+            }
+            tt[cftab[ch]] = i;
+            cftab[ch]++;
+        }
+
+        tPos = tt[origPtr];
+
+        count = 0;
+        i2 = 0;
+        ch2 = 256; /* not a char and not EOF */
     }
 
     private void SetupRandPartA()
@@ -1224,23 +1220,23 @@ internal partial class CBZip2InputStream : Stream
         }
     }
 
-    private void SetDecompressStructureSizes(int newSize100k)
+    private void AppendBlockRun(char value, int length, int blockLimit)
     {
-        if (!(0 <= newSize100k && newSize100k <= 9 && 0 <= blockSize100k && blockSize100k <= 9))
+        var start = last + 1;
+        var end = start + length;
+        if (end > ll8.Length)
         {
-            // throw new InvalidFormatException("Invalid block size");
+            GrowBlockBuffer(end, blockLimit);
         }
+        ll8.AsSpan(start, length).Fill(value);
+        unzftab[value] += length;
+        last = end - 1;
+    }
 
-        blockSize100k = newSize100k;
-
-        if (newSize100k == 0)
-        {
-            return;
-        }
-
-        var n = BZip2Constants.baseBlockSize * newSize100k;
-        ll8 = new char[n];
-        tt = new int[n];
+    private void GrowBlockBuffer(int required, int blockLimit)
+    {
+        var capacity = Math.Max(required, Math.Max(4096, ll8.Length * 2));
+        Array.Resize(ref ll8, Math.Min(capacity, blockLimit));
     }
 
     public override void Flush() { }
