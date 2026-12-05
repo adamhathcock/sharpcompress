@@ -35,7 +35,11 @@ public sealed partial class XZBlock
         {
             bytesRead = await _decomStream
                 .NotNull()
+#if !LEGACY_DOTNET
+                .ReadAsync(buffer.AsMemory(offset, count), cancellationToken)
+#else
                 .ReadAsync(buffer, offset, count, cancellationToken)
+#endif
                 .ConfigureAwait(false);
             UpdateCheck(buffer, offset, bytesRead);
         }

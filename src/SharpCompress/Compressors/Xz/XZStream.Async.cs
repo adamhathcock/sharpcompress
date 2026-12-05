@@ -189,7 +189,11 @@ public sealed partial class XZStream
                 var remaining = count - bytesRead;
                 var newOffset = offset + bytesRead;
                 var justRead = await _currentBlock
+#if !LEGACY_DOTNET
+                    .ReadAsync(buffer.AsMemory(newOffset, remaining), cancellationToken)
+#else
                     .ReadAsync(buffer, newOffset, remaining, cancellationToken)
+#endif
                     .ConfigureAwait(false);
                 if (justRead < remaining)
                 {

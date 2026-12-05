@@ -64,7 +64,11 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
 
             var read = await currentStream
                 .NotNull()
+#if !LEGACY_DOTNET || NETSTANDARD2_1
+                .ReadAsync(buffer.AsMemory(currentOffset, readSize), cancellationToken)
+#else
                 .ReadAsync(buffer, currentOffset, readSize, cancellationToken)
+#endif
                 .ConfigureAwait(false);
             if (read < 0)
             {
