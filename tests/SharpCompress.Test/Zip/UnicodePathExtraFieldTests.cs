@@ -47,6 +47,14 @@ public class UnicodePathExtraFieldTests
         AssertKeys(zip, "cafe.txt");
     }
 
+    [Fact]
+    public void Ignores_An_Empty_Unicode_Path_Even_When_Its_Crc_Matches()
+    {
+        var zip = CreateZip("cafe.txt", UnicodePath(1, "cafe.txt", string.Empty));
+
+        AssertKeys(zip, "cafe.txt");
+    }
+
     private static void AssertKeys(byte[] zip, string expected)
     {
         using (var archive = ZipArchive.OpenArchive(new MemoryStream(zip)))
