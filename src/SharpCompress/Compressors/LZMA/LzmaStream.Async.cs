@@ -215,6 +215,7 @@ public partial class LzmaStream
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<bool> DecodeBufferedLzmaAsync(CancellationToken cancellationToken)
     {
         await _rangeDecoder.BufferLzmaInputAsync(cancellationToken).ConfigureAwait(false);
