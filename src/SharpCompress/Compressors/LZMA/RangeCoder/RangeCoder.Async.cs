@@ -191,6 +191,7 @@ internal partial class Decoder
     public ValueTask InitAsync(Stream stream, CancellationToken cancellationToken = default) =>
         InitAsync(stream, -1, cancellationToken);
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask InitAsync(
         Stream stream,
         long inputSize,

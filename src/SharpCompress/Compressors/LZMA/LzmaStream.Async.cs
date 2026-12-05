@@ -26,6 +26,7 @@ public partial class LzmaStream
             leaveOpen
         );
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<LzmaStream> CreateAsync(
         byte[] properties,
         Stream inputStream,
