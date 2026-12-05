@@ -15,6 +15,38 @@ namespace SharpCompress.Test.Streams;
 
 public class LzmaScratchTests
 {
+    [Fact]
+    public void Encoder_Price_Tables_Track_Active_Position_States()
+    {
+        using var encoder = new SharpCompress.Compressors.LZMA.Encoder();
+        var table = encoder
+            .GetType()
+            .GetField("_lenEncoder", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(encoder)!;
+        var prices = table
+            .GetType()
+            .GetField("_prices", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.Empty((uint[])prices.GetValue(table)!);
+
+        foreach (var positionBits in new[] { 2, 4, 2 })
+        {
+            encoder.SetCoderProperties(
+                new[] { CoderPropId.DictionarySize, CoderPropId.PosStateBits },
+                new object[] { 4096, positionBits }
+            );
+            encoder.SetStreams(null!, Stream.Null, -1, -1);
+            var logicalLength = 272 << positionBits;
+            var buffer = (uint[])prices.GetValue(table)!;
+            Assert.InRange(buffer.Length, logicalLength, (2 * logicalLength) - 1);
+
+            encoder.SetStreams(null!, Stream.Null, -1, -1);
+            Assert.Same(buffer, prices.GetValue(table));
+        }
+
+        encoder.Dispose();
+        Assert.Empty((uint[])prices.GetValue(table)!);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
