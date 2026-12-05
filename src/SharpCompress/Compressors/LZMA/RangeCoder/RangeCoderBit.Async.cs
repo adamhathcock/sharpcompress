@@ -47,18 +47,31 @@ internal partial struct BitDecoder
         {
             decoder._range = newBound;
             _prob += (K_BIT_MODEL_TOTAL - _prob) >> K_NUM_MOVE_BITS;
-            return DecodeAsyncHelper(decoder.Normalize2Async(cancellationToken), 0);
+            return WithNormalization(decoder, 0, cancellationToken);
         }
         decoder._range -= newBound;
         decoder._code -= newBound;
         _prob -= (_prob) >> K_NUM_MOVE_BITS;
-        return DecodeAsyncHelper(decoder.Normalize2Async(cancellationToken), 1);
+        return WithNormalization(decoder, 1, cancellationToken);
     }
 
+    private static ValueTask<uint> WithNormalization(
+        Decoder decoder,
+        uint result,
+        CancellationToken cancellationToken
+    ) =>
+        decoder.TryNormalizeBuffered()
+            ? new ValueTask<uint>(result)
+            : DecodeWithRefillAsync(decoder, result, cancellationToken);
+
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-    private static async ValueTask<uint> DecodeAsyncHelper(ValueTask normalizeTask, uint result)
+    private static async ValueTask<uint> DecodeWithRefillAsync(
+        Decoder decoder,
+        uint result,
+        CancellationToken cancellationToken
+    )
     {
-        await normalizeTask.ConfigureAwait(false);
+        await decoder.Normalize2WithRefillAsync(cancellationToken).ConfigureAwait(false);
         return result;
     }
 }

@@ -34,7 +34,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     private bool _needDictReset = true;
     private bool _needProps = true;
 #if !LEGACY_DOTNET
-    private bool _bufferedAsyncChunkReady;
+    private bool _bufferedAsyncInputReady;
 #endif
 
     private readonly Encoder? _encoder;

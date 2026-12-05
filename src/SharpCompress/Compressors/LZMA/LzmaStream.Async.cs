@@ -96,7 +96,7 @@ public partial class LzmaStream
     private async ValueTask DecodeChunkHeaderAsync(CancellationToken cancellationToken = default)
     {
 #if !LEGACY_DOTNET
-        _bufferedAsyncChunkReady = false;
+        _bufferedAsyncInputReady = false;
 #endif
         var headerBuffer = GetAsyncHeaderBuffer();
         await _inputStream!
@@ -171,7 +171,7 @@ public partial class LzmaStream
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-            _bufferedAsyncChunkReady = true;
+            _bufferedAsyncInputReady = true;
 #else
             await _rangeDecoder.InitAsync(_inputStream, cancellationToken).ConfigureAwait(false);
 #endif
@@ -194,21 +194,37 @@ public partial class LzmaStream
     private ValueTask<bool> DecodeBlockAsync(CancellationToken cancellationToken)
     {
 #if !LEGACY_DOTNET
-        if (_isLzma2)
+        if (_bufferedAsyncInputReady)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_bufferedAsyncChunkReady)
-            {
-                // Do not enter the pointer-based decoder after a canceled/failed payload fill.
-                throw new DataErrorException();
-            }
-#pragma warning disable VSTHRD103 // The bounded LZMA2 payload is already in memory; this call performs CPU work only.
+#pragma warning disable VSTHRD103 // The compressed payload is already in memory; this call performs CPU work only.
             return new ValueTask<bool>(_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder));
 #pragma warning restore VSTHRD103
+        }
+        if (_isLzma2)
+        {
+            // Do not enter the decoder after a canceled or failed chunk fill.
+            throw new DataErrorException();
+        }
+        if (_rangeDecoder.CanBufferLzmaInput)
+        {
+            return DecodeBufferedLzmaAsync(cancellationToken);
         }
 #endif
         return _decoder!.CodeAsync(_dictionarySize, _outWindow, _rangeDecoder, cancellationToken);
     }
+
+#if !LEGACY_DOTNET
+    private async ValueTask<bool> DecodeBufferedLzmaAsync(CancellationToken cancellationToken)
+    {
+        await _rangeDecoder.BufferLzmaInputAsync(cancellationToken).ConfigureAwait(false);
+        _bufferedAsyncInputReady = true;
+        return await DecodeBlockAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool CanDecodeBufferedInput =>
+        _bufferedAsyncInputReady || (!_isLzma2 && _rangeDecoder.CanBufferLzmaInput);
+#endif
 
     public override async Task<int> ReadAsync(
         byte[] buffer,
@@ -260,7 +276,7 @@ public partial class LzmaStream
                 toProcess = (int)_availableBytes;
             }
 #if !LEGACY_DOTNET
-            if (_isLzma2 && !_uncompressedChunk)
+            if (!_uncompressedChunk && CanDecodeBufferedInput)
             {
                 // Bound CPU-only work between cancellation checks, even for huge caller buffers.
                 toProcess = Math.Min(toProcess, 16 * 1024);
@@ -386,7 +402,7 @@ public partial class LzmaStream
                 toProcess = (int)_availableBytes;
             }
 #if !LEGACY_DOTNET
-            if (_isLzma2 && !_uncompressedChunk)
+            if (!_uncompressedChunk && CanDecodeBufferedInput)
             {
                 toProcess = Math.Min(toProcess, 16 * 1024);
             }

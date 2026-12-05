@@ -85,6 +85,35 @@ internal partial class Encoder
 internal partial class Decoder
 {
 #if !LEGACY_DOTNET
+    internal bool CanBufferLzmaInput => _total == 5 && _fastLimit is >= 5 and <= FastBufferSize;
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask BufferLzmaInputAsync(CancellationToken cancellationToken)
+    {
+        // Initialization has already consumed the five range-coder initialization bytes.
+        var remaining = (int)(_fastLimit - _total);
+        _fastBuffer ??= System.Buffers.ArrayPool<byte>.Shared.Rent(remaining);
+        while (_fastBufferLen < remaining)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = await _stream
+                .ReadAsync(
+                    _fastBuffer.AsMemory(_fastBufferLen, remaining - _fastBufferLen),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+            _fastBufferLen += read;
+        }
+
+        // After buffering, the CPU decoder cannot refill synchronously. A short fill
+        // is rejected if a decode actually needs bytes beyond what was available.
+        _stream = null;
+    }
+
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask InitLzma2ChunkAsync(
         Stream stream,
@@ -241,16 +270,30 @@ internal partial class Decoder
         }
     }
 
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-    public async ValueTask Normalize2Async(CancellationToken cancellationToken = default)
+    internal bool TryNormalizeBuffered()
     {
-        if (_range < K_TOP_VALUE)
+        if (_range >= K_TOP_VALUE)
         {
-            _code =
-                (_code << 8) | await ReadRangeByteAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+#if !LEGACY_DOTNET
+        if (_fastBufferPos < _fastBufferLen)
+        {
+            _code = (_code << 8) | _fastBuffer[_fastBufferPos++];
             _range <<= 8;
             _total++;
+            return true;
         }
+#endif
+        return false;
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask Normalize2WithRefillAsync(CancellationToken cancellationToken)
+    {
+        _code = (_code << 8) | await RefillRangeByteAsync(cancellationToken).ConfigureAwait(false);
+        _range <<= 8;
+        _total++;
     }
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]

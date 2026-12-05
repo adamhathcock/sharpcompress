@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Runtime.CompilerServices;
+using SharpCompress.Common;
 #if !LEGACY_DOTNET
 using System.Buffers;
 #endif
@@ -187,6 +188,10 @@ internal partial class Decoder
             _fastBufferLen = 1;
             _fastBuffer[0] = 0xFF;
             return;
+        }
+        if (_stream is null)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
         }
         var requestSize = _fastBuffer.Length;
         if (_fastLimit >= 0)
