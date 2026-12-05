@@ -32,6 +32,7 @@ internal sealed class Lzma2EncoderStream : Stream
     private readonly ArrayPool<byte> _bufferPool;
     private readonly byte[] _properties;
     private readonly Encoder _encoder;
+    private PooledMemoryStream? _compressedOutput;
     private Decoder? _trialDecoder;
     private int _bufferPosition;
     private bool _isFirstChunk = true;
@@ -242,6 +243,8 @@ internal sealed class Lzma2EncoderStream : Stream
         // Returning the input buffer must not depend on successful output or encoder cleanup.
         try
         {
+            _compressedOutput?.Dispose();
+            _compressedOutput = null;
             _trialDecoder?.Dispose();
             _encoder.Dispose();
         }
@@ -262,26 +265,21 @@ internal sealed class Lzma2EncoderStream : Stream
         var uncompressedData = _buffer.AsSpan(0, uncompressedSize);
         _bufferPosition = 0;
 
-        PooledMemoryStream? compressed;
         try
         {
-            compressed = TryCompressBlock(_buffer, uncompressedSize);
+            var compressed = TryCompressBlock(_buffer, uncompressedSize);
+            if (compressed is not null)
+            {
+                WriteCompressedChunk(uncompressedData.Length, compressed, (int)compressed.Length);
+            }
+            else
+            {
+                WriteUncompressedChunks(uncompressedData);
+            }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        finally
         {
-            // If compression fails, write as uncompressed
-            WriteUncompressedChunks(uncompressedData);
-            return;
-        }
-
-        using var compressedScope = compressed;
-        if (compressed is not null)
-        {
-            WriteCompressedChunk(uncompressedData.Length, compressed, (int)compressed.Length);
-        }
-        else
-        {
-            WriteUncompressedChunks(uncompressedData);
+            ResetCompressedOutput();
         }
     }
 
@@ -297,42 +295,53 @@ internal sealed class Lzma2EncoderStream : Stream
         var uncompressedData = _buffer.AsMemory(0, uncompressedSize);
         _bufferPosition = 0;
 
-        PooledMemoryStream? compressed;
         try
         {
-            compressed = TryCompressBlock(_buffer, uncompressedSize);
+            var compressed = TryCompressBlock(_buffer, uncompressedSize);
+            if (compressed is not null)
+            {
+                await WriteCompressedChunkAsync(
+                        uncompressedData.Length,
+                        compressed,
+                        (int)compressed.Length,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await WriteUncompressedChunksAsync(uncompressedData, cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        finally
         {
-            await WriteUncompressedChunksAsync(uncompressedData, cancellationToken)
-                .ConfigureAwait(false);
-            return;
+            ResetCompressedOutput();
         }
+    }
 
-        using var compressedScope = compressed;
-        if (compressed is not null)
+    private void ResetCompressedOutput()
+    {
+        if (_compressedOutput is { } output)
         {
-            await WriteCompressedChunkAsync(
-                    uncompressedData.Length,
-                    compressed,
-                    (int)compressed.Length,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-        else
-        {
-            await WriteUncompressedChunksAsync(uncompressedData, cancellationToken)
-                .ConfigureAwait(false);
+            output.SetLength(0);
+            // A rejected compression attempt can produce far more than a valid chunk.
+            if (output.Capacity > MAX_COMPRESSED_CHUNK_SIZE)
+            {
+                output.Capacity = MAX_COMPRESSED_CHUNK_SIZE;
+            }
         }
     }
 
     private PooledMemoryStream? TryCompressBlock(byte[] data, int length)
     {
-        using var input = _encoder.BorrowInput(data.AsMemory(0, length));
-        var outputMs = new PooledMemoryStream();
         try
         {
+            using var input = _encoder.BorrowInput(data.AsMemory(0, length));
+            var outputMs = _compressedOutput ??= new PooledMemoryStream(
+                capacity: 0,
+                blockSize: MAX_COMPRESSED_CHUNK_SIZE
+            );
             _encoder.Code(input.Stream, outputMs, length, -1, null);
             // This encoder does not emit an end marker. All bytes emitted before
             // the final range flush are needed to decode the input symbols, so
@@ -340,7 +349,6 @@ internal sealed class Lzma2EncoderStream : Stream
             var bytesBeforeFlush = outputMs.Length - _encoder.FinalRangeFlushBytes;
             if (bytesBeforeFlush > MAX_COMPRESSED_CHUNK_SIZE || bytesBeforeFlush >= length)
             {
-                outputMs.Dispose();
                 return null;
             }
 
@@ -349,21 +357,18 @@ internal sealed class Lzma2EncoderStream : Stream
             var consumed = FindConsumedBytes(outputMs, length);
             if (consumed > MAX_COMPRESSED_CHUNK_SIZE || consumed >= length)
             {
-                outputMs.Dispose();
                 return null;
             }
             outputMs.SetLength(consumed);
             outputMs.Position = 0;
-            // The caller owns the pooled output until the chunk write completes.
             return outputMs;
         }
-        catch
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
-            outputMs.Dispose();
             // A failed trial must not carry dictionary/output state into the next block.
             _trialDecoder?.Dispose();
             _trialDecoder = null;
-            throw;
+            return null;
         }
     }
 
