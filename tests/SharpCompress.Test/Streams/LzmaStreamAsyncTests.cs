@@ -14,6 +14,63 @@ namespace SharpCompress.Test.Streams;
 
 public class LzmaStreamAsyncTests : TestBase
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LzmaStream_BatchesAsyncOutputWithoutChangingEncodedBytes(bool finishAsync)
+    {
+        var payload = new byte[48 * 1024];
+        new Random(42).NextBytes(payload);
+        var properties = new LzmaEncoderProperties(eos: true, dictionary: 1 << 16);
+        var firstWrite = payload.Length / 2;
+        using var expected = new MemoryStream();
+        using (var encoder = LzmaStream.Create(properties, false, expected))
+        {
+            encoder.Write(payload, 0, firstWrite);
+            encoder.Write(payload, firstWrite, payload.Length - firstWrite);
+        }
+
+        using var actual = new CountingLzmaOutput();
+        using (var encoder = LzmaStream.Create(properties, false, actual))
+        {
+            await encoder.WriteAsync(payload, 0, firstWrite, CancellationToken.None);
+            Assert.True(actual.Length > 0);
+            if (finishAsync)
+            {
+                await encoder.WriteAsync(
+                    payload,
+                    firstWrite,
+                    payload.Length - firstWrite,
+                    CancellationToken.None
+                );
+                await encoder.DisposeAsync();
+            }
+            else
+            {
+                encoder.Write(payload, firstWrite, payload.Length - firstWrite);
+            }
+        }
+
+        Assert.Equal(expected.ToArray(), actual.ToArray());
+        Assert.InRange(actual.AsyncWrites, 1, 16);
+    }
+
+    private sealed class CountingLzmaOutput : MemoryStream
+    {
+        public int AsyncWrites { get; private set; }
+
+        public override Task WriteAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            AsyncWrites++;
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+    }
+
     [Fact]
     public async ValueTask TestLzma2Decompress()
     {

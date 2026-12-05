@@ -605,6 +605,7 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
 
     public void Dispose()
     {
+        ReleaseOutStream();
         if (_optimum is not null)
         {
             ArrayPool<Optimal>.Shared.Return(_optimum);
@@ -2097,6 +2098,10 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
                     .ConfigureAwait(false);
                 if (finished)
                 {
+                    // Publish emitted bytes before the caller can switch to synchronous writes.
+                    await _rangeEncoder
+                        .FlushBufferedOutputAsync(cancellationToken)
+                        .ConfigureAwait(false);
                     return processedInSize;
                 }
             }

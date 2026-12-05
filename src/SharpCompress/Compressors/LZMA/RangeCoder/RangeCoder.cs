@@ -1,12 +1,10 @@
 #nullable disable
 
 using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
 using SharpCompress.Common;
-#if !LEGACY_DOTNET
-using System.Buffers;
-#endif
 
 namespace SharpCompress.Compressors.LZMA.RangeCoder;
 
@@ -20,11 +18,19 @@ internal partial class Encoder
     public uint _range;
     private uint _cacheSize;
     private byte _cache;
-    private byte[] _singleByteBuffer = new byte[1];
 
     public void SetStream(Stream stream) => _stream = stream;
 
-    public void ReleaseStream() => _stream = null;
+    public void ReleaseStream()
+    {
+        _stream = null;
+        _asyncOutputCount = 0;
+        if (_asyncOutputBuffer is not null)
+        {
+            ArrayPool<byte>.Shared.Return(_asyncOutputBuffer, clearArray: true);
+            _asyncOutputBuffer = null;
+        }
+    }
 
     public void Init()
     {
@@ -34,6 +40,7 @@ internal partial class Encoder
         _range = 0xFFFFFFFF;
         _cacheSize = 1;
         _cache = 0;
+        _asyncOutputCount = 0;
     }
 
     public void FlushData()
@@ -50,6 +57,12 @@ internal partial class Encoder
 
     public void ShiftLow()
     {
+        if (_asyncOutputCount != 0)
+        {
+            _stream.Write(_asyncOutputBuffer, 0, _asyncOutputCount);
+            _asyncOutputCount = 0;
+        }
+
         if ((uint)_low < 0xFF000000 || (uint)(_low >> 32) == 1)
         {
             var temp = _cache;

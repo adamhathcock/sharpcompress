@@ -1,6 +1,7 @@
 #nullable disable
 
 using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -12,19 +13,23 @@ namespace SharpCompress.Compressors.LZMA.RangeCoder;
 
 internal partial class Encoder
 {
-    private byte[] SingleByteBuffer => _singleByteBuffer ??= new byte[1];
+    private const int AsyncOutputBufferSize = 8192;
+    private byte[] _asyncOutputBuffer;
+    private int _asyncOutputCount;
 
     public async ValueTask ShiftLowAsync(CancellationToken cancellationToken = default)
     {
         if ((uint)_low < 0xFF000000 || (uint)(_low >> 32) == 1)
         {
             var temp = _cache;
+            var buffer = _asyncOutputBuffer ??= ArrayPool<byte>.Shared.Rent(AsyncOutputBufferSize);
             do
             {
-                var b = (byte)(temp + (_low >> 32));
-                var buffer = SingleByteBuffer;
-                buffer[0] = b;
-                await _stream.WriteAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
+                if (_asyncOutputCount == AsyncOutputBufferSize)
+                {
+                    await FlushBufferedOutputAsync(cancellationToken).ConfigureAwait(false);
+                }
+                buffer[_asyncOutputCount++] = (byte)(temp + (_low >> 32));
                 temp = 0xFF;
             } while (--_cacheSize != 0);
             _cache = (byte)(((uint)_low) >> 24);
@@ -78,8 +83,22 @@ internal partial class Encoder
         }
     }
 
-    public async ValueTask FlushStreamAsync(CancellationToken cancellationToken = default) =>
+    internal async ValueTask FlushBufferedOutputAsync(CancellationToken cancellationToken)
+    {
+        if (_asyncOutputCount != 0)
+        {
+            await _stream
+                .WriteAsync(_asyncOutputBuffer, 0, _asyncOutputCount, cancellationToken)
+                .ConfigureAwait(false);
+            _asyncOutputCount = 0;
+        }
+    }
+
+    public async ValueTask FlushStreamAsync(CancellationToken cancellationToken = default)
+    {
+        await FlushBufferedOutputAsync(cancellationToken).ConfigureAwait(false);
         await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
 }
 
 internal partial class Decoder
