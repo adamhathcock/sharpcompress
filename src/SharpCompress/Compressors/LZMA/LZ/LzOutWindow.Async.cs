@@ -131,9 +131,7 @@ internal partial class OutWindow : IAsyncDisposable
         }
     }
 
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
     public async ValueTask<int> CopyStreamAsync(
         Stream stream,
         int len,

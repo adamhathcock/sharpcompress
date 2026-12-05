@@ -825,9 +825,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
     // The core retains the existing sync Read logic while memory-based callers
     // can await it without materializing a Task for each decoded output buffer.
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<int> ReadCoreAsync(
         byte[] buffer,

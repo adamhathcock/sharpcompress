@@ -19,9 +19,7 @@ public sealed partial class Deflate64Stream
         CancellationToken cancellationToken
     ) => await ReadCoreAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
 
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<int> ReadCoreAsync(
         byte[] buffer,

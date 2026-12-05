@@ -188,9 +188,7 @@ internal partial class Decoder
         return RefillRangeByteAsync(cancellationToken);
     }
 
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
     private async ValueTask<byte> RefillRangeByteAsync(CancellationToken cancellationToken)
     {
 #if !LEGACY_DOTNET
@@ -236,9 +234,7 @@ internal partial class Decoder
         }
     }
 
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-#endif
     public async ValueTask Normalize2Async(CancellationToken cancellationToken = default)
     {
         if (_range < K_TOP_VALUE)
@@ -250,9 +246,7 @@ internal partial class Decoder
         }
     }
 
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
     public async ValueTask<uint> DecodeDirectBitsAsync(
         int numTotalBits,
         CancellationToken cancellationToken = default

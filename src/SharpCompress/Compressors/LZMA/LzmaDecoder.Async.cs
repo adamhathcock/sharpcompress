@@ -30,9 +30,7 @@ public partial class Decoder : IAsyncDisposable
 
     partial class LenDecoder
     {
-#if !LEGACY_DOTNET
         [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
         public async ValueTask<uint> DecodeAsync(
             RangeCoder.Decoder rangeDecoder,
             uint posState,
@@ -73,9 +71,7 @@ public partial class Decoder : IAsyncDisposable
     {
         partial struct Decoder2
         {
-#if !LEGACY_DOTNET
             [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
             public async ValueTask<byte> DecodeNormalAsync(
                 RangeCoder.Decoder rangeDecoder,
                 CancellationToken cancellationToken = default
@@ -93,9 +89,7 @@ public partial class Decoder : IAsyncDisposable
                 return (byte)symbol;
             }
 
-#if !LEGACY_DOTNET
             [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
             public async ValueTask<byte> DecodeWithMatchByteAsync(
                 RangeCoder.Decoder rangeDecoder,
                 byte matchByte,
@@ -128,9 +122,7 @@ public partial class Decoder : IAsyncDisposable
             }
         }
 
-#if !LEGACY_DOTNET
         [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
         public async ValueTask<byte> DecodeNormalAsync(
             RangeCoder.Decoder rangeDecoder,
             uint pos,
@@ -141,9 +133,7 @@ public partial class Decoder : IAsyncDisposable
                 .DecodeNormalAsync(rangeDecoder, cancellationToken)
                 .ConfigureAwait(false);
 
-#if !LEGACY_DOTNET
         [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
         public async ValueTask<byte> DecodeWithMatchByteAsync(
             RangeCoder.Decoder rangeDecoder,
             uint pos,
@@ -196,9 +186,7 @@ public partial class Decoder : IAsyncDisposable
         }
     }
 
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
     internal async ValueTask<bool> CodeAsync(
         int dictionarySize,
         OutWindow outWindow,

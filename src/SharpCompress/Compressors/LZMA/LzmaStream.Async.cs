@@ -92,9 +92,7 @@ public partial class LzmaStream
         return lzma;
     }*/
 
-#if !LEGACY_DOTNET
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-#endif
     private async ValueTask DecodeChunkHeaderAsync(CancellationToken cancellationToken = default)
     {
 #if !LEGACY_DOTNET
