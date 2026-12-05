@@ -17,6 +17,7 @@ internal partial class Encoder
     private byte[] _asyncOutputBuffer;
     private int _asyncOutputCount;
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask ShiftLowAsync(CancellationToken cancellationToken = default)
     {
         if ((uint)_low < 0xFF000000 || (uint)(_low >> 32) == 1)
@@ -83,6 +84,7 @@ internal partial class Encoder
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask FlushBufferedOutputAsync(CancellationToken cancellationToken)
     {
         if (_asyncOutputCount != 0)
