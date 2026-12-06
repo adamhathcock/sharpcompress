@@ -25,11 +25,11 @@ internal struct CStreamSwitch : IDisposable
         }
     }
 
-    public void Set(ArchiveReader archive, byte[] dataVector)
+    public void Set(ArchiveReader archive, byte[] buffer, int length)
     {
         Dispose();
         _archive = archive;
-        _archive.AddByteStream(dataVector, 0, dataVector.Length);
+        _archive.AddByteStream(buffer, 0, length);
         _needRemove = true;
         _active = true;
     }

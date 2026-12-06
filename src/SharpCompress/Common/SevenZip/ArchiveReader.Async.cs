@@ -104,19 +104,20 @@ internal sealed partial class ArchiveReader
 
         _stream.Seek(nextHeaderOffset, SeekOrigin.Current);
 
-        var header = new byte[nextHeaderSize];
-        await _stream
-            .ReadExactAsync(header, 0, header.Length, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, header.Length)) != nextHeaderCrc)
+        var headerLength = (int)nextHeaderSize;
+        var header = decoderBufferPool.Rent(headerLength);
+        try
         {
-            throw new ArchiveOperationException();
-        }
+            await _stream
+                .ReadExactAsync(header, 0, headerLength, cancellationToken)
+                .ConfigureAwait(false);
+            if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, headerLength)) != nextHeaderCrc)
+            {
+                throw new ArchiveOperationException();
+            }
 
-        using (var streamSwitch = new CStreamSwitch())
-        {
-            streamSwitch.Set(this, header);
+            using var streamSwitch = new CStreamSwitch();
+            streamSwitch.Set(this, header, headerLength);
 
             var type = ReadId();
             if (type is not BlockType.Header and not BlockType.EncodedHeader)
@@ -156,6 +157,10 @@ internal sealed partial class ArchiveReader
             }
 
             await ReadHeaderAsync(db, db.PasswordProvider, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            decoderBufferPool.Return(header);
         }
         db.Fill();
         return db;
