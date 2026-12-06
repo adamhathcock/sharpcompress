@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -34,6 +35,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<bool> MoveToNextEntryAsync(CancellationToken cancellationToken = default)
     {
         if (_completed)
@@ -112,6 +114,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         await s.SkipEntryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask WriteEntryToAsync(
         Stream writableStream,
         CancellationToken cancellationToken = default
@@ -136,6 +139,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         _wroteCurrentEntry = true;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteAsync(Stream writeStream, CancellationToken cancellationToken)
     {
         await using var s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -145,6 +149,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
             .ConfigureAwait(false);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<EntryStream> OpenEntryStreamAsync(
         CancellationToken cancellationToken = default
     )
@@ -160,6 +165,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         return stream;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     protected virtual async ValueTask<EntryStream> GetEntryStreamAsync(
         CancellationToken cancellationToken = default
     )
