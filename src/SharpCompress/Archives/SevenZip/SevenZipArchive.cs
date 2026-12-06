@@ -54,14 +54,12 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
     {
         CFolder? previousFolder = null;
         var seenEmptyFile = false;
-        for (var i = 0; i < database._files.Count; i++)
+        for (var i = 0; i < database._files.Length; i++)
         {
-            var file = database._files[i];
             var part = new SevenZipFilePart(
                 stream,
                 database,
                 i,
-                file,
                 ReaderOptions.ArchiveEncoding,
                 ReaderOptions.EnableParallelism
             );

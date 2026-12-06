@@ -21,7 +21,7 @@ internal partial class ArchiveDatabase
     internal List<uint?> _packCrCs = new();
     internal List<CFolder> _folders = new();
     internal List<int> _numUnpackStreamsVector = null!;
-    internal List<CFileItem> _files = new();
+    internal CFileItem[] _files = [];
 
     internal List<long> _packStreamStartPositions = new();
     internal List<int> _folderStartFileIndex = new();
@@ -38,7 +38,7 @@ internal partial class ArchiveDatabase
         _packCrCs.Clear();
         _folders.Clear();
         _numUnpackStreamsVector = null!;
-        _files.Clear();
+        _files = [];
 
         _packStreamStartPositions.Clear();
         _folderStartFileIndex.Clear();
@@ -50,7 +50,7 @@ internal partial class ArchiveDatabase
         && _packCrCs.Count == 0
         && _folders.Count == 0
         && _numUnpackStreamsVector.Count == 0
-        && _files.Count == 0;
+        && _files.Length == 0;
 
     private void FillStartPos()
     {
@@ -71,9 +71,9 @@ internal partial class ArchiveDatabase
 
         var folderIndex = 0;
         var indexInFolder = 0;
-        for (var i = 0; i < _files.Count; i++)
+        for (var i = 0; i < _files.Length; i++)
         {
-            var file = _files[i];
+            ref readonly var file = ref _files[i];
 
             var emptyStream = !file.HasStream;
 

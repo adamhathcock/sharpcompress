@@ -64,15 +64,10 @@ public class SevenZipCompressionLookupTests
             folder._coders.Add(new CCoderInfo { _methodId = CMethodId.K_LZMA2 });
         }
         var database = new ArchiveDatabase(new PasswordProvider());
+        database._files = new CFileItem[1];
         database._folders.Add(folder);
         database._fileIndexToFolderIndexMap.Add(0);
-        return new SevenZipFilePart(
-            Stream.Null,
-            database,
-            0,
-            new CFileItem(),
-            new ArchiveEncoding()
-        );
+        return new SevenZipFilePart(Stream.Null, database, 0, new ArchiveEncoding());
     }
 
     private sealed class PasswordProvider : IPasswordProvider

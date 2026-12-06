@@ -736,7 +736,7 @@ internal partial class ArchiveReader
         }
         // Nonempty files correspond to already parsed substreams. Empty files
         // require one bit each in kEmptyStream, not one byte per file. Preflight
-        // that property before allocating CFileItem objects or implicit vectors.
+        // that property before allocating the file metadata table or implicit vectors.
         var reader = _currentReader.Clone();
         var numEmptyStreams = 0;
         var hasEmptyStreams = false;
@@ -944,7 +944,7 @@ internal partial class ArchiveReader
                 }
             }
 
-            db._files.Clear();
+            db._files = [];
 
             if (type == BlockType.End)
             {
@@ -962,11 +962,7 @@ internal partial class ArchiveReader
                 unpackSizes.Count,
                 db._majorVersion > 0 || db._minorVersion > 2
             );
-            db._files = new List<CFileItem>(numFiles);
-            for (var i = 0; i < numFiles; i++)
-            {
-                db._files.Add(new CFileItem());
-            }
+            db._files = new CFileItem[numFiles];
 
             var emptyStreamVector = new BitVector(numFiles);
             BitVector emptyFileVector = null!;
@@ -989,7 +985,7 @@ internal partial class ArchiveReader
                         using (var streamSwitch = new CStreamSwitch())
                         {
                             streamSwitch.Set(this, dataVector);
-                            for (var i = 0; i < db._files.Count; i++)
+                            for (var i = 0; i < db._files.Length; i++)
                             {
                                 db._files[i].Name = _currentReader.ReadString();
                             }
@@ -1118,7 +1114,7 @@ internal partial class ArchiveReader
             var sizeIndex = 0;
             for (var i = 0; i < numFiles; i++)
             {
-                var file = db._files[i];
+                ref var file = ref db._files[i];
                 file.HasStream = !emptyStreamVector[i];
                 if (file.HasStream)
                 {
@@ -1452,7 +1448,7 @@ internal partial class ArchiveReader
     public void Extract(ArchiveDatabase db, int[]? indices)
     {
         var allFilesMode = indices is null;
-        var numItems = allFilesMode ? db._files.Count : indices!.Length;
+        var numItems = allFilesMode ? db._files.Length : indices!.Length;
 
         if (numItems == 0)
         {
@@ -1544,8 +1540,6 @@ internal partial class ArchiveReader
     }
 
     public IEnumerable<CFileItem> GetFiles(ArchiveDatabase db) => db._files;
-
-    public int GetFileIndex(ArchiveDatabase db, CFileItem item) => db._files.IndexOf(item);
 
     #endregion
 }
