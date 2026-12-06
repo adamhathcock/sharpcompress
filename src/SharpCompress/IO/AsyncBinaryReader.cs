@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -31,36 +32,40 @@ public sealed class AsyncBinaryReader : IDisposable
 
     public Stream BaseStream => _stream;
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<byte> ReadByteAsync(CancellationToken ct = default)
     {
         await _stream.ReadExactAsync(_buffer, 0, 1, ct).ConfigureAwait(false);
         return _buffer[0];
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<ushort> ReadUInt16Async(CancellationToken ct = default)
     {
         await _stream.ReadExactAsync(_buffer, 0, 2, ct).ConfigureAwait(false);
         return BinaryPrimitives.ReadUInt16LittleEndian(_buffer);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<uint> ReadUInt32Async(CancellationToken ct = default)
     {
         await _stream.ReadExactAsync(_buffer, 0, 4, ct).ConfigureAwait(false);
         return BinaryPrimitives.ReadUInt32LittleEndian(_buffer);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<ulong> ReadUInt64Async(CancellationToken ct = default)
     {
         await _stream.ReadExactAsync(_buffer, 0, 8, ct).ConfigureAwait(false);
         return BinaryPrimitives.ReadUInt64LittleEndian(_buffer);
     }
 
-    public async ValueTask ReadBytesAsync(
+    public ValueTask ReadBytesAsync(
         byte[] bytes,
         int offset,
         int count,
         CancellationToken ct = default
-    ) => await _stream.ReadExactAsync(bytes, offset, count, ct).ConfigureAwait(false);
+    ) => _stream.ReadExactAsync(bytes, offset, count, ct);
 
     public async ValueTask SkipAsync(int count, CancellationToken ct = default) =>
         await _stream.SkipAsync(count, ct).ConfigureAwait(false);
