@@ -679,7 +679,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
             throw new ZlibException("Bad GZIP header.");
         }
 
-        var timet = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(4));
+        var timet = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4));
         _GzipMtime = TarHeader.EPOCH.AddSeconds(timet);
         totalBytesRead += header.Length;
         if ((header[3] & 0x04) == 0x04)
@@ -750,7 +750,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
             throw new ZlibException("Bad GZIP header.");
         }
 
-        var timet = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(4));
+        var timet = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4));
         _GzipMtime = TarHeader.EPOCH.AddSeconds(timet);
         totalBytesRead += header.Length;
         if ((header[3] & 0x04) == 0x04)
