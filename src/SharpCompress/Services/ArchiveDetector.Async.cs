@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -166,8 +167,8 @@ internal sealed partial class ArchiveDetector
     }
 
     /// <summary>
-    /// Iterates all registered factories and returns the first one whose
-    /// <see cref="IFactory.IsArchiveAsync"/> recognises the stream, or <see langword="null"/>.
+    /// Tries an explicit 7z hint first, then iterates the registered factories in order.
+    /// Returns the first factory that recognises the stream, or <see langword="null"/>.
     /// Stream position is restored to its value at entry on both success and failure.
     /// </summary>
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
@@ -181,6 +182,17 @@ internal sealed partial class ArchiveDetector
 
         try
         {
+            var hintedFactory = GetHintedSevenZipFactory(readerOptions);
+            if (
+                hintedFactory is not null
+                && await hintedFactory
+                    .IsArchiveAsync(stream, readerOptions, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                return hintedFactory;
+            }
+
             // The explicit type lets Zomp resolve probe overloads before Pure.DI emits catalog members.
             foreach (IFactory factory in catalog.Factories)
             {
@@ -216,6 +228,11 @@ internal sealed partial class ArchiveDetector
             stream.Seek(startPosition, SeekOrigin.Begin);
         }
     }
+
+    private IFactory? GetHintedSevenZipFactory(ReaderOptions options) =>
+        string.Equals(options.ExtensionHint, "7z", StringComparison.OrdinalIgnoreCase)
+            ? catalog.Factories.FirstOrDefault(static factory => factory is SevenZipFactory)
+            : null;
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private static async ValueTask<bool> IsCompressedTarAsync(
@@ -280,6 +297,17 @@ internal sealed partial class ArchiveDetector
 
         try
         {
+            var hintedFactory = GetHintedSevenZipFactory(readerOptions);
+            if (
+                hintedFactory is not null
+                && await hintedFactory
+                    .IsArchiveAsync(stream, readerOptions, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                return CreateDetection(hintedFactory);
+            }
+
             foreach (IFactory factory in catalog.Factories)
             {
                 stream.Seek(startPosition, SeekOrigin.Begin);
