@@ -374,9 +374,10 @@ public partial class GZipStream : Stream
 
         // mtime
         LastModified ??= DateTime.Now;
-        var delta = LastModified.Value - UNIX_EPOCH;
-        var timet = (int)delta.TotalSeconds;
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(i), timet);
+        // MTIME is an unsigned 32-bit count of seconds; 0 means no time stamp is available.
+        var seconds = (LastModified.Value - UNIX_EPOCH).Ticks / TimeSpan.TicksPerSecond;
+        var timet = seconds is >= 0 and <= uint.MaxValue ? (uint)seconds : 0u;
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(i), timet);
         i += 4;
 
         // xflg
