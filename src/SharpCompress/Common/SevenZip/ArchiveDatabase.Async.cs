@@ -16,23 +16,16 @@ internal sealed partial class ArchiveDatabase
         CancellationToken cancellationToken
     )
     {
-        var packStreamIndex = folder._firstPackStreamId;
         var folderStartPackPos = GetFolderStreamPos(folder, 0);
-        var count = folder._packStreams.Count;
-        var packSizes = new long[count];
-        for (var j = 0; j < count; j++)
-        {
-            packSizes[j] = _packSizes[packStreamIndex + j];
-        }
-
         return await DecoderStreamHelper
             .CreateDecoderStreamAsync(
                 stream,
                 folderStartPackPos,
-                packSizes,
+                _packSizes,
                 folder,
                 pw,
-                cancellationToken
+                cancellationToken,
+                packSizeIndex: folder._firstPackStreamId
             )
             .ConfigureAwait(false);
     }

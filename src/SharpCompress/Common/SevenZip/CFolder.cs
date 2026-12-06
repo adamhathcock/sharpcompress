@@ -99,8 +99,31 @@ internal class CFolder
         return false;
     }
 
+    internal CCoderInfo? GetSingleStreamCoder()
+    {
+        if (
+            _coders.Count == 1
+            && _bindPairs.Count == 0
+            && _packStreams.Count == 1
+            && _packStreams[0] == 0
+            && _unpackSizes.Count == 1
+            && _coders[0]._numInStreams == 1
+            && _coders[0]._numOutStreams == 1
+        )
+        {
+            return _coders[0];
+        }
+
+        return null;
+    }
+
     public bool CheckStructure()
     {
+        if (GetSingleStreamCoder() is not null)
+        {
+            return true;
+        }
+
         const int kMaskSize = 32; // it must be >= MaxCoders
 
         if (_coders.Count > MaxCoders || _bindPairs.Count > MaxBindPairs)

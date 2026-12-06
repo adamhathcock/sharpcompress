@@ -172,21 +172,14 @@ internal partial class ArchiveDatabase
         }
 #endif
 
-        var packStreamIndex = folder._firstPackStreamId;
         var folderStartPackPos = GetFolderStreamPos(folder, 0);
-        var count = folder._packStreams.Count;
-        var packSizes = new long[count];
-        for (var j = 0; j < count; j++)
-        {
-            packSizes[j] = _packSizes[packStreamIndex + j];
-        }
-
         return DecoderStreamHelper.CreateDecoderStream(
             stream,
             folderStartPackPos,
-            packSizes,
+            _packSizes,
             folder,
-            pw
+            pw,
+            packSizeIndex: folder._firstPackStreamId
         );
     }
 
