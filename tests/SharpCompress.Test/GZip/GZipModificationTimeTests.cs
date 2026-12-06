@@ -33,11 +33,13 @@ public class GZipModificationTimeTests
     }
 
     [Theory]
-    [InlineData(2208988800L, 2208988800u)] // 2040-01-01
-    [InlineData(4294967295L, 4294967295u)] // 2106-02-07 06:28:15
-    [InlineData(4294967296L, 0u)] // out of range: no time stamp
-    [InlineData(-315619200L, 0u)] // 1960-01-01, out of range: no time stamp
-    public void GZipStream_Write_Mtime_Is_Unsigned(long seconds, uint expected)
+    [InlineData(2147483648L, -1, 2147483647u)] // One tick before the signed 32-bit cutoff
+    [InlineData(2208988800L, 0, 2208988800u)] // 2040-01-01
+    [InlineData(4294967295L, 0, 4294967295u)] // 2106-02-07 06:28:15
+    [InlineData(4294967296L, -1, 4294967295u)] // One tick before the unsigned 32-bit cutoff
+    [InlineData(4294967296L, 0, 0u)] // Out of range: no time stamp
+    [InlineData(-315619200L, 0, 0u)] // 1960-01-01, out of range: no time stamp
+    public void GZipStream_Write_Mtime_Is_Unsigned(long seconds, int tickOffset, uint expected)
     {
         using var output = new MemoryStream();
         using (
@@ -47,7 +49,7 @@ public class GZipModificationTimeTests
             )
         )
         {
-            gzip.LastModified = UnixEpoch.AddSeconds(seconds);
+            gzip.LastModified = UnixEpoch.AddSeconds(seconds).AddTicks(tickOffset);
             gzip.Write([1, 2, 3], 0, 3);
         }
 
