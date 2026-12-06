@@ -289,7 +289,11 @@ internal sealed class SevenZipStreamsCompressor(Stream outputStream)
                     buffer.AsSpan(0, read)
                 );
                 await destination
+#if LEGACY_DOTNET
                     .WriteAsync(buffer, 0, read, cancellationToken)
+#else
+                    .WriteAsync(buffer.AsMemory(0, read), cancellationToken)
+#endif
                     .ConfigureAwait(false);
                 totalRead += read;
             }
