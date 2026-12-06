@@ -225,7 +225,7 @@ internal partial class ArchiveReader
                 throw new InvalidFormatException("Invalid number of 7z coders.");
             }
             _currentReader.RequireBytes(numCoders);
-            folder._coders.Capacity = numCoders;
+            folder._coders.EnsureCapacity(numCoders);
             long numInStreamsTotal = 0;
             long numOutStreamsTotal = 0;
             for (var i = 0; i < numCoders; i++)
@@ -295,7 +295,7 @@ internal partial class ArchiveReader
             var numOutStreams = (int)numOutStreamsTotal;
             var numBindPairs = numOutStreams - 1;
             _currentReader.RequireBytes(2L * numBindPairs);
-            folder._bindPairs.Capacity = numBindPairs;
+            folder._bindPairs.EnsureCapacity(numBindPairs);
             for (var i = 0; i < numBindPairs; i++)
             {
                 var bp = new CBindPair();
