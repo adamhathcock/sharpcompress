@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -113,6 +114,7 @@ internal sealed class SevenZipStreamsCompressor(Stream outputStream)
     /// <param name="encoderProperties">LZMA encoder properties (null for defaults).</param>
     /// <param name="encryption">7zAES settings, or null to store the data unencrypted.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<PackedStream> CompressAsync(
         Stream inputStream,
         CompressionType compressionType,
@@ -255,6 +257,7 @@ internal sealed class SevenZipStreamsCompressor(Stream outputStream)
     /// Asynchronously copies data from source to destination while computing CRC32 of source data.
     /// Uses Crc32Stream.Compute for CRC calculation to avoid duplicating the table/algorithm.
     /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private static async ValueTask<(uint crc, long bytesRead)> CopyWithCrcAsync(
         Stream source,
         Stream destination,
