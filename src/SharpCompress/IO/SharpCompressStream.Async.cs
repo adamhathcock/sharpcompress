@@ -279,18 +279,31 @@ public partial class SharpCompressStream
         CancellationToken cancellationToken
     )
     {
-        byte[] buffer = new byte[bufferSize];
-        int bytesRead;
-        while (
-            (
-                bytesRead = await ReadAsync(buffer, 0, buffer.Length, cancellationToken)
-                    .ConfigureAwait(false)
-            ) != 0
-        )
+        if (bufferSize < 0)
         {
-            await destination
-                .WriteAsync(buffer, 0, bytesRead, cancellationToken)
-                .ConfigureAwait(false);
+            // Preserve the exception from allocating an array with a negative size.
+            throw new OverflowException();
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
+        {
+            int bytesRead;
+            while (
+                (
+                    bytesRead = await ReadAsync(buffer, 0, bufferSize, cancellationToken)
+                        .ConfigureAwait(false)
+                ) != 0
+            )
+            {
+                await destination
+                    .WriteAsync(buffer, 0, bytesRead, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
