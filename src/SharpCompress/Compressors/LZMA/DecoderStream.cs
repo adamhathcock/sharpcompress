@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
+using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.IO;
 
@@ -282,7 +283,8 @@ internal static class DecoderStreamHelper
         CFolder folderInfo,
         IPasswordProvider pass,
         ArrayPool<byte>? bufferPool = null,
-        int packSizeIndex = 0
+        int packSizeIndex = 0,
+        OutWindow? reusableWindow = null
     )
     {
         bufferPool ??= ArrayPool<byte>.Shared;
@@ -296,14 +298,19 @@ internal static class DecoderStreamHelper
             );
             try
             {
-                return coder._methodId == CMethodId.K_COPY
-                    ? packed
-                    : LzmaStream.Create(
-                        coder._props.NotNull(),
-                        packed,
-                        -1,
-                        folderInfo._unpackSizes[0]
-                    );
+                if (coder._methodId == CMethodId.K_COPY)
+                {
+                    return packed;
+                }
+
+                var properties = coder._props.NotNull();
+                var size = folderInfo._unpackSizes[0];
+                return
+                    reusableWindow is not null
+                    && coder._methodId == CMethodId.K_LZMA2
+                    && properties.Length == 1
+                    ? LzmaStream.CreateLzma2WithWindow(properties, packed, size, reusableWindow)
+                    : LzmaStream.Create(properties, packed, -1, size);
             }
             catch
             {
@@ -362,7 +369,8 @@ internal static class DecoderStreamHelper
         IPasswordProvider pass,
         CancellationToken cancellationToken,
         ArrayPool<byte>? bufferPool = null,
-        int packSizeIndex = 0
+        int packSizeIndex = 0,
+        OutWindow? reusableWindow = null
     )
     {
         bufferPool ??= ArrayPool<byte>.Shared;
@@ -376,10 +384,20 @@ internal static class DecoderStreamHelper
             );
             try
             {
-                return coder._methodId == CMethodId.K_COPY
-                    ? packed
+                if (coder._methodId == CMethodId.K_COPY)
+                {
+                    return packed;
+                }
+
+                var properties = coder._props.NotNull();
+                var size = folderInfo._unpackSizes[0];
+                return
+                    reusableWindow is not null
+                    && coder._methodId == CMethodId.K_LZMA2
+                    && properties.Length == 1
+                    ? LzmaStream.CreateLzma2WithWindow(properties, packed, size, reusableWindow)
                     : await LzmaStream
-                        .CreateAsync(coder._props.NotNull(), packed, -1, folderInfo._unpackSizes[0])
+                        .CreateAsync(properties, packed, -1, size)
                         .ConfigureAwait(false);
             }
             catch

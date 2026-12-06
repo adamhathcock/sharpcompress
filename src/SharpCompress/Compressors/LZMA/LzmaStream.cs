@@ -18,7 +18,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     private readonly bool _leaveOpen;
 
     private readonly int _dictionarySize;
-    private readonly OutWindow _outWindow = new();
+    private readonly OutWindow _outWindow;
     private RangeCoder.Decoder? _rangeDecoder;
     private Decoder? _decoder;
 
@@ -55,7 +55,8 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         long inputSize,
         long outputSize,
         bool isLzma2,
-        bool leaveOpen = false
+        bool leaveOpen = false,
+        OutWindow? reusableWindow = null
     )
     {
         _inputStream = inputStream;
@@ -63,6 +64,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         _outputSize = outputSize;
         _isLzma2 = isLzma2;
         _leaveOpen = leaveOpen;
+        _outWindow = reusableWindow ?? new OutWindow();
         if (!isLzma2)
         {
             _dictionarySize = BinaryPrimitives.ReadInt32LittleEndian(properties.AsSpan(1));
@@ -87,6 +89,17 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
             _outWindow.Create(_dictionarySize, DictionarySizeLimits.Lzma2);
         }
     }
+
+    internal static LzmaStream CreateLzma2WithWindow(
+        byte[] properties,
+        Stream inputStream,
+        long outputSize,
+        OutWindow reusableWindow
+    ) =>
+        new(properties, inputStream, -1, outputSize, isLzma2: true, reusableWindow: reusableWindow);
+
+    // Only the empty window object is reused. Disposal has already returned its dictionary.
+    internal OutWindow? ReusableLzma2Window => _isDisposed && _isLzma2 ? _outWindow : null;
 
     internal static int GetLzma2DictionarySize(byte property)
     {
@@ -184,6 +197,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
     private LzmaStream(LzmaEncoderProperties properties, bool isLzma2)
     {
+        _outWindow = new OutWindow();
         _isLzma2 = isLzma2;
         _availableBytes = 0;
         _endReached = true;

@@ -1,19 +1,82 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Archives;
 using SharpCompress.Archives.SevenZip;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Filters;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.IO;
 using SharpCompress.Readers;
+using SharpCompress.Writers.SevenZip;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
 public class SevenZipLifetimeTests : TestBase
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Consecutive_Lzma2_Folders_Reuse_Only_The_Disposed_Decoders_Window(
+        bool asyncRead
+    )
+    {
+        using var input = new MemoryStream();
+        var expected = new byte[8192];
+        using (var writer = new SevenZipWriter(input, new SevenZipWriterOptions()))
+        using (var firstSource = new MemoryStream(new byte[] { 42, 43 }))
+        using (var secondSource = new MemoryStream(expected))
+        {
+            writer.Write("first", firstSource, null);
+            writer.Write("second", secondSource, null);
+        }
+
+        input.Position = 0;
+        await using var archive = asyncRead
+            ? await SevenZipArchive.OpenAsyncArchive(input)
+            : (IAsyncArchive)SevenZipArchive.OpenArchive(input);
+        var entries = asyncRead
+            ? await archive.EntriesAsync.ToListAsync()
+            : ((IArchive)archive).Entries.ToList();
+        using var first = asyncRead
+            ? await entries[0].OpenEntryStreamAsync()
+            : entries[0].OpenEntryStream();
+        if (asyncRead)
+        {
+            var buffer = new byte[1];
+            Assert.Equal(1, await first.ReadAsync(buffer, 0, 1, CancellationToken.None));
+            Assert.Equal(42, buffer[0]);
+        }
+        else
+        {
+            Assert.Equal(42, first.ReadByte());
+        }
+
+        var firstDecoder = Assert.IsType<LzmaStream>(((IStreamStack)first).BaseStream());
+        using var second = asyncRead
+            ? await entries[1].OpenEntryStreamAsync()
+            : entries[1].OpenEntryStream();
+        var secondDecoder = Assert.IsType<LzmaStream>(((IStreamStack)second).BaseStream());
+        Assert.NotSame(firstDecoder, secondDecoder);
+        Assert.Same(GetField(firstDecoder, "_outWindow"), GetField(secondDecoder, "_outWindow"));
+        Assert.Throws<ObjectDisposedException>(() => first.ReadByte());
+
+        using var actual = new MemoryStream();
+        if (asyncRead)
+        {
+            await second.CopyToAsync(actual, 81920, CancellationToken.None);
+        }
+        else
+        {
+            second.CopyTo(actual);
+        }
+        Assert.Equal(expected, actual.ToArray());
+    }
+
     [Theory]
     [InlineData("7Zip.LZMA.7z", false, false)]
     [InlineData("7Zip.LZMA.7z", false, true)]

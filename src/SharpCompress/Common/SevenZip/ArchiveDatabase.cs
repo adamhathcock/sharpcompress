@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.IO;
 
@@ -152,7 +153,8 @@ internal partial class ArchiveDatabase
         Stream stream,
         CFolder folder,
         IPasswordProvider pw,
-        bool enableParallelism = false
+        bool enableParallelism = false,
+        OutWindow? reusableWindow = null
     )
     {
 #if !LEGACY_DOTNET
@@ -179,7 +181,8 @@ internal partial class ArchiveDatabase
             _packSizes,
             folder,
             pw,
-            packSizeIndex: folder._firstPackStreamId
+            packSizeIndex: folder._firstPackStreamId,
+            reusableWindow: reusableWindow
         );
     }
 
@@ -344,34 +347,32 @@ internal partial class ArchiveDatabase
         bool enableParallelism = false
     )
     {
-        if (_cachedFolder == folder && _cachedFolderStream != null)
+        if (
+            _cachedFolder == folder
+            && _cachedFolderStream is { } cached
+            && skipSize >= _cachedFolderStreamPosition
+        )
         {
-            if (skipSize >= _cachedFolderStreamPosition)
+            var delta = skipSize - _cachedFolderStreamPosition;
+            if (delta > 0)
             {
-                var delta = skipSize - _cachedFolderStreamPosition;
-                if (delta > 0)
-                {
-                    _cachedFolderStream.Skip(delta);
-                }
-                // Assume the caller will fully consume the returned entry stream, advancing the
-                // shared stream by entrySize bytes.
-                _cachedFolderStreamPosition = skipSize + entrySize;
-                return _cachedFolderStream;
+                cached.Skip(delta);
             }
-
-            // Non-sequential (backward) access within the same folder requires restarting.
-            _cachedFolderStream.Dispose();
-            _cachedFolderStream = null;
-            _cachedFolder = null;
-        }
-        else if (_cachedFolderStream != null)
-        {
-            _cachedFolderStream.Dispose();
-            _cachedFolderStream = null;
-            _cachedFolder = null;
+            // Assume the caller will fully consume this entry before opening another one.
+            _cachedFolderStreamPosition = skipSize + entrySize;
+            return cached;
         }
 
-        var newStream = GetFolderStream(stream, folder, pw, enableParallelism);
+        // A different folder or a backwards read needs a new decoder stream.
+        var previous = _cachedFolderStream as LzmaStream;
+        DisposeCachedFolderStream();
+        var newStream = GetFolderStream(
+            stream,
+            folder,
+            pw,
+            enableParallelism,
+            previous?.ReusableLzma2Window
+        );
         if (skipSize > 0)
         {
             newStream.Skip(skipSize);

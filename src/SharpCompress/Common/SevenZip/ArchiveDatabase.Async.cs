@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.Utilities;
 
 namespace SharpCompress.Common.SevenZip;
@@ -13,7 +14,8 @@ internal sealed partial class ArchiveDatabase
         Stream stream,
         CFolder folder,
         IPasswordProvider pw,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        OutWindow? reusableWindow = null
     )
     {
         var folderStartPackPos = GetFolderStreamPos(folder, 0);
@@ -25,7 +27,8 @@ internal sealed partial class ArchiveDatabase
                 folder,
                 pw,
                 cancellationToken,
-                packSizeIndex: folder._firstPackStreamId
+                packSizeIndex: folder._firstPackStreamId,
+                reusableWindow: reusableWindow
             )
             .ConfigureAwait(false);
     }
@@ -43,32 +46,32 @@ internal sealed partial class ArchiveDatabase
         CancellationToken cancellationToken
     )
     {
-        if (_cachedFolder == folder && _cachedFolderStream != null)
+        if (
+            _cachedFolder == folder
+            && _cachedFolderStream is { } cached
+            && skipSize >= _cachedFolderStreamPosition
+        )
         {
-            if (skipSize >= _cachedFolderStreamPosition)
+            var delta = skipSize - _cachedFolderStreamPosition;
+            if (delta > 0)
             {
-                var delta = skipSize - _cachedFolderStreamPosition;
-                if (delta > 0)
-                {
-                    await _cachedFolderStream
-                        .SkipAsync(delta, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                // Assume the caller will fully consume the returned entry stream, advancing the
-                // shared stream by entrySize bytes.
-                _cachedFolderStreamPosition = skipSize + entrySize;
-                return _cachedFolderStream;
+                await cached.SkipAsync(delta, cancellationToken).ConfigureAwait(false);
             }
-
-            // Non-sequential (backward) access within the same folder requires restarting.
-            await DisposeCachedFolderStreamAsync().ConfigureAwait(false);
-        }
-        else if (_cachedFolderStream != null)
-        {
-            await DisposeCachedFolderStreamAsync().ConfigureAwait(false);
+            // Assume the caller will fully consume this entry before opening another one.
+            _cachedFolderStreamPosition = skipSize + entrySize;
+            return cached;
         }
 
-        var newStream = await GetFolderStreamAsync(stream, folder, pw, cancellationToken)
+        // A different folder or a backwards read needs a new decoder stream.
+        var previous = _cachedFolderStream as LzmaStream;
+        await DisposeCachedFolderStreamAsync().ConfigureAwait(false);
+        var newStream = await GetFolderStreamAsync(
+                stream,
+                folder,
+                pw,
+                cancellationToken,
+                previous?.ReusableLzma2Window
+            )
             .ConfigureAwait(false);
         if (skipSize > 0)
         {
