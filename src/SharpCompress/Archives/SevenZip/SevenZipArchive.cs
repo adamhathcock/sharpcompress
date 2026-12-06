@@ -43,39 +43,46 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             {
                 yield break;
             }
-            var entries = new SevenZipArchiveEntry[_database._files.Count];
-            for (var i = 0; i < _database._files.Count; i++)
-            {
-                var file = _database._files[i];
-                entries[i] = new SevenZipArchiveEntry(
-                    this,
-                    new SevenZipFilePart(
-                        volume.Stream,
-                        _database,
-                        i,
-                        file,
-                        ReaderOptions.ArchiveEncoding,
-                        ReaderOptions.EnableParallelism
-                    ),
-                    ReaderOptions
-                );
-            }
-            foreach (
-                var group in entries.Where(x => !x.IsDirectory).GroupBy(x => x.FilePart.Folder)
-            )
-            {
-                var isSolid = false;
-                foreach (var entry in group)
-                {
-                    entry.IsSolid = isSolid;
-                    isSolid = true;
-                }
-            }
-
-            foreach (var entry in entries)
+            foreach (var entry in CreateEntries(volume.Stream, _database))
             {
                 yield return entry;
             }
+        }
+    }
+
+    private IEnumerable<SevenZipArchiveEntry> CreateEntries(Stream stream, ArchiveDatabase database)
+    {
+        CFolder? previousFolder = null;
+        var seenEmptyFile = false;
+        for (var i = 0; i < database._files.Count; i++)
+        {
+            var file = database._files[i];
+            var part = new SevenZipFilePart(
+                stream,
+                database,
+                i,
+                file,
+                ReaderOptions.ArchiveEncoding,
+                ReaderOptions.EnableParallelism
+            );
+            var entry = new SevenZipArchiveEntry(this, part, ReaderOptions);
+            if (!entry.IsDirectory)
+            {
+                if (part.Folder is { } folder)
+                {
+                    // Stream-bearing entries are already in folder order.
+                    entry.IsSolid = previousFolder == folder;
+                    previousFolder = folder;
+                }
+                else
+                {
+                    // Keep the old null-folder grouping for files without streams.
+                    entry.IsSolid = seenEmptyFile;
+                    seenEmptyFile = true;
+                }
+            }
+
+            yield return entry;
         }
     }
 
