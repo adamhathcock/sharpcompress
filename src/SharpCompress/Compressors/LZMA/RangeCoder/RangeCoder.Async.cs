@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.Crypto;
 using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA.RangeCoder;
@@ -89,9 +90,20 @@ internal partial class Encoder
     {
         if (_asyncOutputCount != 0)
         {
-            await _stream
-                .WriteAsync(_asyncOutputBuffer, 0, _asyncOutputCount, cancellationToken)
-                .ConfigureAwait(false);
+#if !LEGACY_DOTNET
+            if (_stream is Crc32Stream crcStream)
+            {
+                await crcStream
+                    .WriteArrayAsync(_asyncOutputBuffer, 0, _asyncOutputCount, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+#endif
+            {
+                await _stream
+                    .WriteAsync(_asyncOutputBuffer, 0, _asyncOutputCount, cancellationToken)
+                    .ConfigureAwait(false);
+            }
             _asyncOutputCount = 0;
         }
     }
