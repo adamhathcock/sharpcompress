@@ -4,7 +4,6 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.Common;
 using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
@@ -463,14 +462,7 @@ internal sealed class Lzma2EncoderStream : Stream
         {
             ArrayPool<byte>.Shared.Return(header);
         }
-        // Compressed chunks fit 64 KiB; avoid an 80 KiB request rounding to 128 KiB.
-        await compressedData
-            .CopyToAsync(
-                _output,
-                Math.Min(Constants.BufferSize, MAX_COMPRESSED_CHUNK_SIZE),
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        await compressedData.WriteToAsync(_output, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

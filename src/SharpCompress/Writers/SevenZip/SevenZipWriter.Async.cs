@@ -111,11 +111,10 @@ public partial class SevenZipWriter
 
         // Write the encoded header to the output
         var headerStartPos = output.Position;
-        encodedHeaderStream.Position = 0;
         // Compute the CRC during the copy without materializing the pooled header.
         using var crcStream = new Crc32Stream(output);
         await encodedHeaderStream
-            .CopyToAsync(crcStream, Constants.BufferSize, CancellationToken.None)
+            .WriteToAsync(crcStream, CancellationToken.None)
             .ConfigureAwait(false);
 
         // Back-patch signature header
@@ -139,12 +138,9 @@ public partial class SevenZipWriter
 
         // Write raw header directly
         var headerStartPos = output.Position;
-        rawHeaderStream.Position = 0;
         // Compute the CRC during the copy without materializing the pooled header.
         using var crcStream = new Crc32Stream(output);
-        await rawHeaderStream
-            .CopyToAsync(crcStream, Constants.BufferSize, CancellationToken.None)
-            .ConfigureAwait(false);
+        await rawHeaderStream.WriteToAsync(crcStream, CancellationToken.None).ConfigureAwait(false);
 
         // Back-patch signature header
         var nextHeaderOffset = (ulong)(headerStartPos - SevenZipSignatureHeaderWriter.HeaderSize);

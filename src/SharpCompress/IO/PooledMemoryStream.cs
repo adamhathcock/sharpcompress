@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -356,6 +357,36 @@ public sealed class PooledMemoryStream : MemoryStream
             stream.Write(_blocks![blockIndex], blockOffset, toWrite);
             position += toWrite;
             remaining -= toWrite;
+        }
+    }
+
+    // Like WriteTo, write the whole stream without moving its position.
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask WriteToAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        ThrowHelper.ThrowIfNull(stream, nameof(stream));
+        EnsureNotClosed();
+
+        var remaining = _length;
+        var blockIndex = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (remaining == 0)
+            {
+                return;
+            }
+
+            var count = Math.Min(remaining, _blockSize);
+            var block = _blocks![blockIndex++];
+            await stream
+#if LEGACY_DOTNET
+                .WriteAsync(block, 0, count, cancellationToken)
+#else
+                .WriteAsync(block.AsMemory(0, count), cancellationToken)
+#endif
+                .ConfigureAwait(false);
+            remaining -= count;
         }
     }
 
