@@ -97,13 +97,26 @@ public partial class RarArchive
                 volume.Stream.Position = 0;
                 return volume.Stream;
             });
-            return (RarReader)RarReader.OpenReader(streams, ReaderOptions);
+            var reader = (RarReader)RarReader.OpenReader(streams, ReaderOptions);
+            reader.SplitFileCrcs = GetSplitFileCrcs(Entries);
+            return reader;
         }
 
         var stream = Volumes.First().Stream;
         stream.Position = 0;
         return (RarReader)RarReader.OpenReader(stream, ReaderOptions);
     }
+
+    // Only the last part's header holds the CRC of a split file. The entries have already read
+    // it, so the reader can report it before it reaches that part.
+    private static Queue<(string? Key, long? Crc)> GetSplitFileCrcs(
+        IEnumerable<RarArchiveEntry> entries
+    ) =>
+        new(
+            entries
+                .Where(entry => entry.IsSplitAfter && !entry.FileHeader.IsSplitBefore)
+                .Select(entry => (entry.Key, entry.IsComplete ? entry.Crc : (long?)null))
+        );
 
     public override bool IsSolid => Volumes.First().IsSolidArchive;
 
