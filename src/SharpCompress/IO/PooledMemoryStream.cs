@@ -684,6 +684,26 @@ public sealed class PooledMemoryStream : MemoryStream
         CopyFromSegmented(position, buffer, offset, count);
     }
 
+    // The segment is borrowed and is only valid while this stream owns the block.
+    internal bool TryGetContiguousRange(int position, int count, out ArraySegment<byte> segment)
+    {
+        EnsureNotClosed();
+        if (position < 0 || position > _length || count < 0 || count > _length - position)
+        {
+            throw new ArgumentOutOfRangeException(nameof(position));
+        }
+
+        var blockOffset = position % _blockSize;
+        if (count == 0 || count > _blockSize - blockOffset)
+        {
+            segment = default;
+            return false;
+        }
+
+        segment = new ArraySegment<byte>(_blocks![position / _blockSize], blockOffset, count);
+        return true;
+    }
+
     private void CopyFromSegmented(
         int absoluteSourcePosition,
         byte[] destination,

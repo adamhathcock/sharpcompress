@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.IO;
 using System.Text;
 using SharpCompress.Compressors.LZMA;
@@ -220,21 +221,54 @@ internal class DataReader
         {
             return string.Empty;
         }
-        // Decode bounded chunks, preserving surrogate pairs across block boundaries,
-        // rather than copying a potentially header-sized name into a temporary array.
-        var bytes = new byte[Math.Min(length, 256)];
-        var chars = new char[Encoding.Unicode.GetMaxCharCount(bytes.Length)];
-        var decoder = Encoding.Unicode.GetDecoder();
-        var result = new StringBuilder();
-        for (var offset = 0; offset < length; )
+
+        if (_pooledBuffer!.TryGetContiguousRange(Offset, length, out var segment))
         {
-            var count = Math.Min(bytes.Length, length - offset);
-            _pooledBuffer!.ReadAt(Offset + offset, bytes, 0, count);
-            var charCount = decoder.GetChars(bytes, 0, count, chars, 0, offset + count == length);
-            result.Append(chars, 0, charCount);
-            offset += count;
+            return Encoding.Unicode.GetString(segment.Array!, segment.Offset, segment.Count);
         }
-        return result.ToString();
+
+        const int chunkSize = 256;
+        var bytes = ArrayPool<byte>.Shared.Rent(Math.Min(length, chunkSize));
+        try
+        {
+            if (length <= chunkSize)
+            {
+                _pooledBuffer.ReadAt(Offset, bytes, 0, length);
+                return Encoding.Unicode.GetString(bytes, 0, length);
+            }
+
+            // Preserve surrogate pairs across decoding chunks without renting a name-sized buffer.
+            var chars = ArrayPool<char>.Shared.Rent(Encoding.Unicode.GetMaxCharCount(chunkSize));
+            try
+            {
+                var decoder = Encoding.Unicode.GetDecoder();
+                var result = new StringBuilder();
+                for (var offset = 0; offset < length; )
+                {
+                    var count = Math.Min(chunkSize, length - offset);
+                    _pooledBuffer.ReadAt(Offset + offset, bytes, 0, count);
+                    var charCount = decoder.GetChars(
+                        bytes,
+                        0,
+                        count,
+                        chars,
+                        0,
+                        offset + count == length
+                    );
+                    result.Append(chars, 0, charCount);
+                    offset += count;
+                }
+                return result.ToString();
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(chars);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
     }
 
     #endregion
