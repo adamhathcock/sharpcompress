@@ -247,7 +247,10 @@ public class Lzma2AsyncBufferingTests
             -1,
             leaveOpen: true
         );
-        var range = GetField(decoder, "_rangeDecoder")!;
+        var range = new SharpCompress.Compressors.LZMA.RangeCoder.Decoder();
+        typeof(LzmaStream)
+            .GetField("_rangeDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(decoder, range);
         var oversized = ArrayPool<byte>.Shared.Rent(128 * 1024);
         Array.Fill(oversized, (byte)0xCC);
         range
