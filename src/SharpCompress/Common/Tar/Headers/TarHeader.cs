@@ -165,7 +165,7 @@ internal sealed partial class TarHeader
                     .GetEncoding()
                     .GetByteCount(fullName.Substring(0, dirSeps[i]));
 #endif
-                if (count < 155)
+                if (count <= 155)
                 {
                     splitIndex = dirSeps[i];
                 }
@@ -185,14 +185,14 @@ internal sealed partial class TarHeader
             string namePrefix = fullName.Substring(0, splitIndex);
             string name = fullName.Substring(splitIndex + 1);
 
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) >= 155)
+            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) > 155)
             {
                 throw new InvalidFormatException(
                     $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
                 );
             }
 
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) >= 100)
+            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) > 100)
             {
                 throw new InvalidFormatException(
                     $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
@@ -200,7 +200,7 @@ internal sealed partial class TarHeader
             }
 
             // write name prefix
-            WriteStringBytes(ArchiveEncoding.Encode(namePrefix), buffer, 345, 100);
+            WriteStringBytes(ArchiveEncoding.Encode(namePrefix), buffer, 345, 155);
             // write partial name
             WriteStringBytes(ArchiveEncoding.Encode(name), buffer, 100);
         }

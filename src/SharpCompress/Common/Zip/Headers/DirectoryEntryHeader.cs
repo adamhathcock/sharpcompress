@@ -75,9 +75,13 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         }
 
         var (unicodePathExtra, zip64ExtraData, unixTimeExtra) = LoadExtra(extra);
-        if (unicodePathExtra is not null && ArchiveEncoding.Forced is null)
+        if (
+            unicodePathExtra is not null
+            && ArchiveEncoding.Forced is null
+            && unicodePathExtra.TryGetUnicodeName(name, out var unicodeName)
+        )
         {
-            Name = unicodePathExtra.UnicodeName;
+            Name = unicodeName;
         }
 
         if (zip64ExtraData != null)

@@ -79,7 +79,7 @@ public static partial class IArchiveEntryExtensions
                     bufferSize,
                     options,
                     progress,
-                    cancellationToken
+                    cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
     }
@@ -109,7 +109,12 @@ public static partial class IArchiveEntryExtensions
             CancellationToken cancellationToken = default
         ) =>
             await Extractor
-                .WriteToFileAsync(entry, destinationFileName, options, cancellationToken)
+                .WriteToFileAsync(
+                    entry,
+                    destinationFileName,
+                    options,
+                    cancellationToken: cancellationToken
+                )
                 .ConfigureAwait(false);
     }
 }
