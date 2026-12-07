@@ -42,11 +42,7 @@ to any one pooling annotation. kB and MB here are decimal managed bytes.
 
 ## Future work — no implementation decision yet
 
-1. **ZStandard I/O attribution.** File-backed TAR extraction and ZIP writing
-   both changed timing direction on recheck. Compare the same payload and
-   codec settings against file and memory streams; count calls and bytes per
-   call. Change a wrapper only if the paired measurements isolate its cost.
-2. **Secondary allocation targets.** Profile Deflate64 dynamic Huffman
+1. **Secondary allocation targets.** Profile Deflate64 dynamic Huffman
    tables only after measuring the pooled window. For sync ZIP, use a
    many-entry fixture to separate directory scan cost from payload decoding
    before proposing another header optimization.
@@ -115,3 +111,51 @@ sequence, compared with the unpooled decoder. That is consistent with
 retaining one rented array per exercised bucket. These short-lived probes
 do not establish long-term retention under memory pressure or concurrent
 workloads.
+
+## Zstandard async I/O attribution
+
+Compared merge base `bbe9e6a4`, `8cf28fe0`, and an otherwise identical
+`8cf28fe0` build with the three changes from `4d01d529` reversed. Used
+`Tar.tar.zst` and the same 256 KiB `Random(42)` payload for all builds;
+ZIP and direct codec writes used Zstandard level 3. Release/net10.0 on
+macOS ARM64, tiering disabled, 40 warm-ups and 1,800 measured operations per
+case. Build order was reversed for the second pass. Timings use ordinary
+`MemoryStream` and asynchronous `FileStream`; a separate untimed pass
+counted calls at the backing stream. File measurements either reused the
+handle or opened and disposed it each operation, with fresh ZIP files
+deleted on close.
+
+| Workload | Managed B/op with I/O commit reversed → enabled | Reversed → enabled, paired means (µs/op) |
+| --- | ---: | ---: |
+| Direct decode, memory | 216 → 144 | 70.4 / 70.1 → 69.2 / 70.4 |
+| Direct decode, file | 1,168 → 1,008 | 76.6 / 76.8 → 75.1 / 75.7 |
+| Direct encode, memory | 144 → 144 | 42.7 / 42.6 → 43.2 / 44.1 |
+| Direct encode, file | 1,400 → 984 | 80.4 / 80.3 → 76.2 / 83.6 |
+| TAR extract, file | 29,978 → 29,368 | 236.3 / 230.3 → 231.5 / 231.8 |
+| ZIP write, memory | 1,832 → 1,832 | 176.2 / 174.4 → 171.0 / 204.7 |
+| ZIP write, file | 4,138 → 3,737 | 220.2 / 216.2 → 217.2 / 215.8 |
+| ZIP write, fresh file | 8,999 → 8,600 | 369.5 / 353.5 → 364.1 / 361.0 |
+
+The I/O change replaces array overloads with memory overloads; it does not
+reduce read or write calls, or the bytes per call. The direct decoder
+requested 131,075 bytes twice: one read delivered 64,512 bytes and one
+returned EOF. The direct encoder wrote 131,591 and 130,568 bytes. ZIP added
+four header, patch, and directory writes (6 writes, 262,292 bytes submitted
+for a 262,279-byte file). A second ZIP control reverted only the concrete
+Zstandard dispatch in `ZipWritingStream` while preserving the codec
+changes; it did not allocate more on either backing stream. The file ZIP
+allocation win is therefore attributable to the codec changes for this
+workload. The timing differences do not justify another wrapper change.
+
+On this fixture, TAR file extraction was faster with the I/O commit
+reversed (230–236 µs vs. 265–275 µs at the merge base), so the change in
+`4d01d529` does not explain most of that branch-level improvement. The
+larger opportunity was format detection: `ReaderFactory.OpenAsyncReader`
+without a hint read **194,095 bytes in 11 calls** on this 64,512-byte
+fixture. A stack captured the extra full read in the seekable ZIP end
+record search. `ReaderOptions.ExtensionHint = "tar.zst"` and
+`TarReader.OpenAsyncReader` each lowered this to **129,552 bytes in 6
+calls**. Both paths still decode once to validate the header and again to
+extract. The TAR members matched an independent `zstd` + .NET TAR decode;
+all builds wrote byte-identical ZIP archives and raw frames, checked with
+Python 3.14 `zipfile` and the `zstd` CLI.
