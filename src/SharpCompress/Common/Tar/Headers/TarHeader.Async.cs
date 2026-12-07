@@ -200,6 +200,8 @@ internal sealed partial class TarHeader
     {
         globalPaxMetadata ??= new PaxMetadata();
         var pendingMetadata = globalPaxMetadata.Clone();
+        string? longName = null;
+        string? longLink = null;
         var buffer = bufferPool.Rent(BLOCK_SIZE);
         EntryType entryType;
         try
@@ -215,23 +217,17 @@ internal sealed partial class TarHeader
                 // to apply to the header that follows them.
                 if (entryType == EntryType.LongName)
                 {
-                    pendingMetadata.Name = await ReadLongNameAsync(
-                            reader,
-                            buffer,
-                            cancellationToken
-                        )
+                    longName = await ReadLongNameAsync(reader, buffer, cancellationToken)
                         .ConfigureAwait(false);
+                    pendingMetadata.Name = longName;
                     continue;
                 }
 
                 if (entryType == EntryType.LongLink)
                 {
-                    pendingMetadata.LinkName = await ReadLongNameAsync(
-                            reader,
-                            buffer,
-                            cancellationToken
-                        )
+                    longLink = await ReadLongNameAsync(reader, buffer, cancellationToken)
                         .ConfigureAwait(false);
+                    pendingMetadata.LinkName = longLink;
                     continue;
                 }
 
@@ -295,7 +291,7 @@ internal sealed partial class TarHeader
             bufferPool.Return(buffer);
         }
 
-        pendingMetadata.ApplyTo(this);
+        pendingMetadata.ApplyTo(this, longName, longLink);
 
         if (entryType != EntryType.LongName && Name.Length == 0)
         {

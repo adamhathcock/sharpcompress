@@ -74,6 +74,32 @@ public class TarPaxEmptyValueTests
         Assert.Equal("header-target", entry.LinkTarget);
     }
 
+    [Theory]
+    [InlineData(false, 'x')]
+    [InlineData(true, 'x')]
+    [InlineData(false, 'g')]
+    [InlineData(true, 'g')]
+    public async Task Empty_Pax_Names_Preserve_Gnu_Long_Name_And_Link(
+        bool useAsync,
+        char headerType
+    )
+    {
+        using var stream = new MemoryStream();
+        var longName = new string('n', 120);
+        var longLink = new string('l', 120);
+        WriteBlock(stream, "././@LongLink", (byte)'L', Encoding.ASCII.GetBytes(longName + '\0'));
+        WritePax(stream, headerType, ("path", "pax-name"), ("path", ""));
+        WriteEntry(stream, "header-name", "abc");
+        WriteBlock(stream, "././@LongLink", (byte)'K', Encoding.ASCII.GetBytes(longLink + '\0'));
+        WritePax(stream, headerType, ("linkpath", "pax-target"), ("linkpath", ""));
+        WriteLink(stream, "link", "header-target");
+        WriteEnd(stream);
+
+        var entries = await ReadEntries(stream, useAsync);
+
+        Assert.Equal([(longName, 3L, null), ("link", 0L, longLink)], entries);
+    }
+
     private static async Task<List<(string? Key, long Size, string? LinkTarget)>> ReadEntries(
         MemoryStream stream,
         bool useAsync
