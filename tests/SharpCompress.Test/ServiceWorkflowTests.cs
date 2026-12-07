@@ -59,6 +59,54 @@ public class ServiceWorkflowTests : TestBase
         Assert.Equal(sevenZip ? 0 : 2, zipFactory.Probes);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_SevenZip_Hint_Probes_Factory_Once_Per_Operation(bool useAsync)
+    {
+        var factory = new CountingSevenZipFactory();
+        var detector = new ServiceComposition(
+            new FactoryCatalog(() => [factory], () => [])
+        ).Detector;
+        using var input = new MemoryStream(new byte[32]) { Position = 4 };
+        var options = ReaderOptions.ForExternalStream.WithExtensionHint("7z");
+
+        var detected = useAsync
+            ? await detector.TryDetectArchiveAsync(input, options, CancellationToken.None)
+            : detector.TryDetectArchive(input, options);
+        Assert.Null(detected);
+        Assert.Equal(1, factory.Probes);
+        Assert.Equal(4, input.Position);
+
+        var found = useAsync
+            ? await detector.TryFindFactoryAsync(input, options, CancellationToken.None)
+            : detector.TryFindFactory(input, options);
+        Assert.Null(found);
+        Assert.Equal(2, factory.Probes);
+        Assert.Equal(4, input.Position);
+    }
+
+    private sealed class CountingSevenZipFactory : SevenZipFactory
+    {
+        public int Probes { get; private set; }
+
+        public override bool IsArchive(Stream stream, ReaderOptions readerOptions)
+        {
+            Probes++;
+            return base.IsArchive(stream, readerOptions);
+        }
+
+        public override ValueTask<bool> IsArchiveAsync(
+            Stream stream,
+            ReaderOptions readerOptions,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Probes++;
+            return base.IsArchiveAsync(stream, readerOptions, cancellationToken);
+        }
+    }
+
     private sealed class CountingZipFactory : ZipFactory
     {
         public int Probes { get; private set; }

@@ -196,6 +196,10 @@ internal sealed partial class ArchiveDetector
             // The explicit type lets Zomp resolve probe overloads before Pure.DI emits catalog members.
             foreach (IFactory factory in catalog.Factories)
             {
+                if (ReferenceEquals(factory, hintedFactory))
+                {
+                    continue;
+                }
                 stream.Seek(startPosition, SeekOrigin.Begin);
                 var isArchive = await factory
                     .IsArchiveAsync(stream, readerOptions, cancellationToken)
@@ -310,6 +314,10 @@ internal sealed partial class ArchiveDetector
 
             foreach (IFactory factory in catalog.Factories)
             {
+                if (ReferenceEquals(factory, hintedFactory))
+                {
+                    continue;
+                }
                 stream.Seek(startPosition, SeekOrigin.Begin);
                 if (
                     !await factory
