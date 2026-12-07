@@ -536,11 +536,13 @@ internal sealed partial class TarHeader
     {
         switch (key)
         {
+            // An empty value deletes the field, so the name from the header
+            // block (or a GNU long name) is used again.
             case "path":
-                pendingMetadata.Name = value;
+                pendingMetadata.Name = value.Length == 0 ? null : value;
                 break;
             case "linkpath":
-                pendingMetadata.LinkName = value;
+                pendingMetadata.LinkName = value.Length == 0 ? null : value;
                 break;
             case "size":
                 pendingMetadata.Size = ParsePaxInt64(value, key, allowNegative: false);
