@@ -4,7 +4,9 @@ Compared `performance` at `45266c2e` with local `master` at `841fa198`, its
 merge base. Both builds used the same benchmark code and archive fixtures for
 the measured cases, including the new `AsyncFileBenchmarks` cases.
 
-## Results
+For results after the decoder changes, see [current branch validation](#current-branch-validation).
+
+## Results at `45266c2e`
 
 The largest time gains were file-backed ZIP extraction with **LZMA (27% less
 time)** and **BZip2 (27% less time)**, and BZip2 ZIP writing (**18% less time**).
@@ -40,7 +42,10 @@ three files (100,926 bytes total) and use BCJ for the executable. The LZMA
 fixture has one additional empty directory. The individual time deltas were
 **+1.3% and -0.8%** for LZMA, and **-3.1% and -0.7%** for LZMA2.
 
-#### What to fix next
+#### Follow-ups identified at `45266c2e` (historical)
+
+Items 1–3 were subsequently implemented. For their validation status and the
+remaining work, see the [branch performance plan](performance-plan.md).
 
 1. **ZIP BZip2 extraction: size the decoder buffers to the decoded block.**
    Each of the three entries declares `BZh9`.
@@ -164,3 +169,55 @@ dotnet run --project tests/SharpCompress.Performance -c Release -- \
   --filter '*AsyncFileBenchmarks.ExtractSevenZipAsync*' \
   --join --exporters JSON --artifacts ./benchmark-results-7z
 ```
+
+## Current branch validation
+
+December 7, 2026, same host, runtime, Release job, fixtures and 28 filters as
+above. Both revisions ran the same benchmark sources. The first pair ran
+`bbe9e6a4` (merge base), then `b8479ac` (detector fix); some supplementary
+probes and builds overlapped this pair. The second pair ran `e0fe4ee0`
+(BZip2 buffer correction), then the merge base, without competing validation
+jobs. The first delta is included to show run-order sensitivity; both time
+columns and both byte columns are **second-pair** means per operation.
+
+| Workload | First time Δ | Base µs | Final µs | Final time Δ | Base B | Final B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| File: extract ZIP BZip2 | −13.0% | 10,815 | 7,190 | −33.5% | 16,536,367 | 851,671 |
+| File: extract ZIP Deflate | −4.8% | 331 | 315 | −4.8% | 38,486 | 21,145 |
+| File: extract ZIP Deflate64 | −12.5% | 358 | 314 | −12.2% | 894,882 | 97,083 |
+| File: extract ZIP LZMA | −84.2% | 13,162 | 1,970 | −85.0% | 68,532 | 23,440 |
+| File: extract 7z LZMA, sequential | −42.6% | 10,126 | 6,150 | −39.3% | 96,173 | 81,933 |
+| File: extract 7z LZMA2, sequential | −11.3% | 2,000 | 2,113 | +5.6% | 83,062 | 66,683 |
+| File: extract Tar.XZ | +99.5% | 2,637 | 2,354 | −10.7% | 251,156 | 247,175 |
+| File: extract Tar.ZStandard | +211.4% | 353 | 227 | −35.6% | 37,318 | 34,145 |
+| File: write ZIP BZip2 | −14.2% | 34,990 | 29,244 | −16.4% | 5,354,462 | 5,348,058 |
+| File: write ZIP ZStandard | +40.2% | 444 | 447 | +0.9% | 9,103 | 8,559 |
+| GZip decompress, sync | −0.5% | 57.12 | 57.02 | −0.2% | 1,074 | 1,011 |
+| GZip decompress, async | +0.7% | 58.62 | 57.30 | −2.3% | 1,195 | 1,112 |
+| RAR extract, async Archive | +5.7% | 519 | 508 | −2.2% | 68,378 | 65,146 |
+| RAR extract, async Reader | −2.8% | 402 | 393 | −2.2% | 70,218 | 67,274 |
+| RAR5 warm scan, encrypted headers and files | −1.8% | 48.65 | 50.29 | +3.4% | 15,375 | 15,401 |
+| RAR5 warm scan, encrypted files only | +0.1% | 23.34 | 22.73 | −2.6% | 6,994 | 6,874 |
+| RAR5 warm scan, unencrypted | +3.5% | 19.63 | 19.55 | −0.4% | 6,106 | 5,986 |
+| 7z LZMA extract, async Archive | −80.8% | 10,041 | 1,990 | −80.2% | 84,576 | 55,763 |
+| 7z LZMA2 extract, async Archive | −5.8% | 2,029 | 2,013 | −0.8% | 67,954 | 55,683 |
+| 7z LZMA2 extract, async sequential | −6.9% | 2,037 | 1,959 | −3.8% | 70,698 | 57,883 |
+| TAR create small files, sync pooled | −1.7% | 20.93 | 21.30 | +1.8% | 22,099 | 17,283 |
+| TAR create small files, async pooled | +0.5% | 22.71 | 23.29 | +2.6% | 23,083 | 17,219 |
+| Tar.GZip extract, async Reader | −5.3% | 454 | 433 | −4.5% | 112,413 | 107,069 |
+| ZIP create small files, async pooled | −5.0% | 92.21 | 169.77 | +84.1% | 86,123 | 86,123 |
+| ZIP extract, sync Archive | +0.2% | 254 | 249 | −2.1% | 22,835 | 10,915 |
+| ZIP extract, async Archive | −2.7% | 258 | 248 | −3.6% | 24,235 | 12,099 |
+| ZIP extract, sync Reader | −3.5% | 255 | 246 | −3.8% | 23,276 | 10,740 |
+| ZIP extract, async Reader | −1.8% | 258 | 250 | −3.1% | 23,900 | 11,052 |
+
+**Small-file write recheck:** ran just the three pooled ZIP/TAR creation
+cases in base/final/final/base order. ZIP measured 289.56 / 280.35 / 280.22 /
+284.60 µs respectively: the apparent 84% slowdown did not repeat. Async TAR
+measured 27.97 / 27.68 / 27.24 / 27.61 µs. Neither warrants a writer change.
+Tar.XZ and ZStandard file timings were also unstable across the full runs.
+
+**BZip2:** before the correction, file-backed ZIP extraction allocated
+1,094,264 B/op. The final implementation reduced this to 851,671 B/op and
+also recovered the full-block allocation regression. The [branch plan](performance-plan.md)
+records that control and the many-entry, cold/warm, and suspending-I/O checks.
