@@ -102,29 +102,31 @@ public class TarBenchmarks : ArchiveBenchmarkBase
         }
     }
 
-    [Benchmark(Description = "Tar.GZip: Extract all entries")]
+    [Benchmark(Description = "Tar.GZip: Extract all entries (Reader API)")]
     public void TarGzipExtract()
     {
         using var stream = new MemoryStream(_tarGzBytes);
-        using var archive = ArchiveFactory.OpenArchive(stream);
-        foreach (var entry in archive.Entries.Where(e => !e.IsDirectory))
+        using var reader = ReaderFactory.OpenReader(stream);
+        while (reader.MoveToNextEntry())
         {
-            using var entryStream = entry.OpenEntryStream();
-            entryStream.CopyTo(Stream.Null);
+            if (!reader.Entry.IsDirectory)
+            {
+                reader.WriteEntryTo(Stream.Null);
+            }
         }
     }
 
-    [Benchmark(Description = "Tar.GZip: Extract all entries (Async)")]
+    [Benchmark(Description = "Tar.GZip: Extract all entries (Reader API, Async)")]
     public async Task TarGzipExtractAsync()
     {
         using var stream = new MemoryStream(_tarGzBytes);
-        await using var archive = await ArchiveFactory
-            .OpenAsyncArchive(stream)
-            .ConfigureAwait(false);
-        await foreach (var entry in archive.EntriesAsync.Where(e => !e.IsDirectory))
+        await using var reader = await ReaderFactory.OpenAsyncReader(stream).ConfigureAwait(false);
+        while (await reader.MoveToNextEntryAsync().ConfigureAwait(false))
         {
-            await using var entryStream = await entry.OpenEntryStreamAsync().ConfigureAwait(false);
-            await entryStream.CopyToAsync(Stream.Null).ConfigureAwait(false);
+            if (!reader.Entry.IsDirectory)
+            {
+                await reader.WriteEntryToAsync(Stream.Null).ConfigureAwait(false);
+            }
         }
     }
 

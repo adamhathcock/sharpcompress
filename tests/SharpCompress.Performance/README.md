@@ -11,6 +11,7 @@ The benchmarks test all major archive formats supported by SharpCompress:
 - **7Zip**: Read operations and encrypted/unencrypted writing for LZMA and LZMA2, each with sync and async variants
 - **GZip**: Compression and decompression, each with sync and async variants
 - **XZ / BCJ**: XZ decompression and isolated x86, ARM, ARM-Thumb, PowerPC, SPARC, and IA-64 filters, using sync and both async read overloads
+- **File-backed async I/O**: ZIP extraction with Deflate, Deflate64, BZip2, and LZMA; 7z extraction with LZMA and LZMA2; Tar.XZ and Tar.ZStandard streaming extraction; ZIP writing with BZip2 and ZStandard
 
 For the controlled XZ pooling evaluation, workload details, and remaining hotspots,
 see [XZ profiling](../../docs/XZ_PROFILING.md). `XzBcjBenchmarks` uses built-in synthetic
@@ -33,6 +34,11 @@ dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.c
 ```bash
 dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release -- --filter "*ZipBenchmarks*"
 ```
+
+Use `--filter "*AsyncFileBenchmarks*"` to measure real `FileStream` I/O separately
+from the memory-backed archive benchmarks. The write cases use temporary files
+deleted on close. See [the comparison with master](performance-vs-master.md)
+for the selected workloads and results.
 
 ### Run with specific job configuration
 ```bash
