@@ -5,35 +5,30 @@ namespace SharpCompress.Performance.Benchmarks;
 
 public abstract class ArchiveBenchmarkBase
 {
-    protected static readonly string TEST_ARCHIVES_PATH;
+    private static readonly string TestArchivesPath = FindTestArchivesPath();
 
-    static ArchiveBenchmarkBase()
+    private static string FindTestArchivesPath()
     {
-        var baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
-        var index = baseDirectory.IndexOf(
-            "SharpCompress.Performance",
-            StringComparison.OrdinalIgnoreCase
+        // BenchmarkDotNet may run from a generated subdirectory, and a worktree
+        // name can itself contain "SharpCompress.Performance".
+        for (
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            directory is not null;
+            directory = directory.Parent
+        )
+        {
+            var fixtures = Path.Combine(directory.FullName, "TestArchives", "Archives");
+            if (Directory.Exists(fixtures))
+            {
+                return fixtures;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"TestArchives/Archives was not found above {AppContext.BaseDirectory}."
         );
-
-        if (index == -1)
-        {
-            throw new InvalidOperationException(
-                "Could not find SharpCompress.Performance in the base directory path"
-            );
-        }
-
-        var path = baseDirectory.Substring(0, index);
-        var solutionBasePath = Path.GetDirectoryName(path) ?? throw new InvalidOperationException();
-        TEST_ARCHIVES_PATH = Path.Combine(solutionBasePath, "TestArchives", "Archives");
-
-        if (!Directory.Exists(TEST_ARCHIVES_PATH))
-        {
-            throw new InvalidOperationException(
-                $"Test archives directory not found: {TEST_ARCHIVES_PATH}"
-            );
-        }
     }
 
     protected static string GetArchivePath(string fileName) =>
-        Path.Combine(TEST_ARCHIVES_PATH, fileName);
+        Path.Combine(TestArchivesPath, fileName);
 }

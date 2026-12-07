@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
@@ -25,6 +26,7 @@ public partial class LzmaStream
             leaveOpen
         );
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<LzmaStream> CreateAsync(
         byte[] properties,
         Stream inputStream,
@@ -52,7 +54,10 @@ public partial class LzmaStream
                     await lzma._outWindow.TrainAsync(presetDictionary).ConfigureAwait(false);
                 }
 
-                await lzma._rangeDecoder.InitAsync(inputStream).ConfigureAwait(false);
+                var rangeDecoder = lzma._rangeDecoder = new RangeCoder.Decoder();
+                await rangeDecoder
+                    .InitAsync(inputStream, inputSize: inputSize)
+                    .ConfigureAwait(false);
             }
             else
             {
@@ -89,10 +94,11 @@ public partial class LzmaStream
         return lzma;
     }*/
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask DecodeChunkHeaderAsync(CancellationToken cancellationToken = default)
     {
 #if !LEGACY_DOTNET
-        _bufferedAsyncChunkReady = false;
+        _bufferedAsyncInputReady = false;
 #endif
         var headerBuffer = GetAsyncHeaderBuffer();
         await _inputStream!
@@ -125,6 +131,7 @@ public partial class LzmaStream
 
         if (control >= 0x80)
         {
+            var rangeDecoder = _rangeDecoder ??= new RangeCoder.Decoder();
             _uncompressedChunk = false;
 
             _availableBytes = (control & 0x1F) << 16;
@@ -160,16 +167,16 @@ public partial class LzmaStream
             }
 
 #if !LEGACY_DOTNET
-            await _rangeDecoder
+            await rangeDecoder
                 .InitLzma2ChunkAsync(
                     _inputStream,
                     checked((int)_rangeDecoderLimit),
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-            _bufferedAsyncChunkReady = true;
+            _bufferedAsyncInputReady = true;
 #else
-            await _rangeDecoder.InitAsync(_inputStream, cancellationToken).ConfigureAwait(false);
+            await rangeDecoder.InitAsync(_inputStream, cancellationToken).ConfigureAwait(false);
 #endif
         }
         else if (control > 0x02)
@@ -190,21 +197,38 @@ public partial class LzmaStream
     private ValueTask<bool> DecodeBlockAsync(CancellationToken cancellationToken)
     {
 #if !LEGACY_DOTNET
-        if (_isLzma2)
+        if (_bufferedAsyncInputReady)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_bufferedAsyncChunkReady)
-            {
-                // Do not enter the pointer-based decoder after a canceled/failed payload fill.
-                throw new DataErrorException();
-            }
-#pragma warning disable VSTHRD103 // The bounded LZMA2 payload is already in memory; this call performs CPU work only.
-            return new ValueTask<bool>(_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder));
+#pragma warning disable VSTHRD103 // The compressed payload is already in memory; this call performs CPU work only.
+            return new ValueTask<bool>(_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder!));
 #pragma warning restore VSTHRD103
         }
+        if (_isLzma2)
+        {
+            // Do not enter the decoder after a canceled or failed chunk fill.
+            throw new DataErrorException();
+        }
+        if (_rangeDecoder!.CanBufferLzmaInput)
+        {
+            return DecodeBufferedLzmaAsync(cancellationToken);
+        }
 #endif
-        return _decoder!.CodeAsync(_dictionarySize, _outWindow, _rangeDecoder, cancellationToken);
+        return _decoder!.CodeAsync(_dictionarySize, _outWindow, _rangeDecoder!, cancellationToken);
     }
+
+#if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<bool> DecodeBufferedLzmaAsync(CancellationToken cancellationToken)
+    {
+        await _rangeDecoder!.BufferLzmaInputAsync(cancellationToken).ConfigureAwait(false);
+        _bufferedAsyncInputReady = true;
+        return await DecodeBlockAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool CanDecodeBufferedInput =>
+        _bufferedAsyncInputReady || (!_isLzma2 && _rangeDecoder!.CanBufferLzmaInput);
+#endif
 
     public override async Task<int> ReadAsync(
         byte[] buffer,
@@ -256,7 +280,7 @@ public partial class LzmaStream
                 toProcess = (int)_availableBytes;
             }
 #if !LEGACY_DOTNET
-            if (_isLzma2 && !_uncompressedChunk)
+            if (!_uncompressedChunk && CanDecodeBufferedInput)
             {
                 // Bound CPU-only work between cancellation checks, even for huge caller buffers.
                 toProcess = Math.Min(toProcess, 16 * 1024);
@@ -287,27 +311,28 @@ public partial class LzmaStream
 
             if (_availableBytes == 0 && !_uncompressedChunk)
             {
+                var rangeDecoder = _rangeDecoder!;
                 if (_isLzma2 && _decoder!.HasEndMarker)
                 {
                     throw new DataErrorException();
                 }
 
                 if (
-                    !_rangeDecoder.IsFinished
-                    || (_rangeDecoderLimit >= 0 && _rangeDecoder._total != _rangeDecoderLimit)
+                    !rangeDecoder.IsFinished
+                    || (_rangeDecoderLimit >= 0 && rangeDecoder._total != _rangeDecoderLimit)
                 )
                 {
                     _outWindow.SetLimit(toProcess + 1);
                     if (!await DecodeBlockAsync(cancellationToken).ConfigureAwait(false))
                     {
-                        _rangeDecoder.ReleaseStream();
+                        rangeDecoder.ReleaseStream();
                         throw new DataErrorException();
                     }
                 }
 
-                _rangeDecoder.ReleaseStream();
+                rangeDecoder.ReleaseStream();
 
-                _inputPosition += _rangeDecoder._total;
+                _inputPosition += rangeDecoder._total;
                 if (_outWindow.HasPending)
                 {
                     throw new DataErrorException();
@@ -331,6 +356,7 @@ public partial class LzmaStream
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default
@@ -381,7 +407,7 @@ public partial class LzmaStream
                 toProcess = (int)_availableBytes;
             }
 #if !LEGACY_DOTNET
-            if (_isLzma2 && !_uncompressedChunk)
+            if (!_uncompressedChunk && CanDecodeBufferedInput)
             {
                 toProcess = Math.Min(toProcess, 16 * 1024);
             }
@@ -411,27 +437,28 @@ public partial class LzmaStream
 
             if (_availableBytes == 0 && !_uncompressedChunk)
             {
+                var rangeDecoder = _rangeDecoder!;
                 if (_isLzma2 && _decoder!.HasEndMarker)
                 {
                     throw new DataErrorException();
                 }
 
                 if (
-                    !_rangeDecoder.IsFinished
-                    || (_rangeDecoderLimit >= 0 && _rangeDecoder._total != _rangeDecoderLimit)
+                    !rangeDecoder.IsFinished
+                    || (_rangeDecoderLimit >= 0 && rangeDecoder._total != _rangeDecoderLimit)
                 )
                 {
                     _outWindow.SetLimit(toProcess + 1);
                     if (!await DecodeBlockAsync(cancellationToken).ConfigureAwait(false))
                     {
-                        _rangeDecoder.ReleaseStream();
+                        rangeDecoder.ReleaseStream();
                         throw new DataErrorException();
                     }
                 }
 
-                _rangeDecoder.ReleaseStream();
+                rangeDecoder.ReleaseStream();
 
-                _inputPosition += _rangeDecoder._total;
+                _inputPosition += rangeDecoder._total;
                 if (_outWindow.HasPending)
                 {
                     throw new DataErrorException();
@@ -466,13 +493,15 @@ public partial class LzmaStream
         cancellationToken.ThrowIfCancellationRequested();
         if (_encoder != null)
         {
+            using var input = _encoder.BorrowInput(buffer, offset, count);
             _position = await _encoder
-                .CodeAsync(new MemoryStream(buffer, offset, count), false, cancellationToken)
+                .CodeAsync(input.Stream, false, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public override async ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
         CancellationToken cancellationToken = default
@@ -482,9 +511,9 @@ public partial class LzmaStream
         cancellationToken.ThrowIfCancellationRequested();
         if (_encoder != null)
         {
-            using var input = new ReadOnlyMemoryStream(buffer);
+            using var input = _encoder.BorrowInput(buffer);
             _position = await _encoder
-                .CodeAsync(input, false, cancellationToken)
+                .CodeAsync(input.Stream, false, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
@@ -562,7 +591,7 @@ public partial class LzmaStream
             }
             finally
             {
-                _rangeDecoder.ReleaseStream();
+                _rangeDecoder?.ReleaseStream();
                 ReturnAsyncHeaderBuffer();
             }
         }

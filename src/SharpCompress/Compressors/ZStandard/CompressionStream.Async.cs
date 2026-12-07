@@ -47,24 +47,16 @@ public partial class CompressionStream
         await FlushInternalAsync(ZSTD_EndDirective.ZSTD_e_flush, cancellationToken)
             .ConfigureAwait(false);
 
-    private async ValueTask FlushInternalAsync(
+    private ValueTask FlushInternalAsync(
         ZSTD_EndDirective directive,
         CancellationToken cancellationToken = default
-    ) => await WriteInternalAsync(null, directive, cancellationToken).ConfigureAwait(false);
+    ) => WriteInternalAsync(null, directive, cancellationToken);
 
-#if !LEGACY_DOTNET
     private async ValueTask WriteInternalAsync(
         ReadOnlyMemory<byte>? buffer,
         ZSTD_EndDirective directive,
         CancellationToken cancellationToken = default
     )
-#else
-    private async ValueTask WriteInternalAsync(
-        ReadOnlyMemory<byte>? buffer,
-        ZSTD_EndDirective directive,
-        CancellationToken cancellationToken = default
-    )
-#endif
     {
         EnsureNotDisposed();
 
@@ -87,7 +79,11 @@ public partial class CompressionStream
             if (written > 0)
             {
                 await innerStream
+#if !LEGACY_DOTNET || NETSTANDARD2_1
+                    .WriteAsync(outputBuffer.AsMemory(0, written), cancellationToken)
+#else
                     .WriteAsync(outputBuffer, 0, written, cancellationToken)
+#endif
                     .ConfigureAwait(false);
             }
         } while (
@@ -104,12 +100,10 @@ public partial class CompressionStream
         CancellationToken cancellationToken
     ) => WriteAsync(new ReadOnlyMemory<byte>(buffer, offset, count), cancellationToken).AsTask();
 
-    public override async ValueTask WriteAsync(
+    public override ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
         CancellationToken cancellationToken = default
-    ) =>
-        await WriteInternalAsync(buffer, ZSTD_EndDirective.ZSTD_e_continue, cancellationToken)
-            .ConfigureAwait(false);
+    ) => WriteInternalAsync(buffer, ZSTD_EndDirective.ZSTD_e_continue, cancellationToken);
 #else
 
     public override async Task WriteAsync(
@@ -121,11 +115,9 @@ public partial class CompressionStream
         await WriteAsync(new ReadOnlyMemory<byte>(buffer, offset, count), cancellationToken)
             .ConfigureAwait(false);
 
-    public async ValueTask WriteAsync(
+    public ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
         CancellationToken cancellationToken = default
-    ) =>
-        await WriteInternalAsync(buffer, ZSTD_EndDirective.ZSTD_e_continue, cancellationToken)
-            .ConfigureAwait(false);
+    ) => WriteInternalAsync(buffer, ZSTD_EndDirective.ZSTD_e_continue, cancellationToken);
 #endif
 }

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
+using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.IO;
 
@@ -98,7 +99,6 @@ internal static class DecoderStreamHelper
 
     private static Stream CreateDecoderStream(
         Stream[] packStreams,
-        long[] packSizes,
         Stream[] outStreams,
         CFolder folderInfo,
         int coderIndex,
@@ -142,7 +142,6 @@ internal static class DecoderStreamHelper
                 var otherCoderIndex = FindCoderIndexForOutStreamIndex(folderInfo, pairedOutIndex);
                 inStreams[i] = CreateDecoderStream(
                     packStreams,
-                    packSizes,
                     outStreams,
                     folderInfo,
                     otherCoderIndex,
@@ -169,8 +168,6 @@ internal static class DecoderStreamHelper
                 }
 
                 inStreams[i] = packStreams[index];
-
-                //inStreamSizes[i] = packSizes[index];
             }
         }
 
@@ -186,7 +183,6 @@ internal static class DecoderStreamHelper
 
     private static async ValueTask<Stream> CreateDecoderStreamAsync(
         Stream[] packStreams,
-        long[] packSizes,
         Stream[] outStreams,
         CFolder folderInfo,
         int coderIndex,
@@ -231,7 +227,6 @@ internal static class DecoderStreamHelper
                 var otherCoderIndex = FindCoderIndexForOutStreamIndex(folderInfo, pairedOutIndex);
                 inStreams[i] = await CreateDecoderStreamAsync(
                         packStreams,
-                        packSizes,
                         outStreams,
                         folderInfo,
                         otherCoderIndex,
@@ -260,8 +255,6 @@ internal static class DecoderStreamHelper
                 }
 
                 inStreams[i] = packStreams[index];
-
-                //inStreamSizes[i] = packSizes[index];
             }
         }
 
@@ -278,15 +271,54 @@ internal static class DecoderStreamHelper
             .ConfigureAwait(false);
     }
 
+    // Stored and LZMA data can be opened directly over the packed substream.
+    private static bool CanOpenDirectly(CCoderInfo coder) =>
+        coder._methodId._id is CMethodId.K_LZMA_ID or CMethodId.K_LZMA2_ID
+        || (coder._methodId == CMethodId.K_COPY && coder._props is null);
+
     internal static Stream CreateDecoderStream(
         Stream inStream,
         long startPos,
-        long[] packSizes,
+        IReadOnlyList<long> packSizes,
         CFolder folderInfo,
         IPasswordProvider pass,
-        ArrayPool<byte>? bufferPool = null
+        ArrayPool<byte>? bufferPool = null,
+        int packSizeIndex = 0,
+        OutWindow? reusableWindow = null
     )
     {
+        bufferPool ??= ArrayPool<byte>.Shared;
+        if (folderInfo.GetSingleStreamCoder() is { } coder && CanOpenDirectly(coder))
+        {
+            var packed = new BufferedSubStream(
+                inStream,
+                startPos,
+                packSizes[packSizeIndex],
+                bufferPool
+            );
+            try
+            {
+                if (coder._methodId == CMethodId.K_COPY)
+                {
+                    return packed;
+                }
+
+                var properties = coder._props.NotNull();
+                var size = folderInfo._unpackSizes[0];
+                return
+                    reusableWindow is not null
+                    && coder._methodId == CMethodId.K_LZMA2
+                    && properties.Length == 1
+                    ? LzmaStream.CreateLzma2WithWindow(properties, packed, size, reusableWindow)
+                    : LzmaStream.Create(properties, packed, -1, size);
+            }
+            catch
+            {
+                DisposeFailedStream(packed);
+                throw;
+            }
+        }
+
         if (!folderInfo.CheckStructure())
         {
             throw new NotSupportedException("Unsupported stream binding structure.");
@@ -299,13 +331,9 @@ internal static class DecoderStreamHelper
         {
             for (var j = 0; j < folderInfo._packStreams.Count; j++)
             {
-                inStreams[j] = new BufferedSubStream(
-                    inStream,
-                    startPos,
-                    packSizes[j],
-                    bufferPool ?? ArrayPool<byte>.Shared
-                );
-                startPos += packSizes[j];
+                var packSize = packSizes[packSizeIndex + j];
+                inStreams[j] = new BufferedSubStream(inStream, startPos, packSize, bufferPool);
+                startPos += packSize;
             }
             FindPrimaryOutStreamIndex(
                 folderInfo,
@@ -314,7 +342,6 @@ internal static class DecoderStreamHelper
             );
             var decoder = CreateDecoderStream(
                 inStreams,
-                packSizes,
                 outStreams,
                 folderInfo,
                 primaryCoderIndex,
@@ -337,13 +364,49 @@ internal static class DecoderStreamHelper
     internal static async ValueTask<Stream> CreateDecoderStreamAsync(
         Stream inStream,
         long startPos,
-        long[] packSizes,
+        IReadOnlyList<long> packSizes,
         CFolder folderInfo,
         IPasswordProvider pass,
         CancellationToken cancellationToken,
-        ArrayPool<byte>? bufferPool = null
+        ArrayPool<byte>? bufferPool = null,
+        int packSizeIndex = 0,
+        OutWindow? reusableWindow = null
     )
     {
+        bufferPool ??= ArrayPool<byte>.Shared;
+        if (folderInfo.GetSingleStreamCoder() is { } coder && CanOpenDirectly(coder))
+        {
+            var packed = new BufferedSubStream(
+                inStream,
+                startPos,
+                packSizes[packSizeIndex],
+                bufferPool
+            );
+            try
+            {
+                if (coder._methodId == CMethodId.K_COPY)
+                {
+                    return packed;
+                }
+
+                var properties = coder._props.NotNull();
+                var size = folderInfo._unpackSizes[0];
+                return
+                    reusableWindow is not null
+                    && coder._methodId == CMethodId.K_LZMA2
+                    && properties.Length == 1
+                    ? LzmaStream.CreateLzma2WithWindow(properties, packed, size, reusableWindow)
+                    : await LzmaStream
+                        .CreateAsync(properties, packed, -1, size)
+                        .ConfigureAwait(false);
+            }
+            catch
+            {
+                DisposeFailedStream(packed);
+                throw;
+            }
+        }
+
         if (!folderInfo.CheckStructure())
         {
             throw new NotSupportedException("Unsupported stream binding structure.");
@@ -356,13 +419,9 @@ internal static class DecoderStreamHelper
         {
             for (var j = 0; j < folderInfo._packStreams.Count; j++)
             {
-                inStreams[j] = new BufferedSubStream(
-                    inStream,
-                    startPos,
-                    packSizes[j],
-                    bufferPool ?? ArrayPool<byte>.Shared
-                );
-                startPos += packSizes[j];
+                var packSize = packSizes[packSizeIndex + j];
+                inStreams[j] = new BufferedSubStream(inStream, startPos, packSize, bufferPool);
+                startPos += packSize;
             }
             FindPrimaryOutStreamIndex(
                 folderInfo,
@@ -371,7 +430,6 @@ internal static class DecoderStreamHelper
             );
             var decoder = await CreateDecoderStreamAsync(
                     inStreams,
-                    packSizes,
                     outStreams,
                     folderInfo,
                     primaryCoderIndex,
@@ -404,15 +462,20 @@ internal static class DecoderStreamHelper
                 {
                     continue;
                 }
-                try
-                {
-                    stream.Dispose();
-                }
-                catch (Exception)
-                {
-                    // Preserve the construction exception and still release the other streams.
-                }
+                DisposeFailedStream(stream);
             }
+        }
+    }
+
+    private static void DisposeFailedStream(Stream stream)
+    {
+        try
+        {
+            stream.Dispose();
+        }
+        catch (Exception)
+        {
+            // Preserve the construction exception and still release any other streams.
         }
     }
 

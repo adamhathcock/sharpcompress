@@ -225,7 +225,7 @@ internal partial class ArchiveReader
                 throw new InvalidFormatException("Invalid number of 7z coders.");
             }
             _currentReader.RequireBytes(numCoders);
-            folder._coders = new List<CCoderInfo>(numCoders);
+            folder._coders.EnsureCapacity(numCoders);
             long numInStreamsTotal = 0;
             long numOutStreamsTotal = 0;
             for (var i = 0; i < numCoders; i++)
@@ -237,8 +237,7 @@ internal partial class ArchiveReader
 
                     var mainByte = ReadByte();
                     var idSize = (mainByte & 0xF);
-                    var longId = new byte[idSize];
-                    ReadBytes(longId, 0, idSize);
+                    _currentReader.RequireBytes(idSize);
                     if (idSize > 8)
                     {
                         throw new NotSupportedException();
@@ -246,7 +245,7 @@ internal partial class ArchiveReader
                     ulong id = 0;
                     for (var j = 0; j < idSize; j++)
                     {
-                        id |= (ulong)longId[idSize - 1 - j] << (8 * j);
+                        id = (id << 8) | ReadByte();
                     }
                     coder._methodId = new CMethodId(id);
 
@@ -296,7 +295,7 @@ internal partial class ArchiveReader
             var numOutStreams = (int)numOutStreamsTotal;
             var numBindPairs = numOutStreams - 1;
             _currentReader.RequireBytes(2L * numBindPairs);
-            folder._bindPairs = new List<CBindPair>(numBindPairs);
+            folder._bindPairs.EnsureCapacity(numBindPairs);
             for (var i = 0; i < numBindPairs; i++)
             {
                 var bp = new CBindPair();
@@ -737,7 +736,7 @@ internal partial class ArchiveReader
         }
         // Nonempty files correspond to already parsed substreams. Empty files
         // require one bit each in kEmptyStream, not one byte per file. Preflight
-        // that property before allocating CFileItem objects or implicit vectors.
+        // that property before allocating the file metadata table or implicit vectors.
         var reader = _currentReader.Clone();
         var numEmptyStreams = 0;
         var hasEmptyStreams = false;
@@ -945,7 +944,7 @@ internal partial class ArchiveReader
                 }
             }
 
-            db._files.Clear();
+            db._files = [];
 
             if (type == BlockType.End)
             {
@@ -963,11 +962,7 @@ internal partial class ArchiveReader
                 unpackSizes.Count,
                 db._majorVersion > 0 || db._minorVersion > 2
             );
-            db._files = new List<CFileItem>(numFiles);
-            for (var i = 0; i < numFiles; i++)
-            {
-                db._files.Add(new CFileItem());
-            }
+            db._files = new CFileItem[numFiles];
 
             var emptyStreamVector = new BitVector(numFiles);
             BitVector emptyFileVector = null!;
@@ -990,7 +985,7 @@ internal partial class ArchiveReader
                         using (var streamSwitch = new CStreamSwitch())
                         {
                             streamSwitch.Set(this, dataVector);
-                            for (var i = 0; i < db._files.Count; i++)
+                            for (var i = 0; i < db._files.Length; i++)
                             {
                                 db._files[i].Name = _currentReader.ReadString();
                             }
@@ -1119,7 +1114,7 @@ internal partial class ArchiveReader
             var sizeIndex = 0;
             for (var i = 0; i < numFiles; i++)
             {
-                var file = db._files[i];
+                ref var file = ref db._files[i];
                 file.HasStream = !emptyStreamVector[i];
                 if (file.HasStream)
                 {
@@ -1215,17 +1210,18 @@ internal partial class ArchiveReader
 
         _stream.Seek(nextHeaderOffset, SeekOrigin.Current);
 
-        var header = new byte[nextHeaderSize];
-        _stream.ReadExact(header, 0, header.Length);
-
-        if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, header.Length)) != nextHeaderCrc)
+        var headerLength = (int)nextHeaderSize;
+        var header = decoderBufferPool.Rent(headerLength);
+        try
         {
-            throw new ArchiveOperationException();
-        }
+            _stream.ReadExact(header, 0, headerLength);
+            if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, headerLength)) != nextHeaderCrc)
+            {
+                throw new ArchiveOperationException();
+            }
 
-        using (var streamSwitch = new CStreamSwitch())
-        {
-            streamSwitch.Set(this, header);
+            using var streamSwitch = new CStreamSwitch();
+            streamSwitch.Set(this, header, headerLength);
 
             var type = ReadId();
             if (type is not BlockType.Header and not BlockType.EncodedHeader)
@@ -1261,6 +1257,10 @@ internal partial class ArchiveReader
             }
 
             ReadHeader(db, db.PasswordProvider);
+        }
+        finally
+        {
+            decoderBufferPool.Return(header);
         }
         db.Fill();
         return db;
@@ -1448,7 +1448,7 @@ internal partial class ArchiveReader
     public void Extract(ArchiveDatabase db, int[]? indices)
     {
         var allFilesMode = indices is null;
-        var numItems = allFilesMode ? db._files.Count : indices!.Length;
+        var numItems = allFilesMode ? db._files.Length : indices!.Length;
 
         if (numItems == 0)
         {
@@ -1540,8 +1540,6 @@ internal partial class ArchiveReader
     }
 
     public IEnumerable<CFileItem> GetFiles(ArchiveDatabase db) => db._files;
-
-    public int GetFileIndex(ArchiveDatabase db, CFileItem item) => db._files.IndexOf(item);
 
     #endregion
 }

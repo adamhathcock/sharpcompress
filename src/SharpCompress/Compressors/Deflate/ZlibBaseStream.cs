@@ -31,6 +31,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -824,6 +825,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
     // The core retains the existing sync Read logic while memory-based callers
     // can await it without materializing a Task for each decoded output buffer.
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<int> ReadCoreAsync(
         byte[] buffer,
@@ -1024,6 +1026,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default

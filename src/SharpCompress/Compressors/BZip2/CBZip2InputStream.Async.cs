@@ -3,6 +3,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -12,11 +13,19 @@ namespace SharpCompress.Compressors.BZip2;
 
 internal partial class CBZip2InputStream
 {
+    private byte[] _asyncReadByteBuffer;
+
+    private byte[] AsyncReadByteBuffer => _asyncReadByteBuffer ??= new byte[1];
+
     public async ValueTask<int> ReadByteAsync(CancellationToken cancellationToken)
     {
         if (streamEnd)
         {
             return -1;
+        }
+        if (isDisposed)
+        {
+            throw new ObjectDisposedException(nameof(CBZip2InputStream));
         }
         var retChar = currentChar;
         switch (currentState)
@@ -48,7 +57,7 @@ internal partial class CBZip2InputStream
         CancellationToken cancellationToken
     )
     {
-        var singleByte = new byte[1];
+        var singleByte = AsyncReadByteBuffer;
         var read0 = await bsStream
             .ReadAsync(singleByte, 0, 1, cancellationToken)
             .ConfigureAwait(false);
@@ -80,7 +89,7 @@ internal partial class CBZip2InputStream
             return false;
         }
 
-        SetDecompressStructureSizes(magic3 - '0');
+        blockSize100k = magic3 - '0';
         bsLive = 0;
         computedCombinedCRC = 0;
         return true;
@@ -354,7 +363,7 @@ internal partial class CBZip2InputStream
         int EOB,
             groupNo,
             groupPos;
-        var singleByte = new byte[1];
+        var singleByte = AsyncReadByteBuffer;
 
         limitLast = BZip2Constants.baseBlockSize * blockSize100k;
         origPtr = await BsGetIntVSAsync(24, cancellationToken).ConfigureAwait(false);
@@ -457,18 +466,14 @@ internal partial class CBZip2InputStream
 
             if (nextSym == BZip2Constants.RUNA || nextSym == BZip2Constants.RUNB)
             {
-                char ch;
-                var s = -1;
+                var s = 0;
                 var N = 1;
                 do
                 {
-                    if (nextSym == BZip2Constants.RUNA)
+                    s += nextSym == BZip2Constants.RUNA ? N : 2 * N;
+                    if (s > limitLast - (last + 1))
                     {
-                        s += (0 + 1) * N;
-                    }
-                    else if (nextSym == BZip2Constants.RUNB)
-                    {
-                        s += (1 + 1) * N;
+                        throw new InvalidFormatException("BZip2: block data out of bounds");
                     }
                     N *= 2;
                     {
@@ -538,21 +543,7 @@ internal partial class CBZip2InputStream
                     }
                 } while (nextSym == BZip2Constants.RUNA || nextSym == BZip2Constants.RUNB);
 
-                s++;
-                ch = seqToUnseq[yy[0]];
-                unzftab[ch] += s;
-
-                while (s > 0)
-                {
-                    last++;
-                    ll8[last] = ch;
-                    s--;
-                }
-
-                if (last >= limitLast)
-                {
-                    BlockOverrun();
-                }
+                AppendBlockRun(seqToUnseq[yy[0]], s, limitLast);
             }
             else
             {
@@ -569,6 +560,10 @@ internal partial class CBZip2InputStream
                 }
                 tmp = yy[nextSym - 1];
                 unzftab[seqToUnseq[tmp]]++;
+                if (last >= ll8.Length)
+                {
+                    GrowBlockBuffer(last + 1, limitLast);
+                }
                 ll8[last] = seqToUnseq[tmp];
 
                 /*
@@ -663,39 +658,12 @@ internal partial class CBZip2InputStream
 
     private async ValueTask SetupBlockAsync(CancellationToken cancellationToken)
     {
-        Span<int> cftab = stackalloc int[257];
-        char ch;
-
-        cftab[0] = 0;
-        for (i = 1; i <= 256; i++)
+        if (streamEnd)
         {
-            cftab[i] = unzftab[i - 1];
-        }
-        for (i = 1; i <= 256; i++)
-        {
-            cftab[i] += cftab[i - 1];
+            return;
         }
 
-        for (i = 0; i <= last; i++)
-        {
-            ch = ll8[i];
-            if (cftab[ch] < 0 || cftab[ch] >= tt.Length)
-            {
-                throw new InvalidFormatException("BZip2: block data out of bounds");
-            }
-            tt[cftab[ch]] = i;
-            cftab[ch]++;
-        }
-
-        if (origPtr < 0 || origPtr >= tt.Length)
-        {
-            throw new InvalidFormatException("BZip2: origPtr out of bounds");
-        }
-        tPos = tt[origPtr];
-
-        count = 0;
-        i2 = 0;
-        ch2 = 256; /* not a char and not EOF */
+        BuildBlockIndex();
 
         if (blockRandomised)
         {
@@ -787,7 +755,7 @@ internal partial class CBZip2InputStream
                     }
                 }
                 rNToGo--;
-                z ^= (char)((rNToGo == 1) ? 1 : 0);
+                z ^= (byte)((rNToGo == 1) ? 1 : 0);
                 j2 = 0;
                 currentState = RAND_PART_C_STATE;
                 await SetupRandPartCAsync(cancellationToken).ConfigureAwait(false);
@@ -883,6 +851,7 @@ internal partial class CBZip2InputStream
         return k;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> BsRAsync(int n, CancellationToken cancellationToken)
     {
         int v;
@@ -898,7 +867,7 @@ internal partial class CBZip2InputStream
             }
             int zzi;
             int thech = '\0';
-            var b = ArrayPool<byte>.Shared.Rent(1);
+            var b = AsyncReadByteBuffer;
             try
             {
                 await bsStream.ReadExactAsync(b, 0, 1, cancellationToken).ConfigureAwait(false);
@@ -911,10 +880,6 @@ internal partial class CBZip2InputStream
                 {
                     return 0;
                 }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(b);
             }
             if (thech == '\uffff')
             {
@@ -950,23 +915,35 @@ internal partial class CBZip2InputStream
         bool decompressConcatenated,
         bool leaveOpen = false,
         bool tolerateTruncatedStream = false,
+        ArrayPool<int> blockIndexPool = null,
         CancellationToken cancellationToken = default
     )
     {
         var cbZip2InputStream = new CBZip2InputStream(
             decompressConcatenated,
             leaveOpen,
-            tolerateTruncatedStream
+            tolerateTruncatedStream,
+            blockIndexPool ?? ArrayPool<int>.Shared
         );
-        cbZip2InputStream.ll8 = null;
-        cbZip2InputStream.tt = null;
         cbZip2InputStream.BsSetStream(zStream);
-        if (!await cbZip2InputStream.InitializeAsync(true, cancellationToken).ConfigureAwait(false))
+        try
         {
-            throw new InvalidFormatException("Not a valid BZip2 stream");
+            if (
+                !await cbZip2InputStream
+                    .InitializeAsync(true, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                throw new InvalidFormatException("Not a valid BZip2 stream");
+            }
+            await cbZip2InputStream.InitBlockAsync(cancellationToken).ConfigureAwait(false);
+            await cbZip2InputStream.SetupBlockAsync(cancellationToken).ConfigureAwait(false);
+            return cbZip2InputStream;
         }
-        await cbZip2InputStream.InitBlockAsync(cancellationToken).ConfigureAwait(false);
-        await cbZip2InputStream.SetupBlockAsync(cancellationToken).ConfigureAwait(false);
-        return cbZip2InputStream;
+        catch
+        {
+            cbZip2InputStream.ReturnBlockIndex();
+            throw;
+        }
     }
 }

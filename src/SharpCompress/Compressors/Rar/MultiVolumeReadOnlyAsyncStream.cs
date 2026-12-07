@@ -12,8 +12,9 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
     private long currentPosition;
     private long maxPosition;
 
-    private IAsyncEnumerator<RarFilePart> filePartEnumerator;
+    private readonly IAsyncEnumerator<RarFilePart> filePartEnumerator;
     private Stream? currentStream;
+    private bool isDisposed;
 
     private MultiVolumeReadOnlyAsyncStream(IAsyncEnumerable<RarFilePart> parts)
     {

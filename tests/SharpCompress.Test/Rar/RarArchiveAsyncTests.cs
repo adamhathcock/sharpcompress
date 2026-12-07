@@ -1,10 +1,13 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Rar;
 using SharpCompress.Common;
+using SharpCompress.Common.Rar;
 using SharpCompress.Compressors.LZMA.Utilities;
+using SharpCompress.Compressors.Rar;
 using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using Xunit;
@@ -13,6 +16,52 @@ namespace SharpCompress.Test.Rar;
 
 public class RarArchiveAsyncTests : ArchiveTests
 {
+    [Fact]
+    public async Task Rar_Entry_Stream_Awaits_Volume_Enumerator_Disposal_Once()
+    {
+        using var archive = (RarArchive)
+            RarArchive.OpenArchive(Path.Combine(TEST_ARCHIVES_PATH, "Rar.rar"));
+        var part = archive
+            .Entries.OfType<RarArchiveEntry>()
+            .First(entry => !entry.IsDirectory)
+            .Parts.Cast<RarFilePart>()
+            .First();
+        var allowDisposal = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var disposalCount = 0;
+
+        async IAsyncEnumerable<RarFilePart> GetParts()
+        {
+            try
+            {
+                yield return part;
+            }
+            finally
+            {
+                await allowDisposal.Task.ConfigureAwait(false);
+                disposalCount++;
+            }
+        }
+
+        var volumes = await MultiVolumeReadOnlyAsyncStream.Create(GetParts());
+        await using var stream = new RarStream(archive.UnpackV1.Value, part.FileHeader, volumes);
+        var disposal = stream.DisposeAsync();
+        try
+        {
+            Assert.False(disposal.IsCompleted);
+        }
+        finally
+        {
+            allowDisposal.SetResult(true);
+            await disposal;
+        }
+
+        stream.Dispose();
+        await volumes.DisposeAsync();
+        Assert.Equal(1, disposalCount);
+    }
+
     [Theory]
     [InlineData("Rar15.rar")]
     [InlineData("Rar2.rar")]

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
 using SharpCompress.Test.Mocks;
@@ -89,11 +90,25 @@ public class SharpCompressStreamEdgeAsyncTest
     [Fact]
     public async ValueTask CopyToAsync_WithBufferSize_WorksCorrectly()
     {
-        var ms = new MemoryStream(new byte[] { 1, 2, 3, 4, 5 });
-        var stream = SharpCompressStream.CreateNonDisposing(ms);
-        var destination = new MemoryStream();
+        using var ms = new BoundedReadStream([1, 2, 3, 4, 5], 2);
+        using var stream = SharpCompressStream.CreateNonDisposing(ms);
+        using var destination = new MemoryStream();
         await stream.CopyToAsync(destination, 2).ConfigureAwait(false);
         Assert.Equal(new byte[] { 1, 2, 3, 4, 5 }, destination.ToArray());
+    }
+
+    private sealed class BoundedReadStream(byte[] data, int maxReadSize) : MemoryStream(data)
+    {
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            Assert.InRange(count, 0, maxReadSize);
+            return base.ReadAsync(buffer, offset, count, cancellationToken);
+        }
     }
 
 #if !LEGACY_DOTNET

@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -34,7 +35,11 @@ public sealed partial class XZBlock
         {
             bytesRead = await _decomStream
                 .NotNull()
+#if !LEGACY_DOTNET
+                .ReadAsync(buffer.AsMemory(offset, count), cancellationToken)
+#else
                 .ReadAsync(buffer, offset, count, cancellationToken)
+#endif
                 .ConfigureAwait(false);
             UpdateCheck(buffer, offset, bytesRead);
         }
@@ -80,6 +85,7 @@ public sealed partial class XZBlock
         return false;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default

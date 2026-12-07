@@ -13,15 +13,19 @@ namespace SharpCompress.Test.Streams;
 public class DecoderConstructionLifetimeTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task UnsupportedDecoderReturnsPackCache(bool asyncOpen)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task FailedDecoderConstructionReturnsPackCache(bool asyncOpen, bool invalidLzma2)
     {
+        var error = invalidLzma2 ? typeof(InvalidParamException) : typeof(NotSupportedException);
         var folder = new CFolder();
         folder._coders.Add(
             new CCoderInfo
             {
-                _methodId = new CMethodId(ulong.MaxValue),
+                _methodId = invalidLzma2 ? CMethodId.K_LZMA2 : new CMethodId(ulong.MaxValue),
+                _props = invalidLzma2 ? [0xFF] : null,
                 _numInStreams = 1,
                 _numOutStreams = 1,
             }
@@ -32,7 +36,7 @@ public class DecoderConstructionLifetimeTests
         var pool = new CountingPool();
         if (asyncOpen)
         {
-            await Assert.ThrowsAsync<NotSupportedException>(async () =>
+            await Assert.ThrowsAsync(error, async () =>
                 await DecoderStreamHelper.CreateDecoderStreamAsync(
                     input,
                     0,
@@ -46,7 +50,7 @@ public class DecoderConstructionLifetimeTests
         }
         else
         {
-            Assert.Throws<NotSupportedException>(() =>
+            Assert.Throws(error, () =>
                 DecoderStreamHelper.CreateDecoderStream(
                     input,
                     0,

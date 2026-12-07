@@ -443,6 +443,8 @@ var sfx = ReaderOptions.ForSelfExtractingArchive("password");
 
 // Faster detection when the container is known
 var hinted = ReaderOptions.ForExternalStream.WithExtensionHint("tar.gz");
+// For ArchiveFactory: verify the 7z signature before trying other format probes.
+var hintedSevenZip = ReaderOptions.ForExternalStream.WithExtensionHint("7z");
 
 // Override the rewind buffer for a non-seekable stream with a large detection probe
 var buffered = ReaderOptions.ForExternalStream.WithRewindableBufferSize(1_048_576);

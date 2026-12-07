@@ -9,12 +9,61 @@ internal class CFolder
     internal const int MaxCoders = 32;
     internal const int MaxBindPairs = 32;
 
-    internal List<CCoderInfo> _coders = new();
-    internal List<CBindPair> _bindPairs = new();
-    internal List<int> _packStreams = new();
+    internal FolderItems<CCoderInfo> _coders;
+    internal FolderItems<CBindPair> _bindPairs;
+    internal FolderItems<int> _packStreams;
     internal int _firstPackStreamId;
-    internal List<long> _unpackSizes = new();
+    internal FolderItems<long> _unpackSizes;
     internal uint? _unpackCrc;
+
+    // A plain folder has one coder, one pack index, one unpack size, and no bindings.
+    // Keep the first item inline and allocate a list only for additional items.
+    internal struct FolderItems<T>
+    {
+        private T? _first;
+        private List<T>? _additional;
+
+        public int Count { readonly get; private set; }
+
+        public readonly T this[int index]
+        {
+            get
+            {
+                if ((uint)index >= (uint)Count)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                }
+                return index == 0 ? _first! : _additional![index - 1];
+            }
+        }
+
+        public void Add(T item)
+        {
+            if (Count == 0)
+            {
+                _first = item;
+            }
+            else
+            {
+                (_additional ??= new List<T>(1)).Add(item);
+            }
+            Count++;
+        }
+
+        public void EnsureCapacity(int capacity)
+        {
+            if (capacity <= 1)
+            {
+                return;
+            }
+
+            var additional = _additional ??= new List<T>();
+            if (additional.Capacity < capacity - 1)
+            {
+                additional.Capacity = capacity - 1;
+            }
+        }
+    }
 
     internal bool UnpackCrcDefined => _unpackCrc != null;
 
@@ -99,8 +148,31 @@ internal class CFolder
         return false;
     }
 
+    internal CCoderInfo? GetSingleStreamCoder()
+    {
+        if (
+            _coders.Count == 1
+            && _bindPairs.Count == 0
+            && _packStreams.Count == 1
+            && _packStreams[0] == 0
+            && _unpackSizes.Count == 1
+            && _coders[0]._numInStreams == 1
+            && _coders[0]._numOutStreams == 1
+        )
+        {
+            return _coders[0];
+        }
+
+        return null;
+    }
+
     public bool CheckStructure()
     {
+        if (GetSingleStreamCoder() is not null)
+        {
+            return true;
+        }
+
         const int kMaskSize = 32; // it must be >= MaxCoders
 
         if (_coders.Count > MaxCoders || _bindPairs.Count > MaxBindPairs)

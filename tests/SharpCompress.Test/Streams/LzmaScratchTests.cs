@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common.SevenZip;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.Utilities;
 using Xunit;
 
@@ -15,6 +16,38 @@ namespace SharpCompress.Test.Streams;
 
 public class LzmaScratchTests
 {
+    [Fact]
+    public void Encoder_Price_Tables_Track_Active_Position_States()
+    {
+        using var encoder = new SharpCompress.Compressors.LZMA.Encoder();
+        var table = encoder
+            .GetType()
+            .GetField("_lenEncoder", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(encoder)!;
+        var prices = table
+            .GetType()
+            .GetField("_prices", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.Empty((uint[])prices.GetValue(table)!);
+
+        foreach (var positionBits in new[] { 2, 4, 2 })
+        {
+            encoder.SetCoderProperties(
+                new[] { CoderPropId.DictionarySize, CoderPropId.PosStateBits },
+                new object[] { 4096, positionBits }
+            );
+            encoder.SetStreams(null!, Stream.Null, -1, -1);
+            var logicalLength = 272 << positionBits;
+            var buffer = (uint[])prices.GetValue(table)!;
+            Assert.InRange(buffer.Length, logicalLength, (2 * logicalLength) - 1);
+
+            encoder.SetStreams(null!, Stream.Null, -1, -1);
+            Assert.Same(buffer, prices.GetValue(table));
+        }
+
+        encoder.Dispose();
+        Assert.Empty((uint[])prices.GetValue(table)!);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -196,40 +229,72 @@ public class LzmaScratchTests
     [InlineData(true, true)]
     public async Task Lzma2_Multiple_Blocks_RoundTrip(bool useAsync, bool random)
     {
-        var expected = new byte[4 * 1024 * 1024 + 17];
+        const int chunkSize = 2 * 1024 * 1024;
+        var expected = new byte[2 * chunkSize + 17];
+        for (var i = 0; i < expected.Length; i++)
+        {
+            expected[i] = (byte)(i % 17);
+        }
         if (random)
         {
-            new Random(987).NextBytes(expected);
+            var noise = new byte[chunkSize];
+            new Random(987).NextBytes(noise);
+            noise.CopyTo(expected, 0);
         }
-        else
-        {
-            for (var i = 0; i < expected.Length; i++)
-            {
-                expected[i] = (byte)(i % 17);
-            }
-        }
+
         using var packed = new MemoryStream();
-        byte[] properties;
-        var encoder = new Lzma2EncoderStream(packed, 1 << 16, 32);
-        properties = encoder.Properties;
+        using var encoder = new Lzma2EncoderStream(packed, 1 << 16, 32);
+        var properties = encoder.Properties;
+        var outputField = typeof(Lzma2EncoderStream).GetField(
+            "_compressedOutput",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        )!;
+        var trialField = typeof(Lzma2EncoderStream).GetField(
+            "_trialDecoder",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        )!;
+        var rangeField = typeof(Lzma2EncoderStream).GetField(
+            "_trialRangeDecoder",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        )!;
+        var windowField = typeof(SharpCompress.Compressors.LZMA.Decoder).GetField(
+            "_outWindow",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        )!;
+
+        await WriteAsync(0, chunkSize);
+        var scratch = Assert.IsAssignableFrom<MemoryStream>(outputField.GetValue(encoder));
+        Assert.Equal(0, scratch.Length);
+        Assert.Equal(0, scratch.Position);
+        Assert.InRange(scratch.Capacity, 1, 65536);
+        var firstTrial = trialField.GetValue(encoder);
+        var firstRange = rangeField.GetValue(encoder);
+        var firstWindow = firstTrial is null ? null : windowField.GetValue(firstTrial);
+
+        await WriteAsync(chunkSize, expected.Length - chunkSize);
+        Assert.Same(scratch, outputField.GetValue(encoder));
+        var trial = trialField.GetValue(encoder)!;
+        var range = rangeField.GetValue(encoder);
+        Assert.NotNull(range);
+        var window = Assert.IsType<OutWindow>(windowField.GetValue(trial));
+        Assert.True(window.BufferCapacity > 0);
+        if (!random)
+        {
+            Assert.Same(firstRange, range);
+            Assert.Same(firstWindow, window);
+        }
+
         if (useAsync)
         {
-            await using (encoder)
-            {
-                await encoder.WriteAsync(expected, 0, expected.Length, CancellationToken.None);
-            }
+            await encoder.DisposeAsync();
         }
         else
         {
-            using (encoder)
-            {
-                encoder.Write(expected, 0, expected.Length);
-            }
+            encoder.Dispose();
         }
-        var trial = encoder
-            .GetType()
-            .GetField("_trialDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(encoder)!;
+        Assert.False(scratch.CanWrite);
+        Assert.Null(rangeField.GetValue(encoder));
+        Assert.Equal(0, window.BufferCapacity);
         var literals = trial
             .GetType()
             .GetField("_literalDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -267,6 +332,18 @@ public class LzmaScratchTests
         }
         Assert.Equal(expected, actual.ToArray());
         Assert.True(packed.CanRead);
+
+        async Task WriteAsync(int offset, int count)
+        {
+            if (useAsync)
+            {
+                await encoder.WriteAsync(expected, offset, count, CancellationToken.None);
+            }
+            else
+            {
+                encoder.Write(expected, offset, count);
+            }
+        }
     }
 
 #if !LEGACY_DOTNET
@@ -282,10 +359,22 @@ public class LzmaScratchTests
         var properties = encoder.Properties;
         await using (encoder)
         {
-            for (var i = 0; i < 4; i++)
-            {
-                await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
-            }
+            encoder.Write(bytes, 7, 4096);
+            var coreEncoder = typeof(LzmaStream)
+                .GetField("_encoder", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(encoder)!;
+            var inputField = coreEncoder
+                .GetType()
+                .GetField("_inputAdapter", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var input = Assert.IsAssignableFrom<Stream>(inputField.GetValue(coreEncoder));
+            Assert.Equal(0, input.Length);
+
+            await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
+            await encoder.WriteAsync(bytes, 7, 4096, CancellationToken.None);
+            await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
+            Assert.Same(input, inputField.GetValue(coreEncoder));
+            Assert.Equal(0, input.Length);
+
             using var cancelled = new CancellationTokenSource();
             cancelled.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>

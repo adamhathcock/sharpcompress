@@ -35,7 +35,11 @@ internal partial class Unpack
         if (MAX_SIZE != DataSize)
         {
             ReadCode = await readStream
+#if !LEGACY_DOTNET || NETSTANDARD2_1
+                .ReadAsync(InBuf.AsMemory(DataSize, MAX_SIZE - DataSize), cancellationToken)
+#else
                 .ReadAsync(InBuf, DataSize, MAX_SIZE - DataSize, cancellationToken)
+#endif
                 .ConfigureAwait(false);
         }
 

@@ -80,22 +80,21 @@ internal sealed class AsyncRarCryptoBinaryReader : AsyncRarCrcBinaryReader
         CancellationToken cancellationToken = default
     )
     {
-        return await ReadAndDecryptBytesAsync(count, cancellationToken).ConfigureAwait(false);
+        var decryptedBytes = new byte[count];
+        await ReadScalarBytesAsync(decryptedBytes, count, cancellationToken).ConfigureAwait(false);
+        return decryptedBytes;
     }
 
-    private async ValueTask<byte[]> ReadAndDecryptBytesAsync(
+    protected override async ValueTask ReadScalarBytesAsync(
+        byte[] bytes,
         int count,
         CancellationToken cancellationToken
     )
     {
-        var decryptedBytes = new byte[count];
-
         for (var i = 0; i < count; i++)
         {
-            decryptedBytes[i] = await ReadByteAsync(cancellationToken).ConfigureAwait(false);
+            bytes[i] = await ReadByteAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        return decryptedBytes;
     }
 
     public void ClearQueue() => _blockOffset = _block.Length;

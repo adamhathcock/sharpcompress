@@ -1,10 +1,12 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.Xz;
+using SharpCompress.IO;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
@@ -12,6 +14,63 @@ namespace SharpCompress.Test.Streams;
 
 public class LzmaStreamAsyncTests : TestBase
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LzmaStream_BatchesAsyncOutputWithoutChangingEncodedBytes(bool finishAsync)
+    {
+        var payload = new byte[48 * 1024];
+        new Random(42).NextBytes(payload);
+        var properties = new LzmaEncoderProperties(eos: true, dictionary: 1 << 16);
+        var firstWrite = payload.Length / 2;
+        using var expected = new MemoryStream();
+        using (var encoder = LzmaStream.Create(properties, false, expected))
+        {
+            encoder.Write(payload, 0, firstWrite);
+            encoder.Write(payload, firstWrite, payload.Length - firstWrite);
+        }
+
+        using var actual = new CountingLzmaOutput();
+        using (var encoder = LzmaStream.Create(properties, false, actual))
+        {
+            await encoder.WriteAsync(payload, 0, firstWrite, CancellationToken.None);
+            Assert.True(actual.Length > 0);
+            if (finishAsync)
+            {
+                await encoder.WriteAsync(
+                    payload,
+                    firstWrite,
+                    payload.Length - firstWrite,
+                    CancellationToken.None
+                );
+                await encoder.DisposeAsync();
+            }
+            else
+            {
+                encoder.Write(payload, firstWrite, payload.Length - firstWrite);
+            }
+        }
+
+        Assert.Equal(expected.ToArray(), actual.ToArray());
+        Assert.InRange(actual.AsyncWrites, 1, 16);
+    }
+
+    private sealed class CountingLzmaOutput : MemoryStream
+    {
+        public int AsyncWrites { get; private set; }
+
+        public override Task WriteAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            AsyncWrites++;
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+    }
+
     [Fact]
     public async ValueTask TestLzma2Decompress()
     {
@@ -60,6 +119,170 @@ public class LzmaStreamAsyncTests : TestBase
         Assert.Equal(1, await stream.ReadAsync(buffer.AsMemory()));
 
         Assert.Throws<InvalidOperationException>(() => stream.Read(buffer, 0, buffer.Length));
+    }
+
+    [Fact]
+    public async Task LzmaStream_AsynchronousMemoryReadsResumeAcrossRangeDecoderRefills()
+    {
+        using var input = new SuspendedLzmaInput(LzmaData) { Position = 13 };
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        var outputSize = BitConverter.ToInt64(LzmaData, 5);
+        await using var stream = await LzmaStream.CreateAsync(
+            properties,
+            input,
+            input.Length - input.Position,
+            outputSize
+        );
+        using var output = new MemoryStream();
+        var buffer = new byte[17];
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(), CancellationToken.None)) != 0)
+        {
+            output.Write(buffer, 0, read);
+        }
+
+        Assert.Equal(LzmaResultData, output.ToArray());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LzmaStream_AsyncRangeReadsLeaveFollowingBytesUnread(bool knownCompressedSize)
+    {
+        using var packed = new MemoryStream();
+        packed.Write(LzmaData);
+        packed.WriteByte(0xAB);
+        packed.Position = 13;
+        using var input = new RangeReadInput(packed);
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        var compressedSize = knownCompressedSize ? LzmaData.Length - 13 : -1;
+        await using var stream = await LzmaStream.CreateAsync(
+            properties,
+            input,
+            compressedSize,
+            LzmaResultData.Length,
+            leaveOpen: true
+        );
+        using var output = new MemoryStream();
+        var buffer = new byte[17];
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(), CancellationToken.None)) != 0)
+        {
+            output.Write(buffer, 0, read);
+        }
+
+        Assert.Equal(LzmaResultData, output.ToArray());
+        Assert.Equal(knownCompressedSize, input.RequestedMultipleBytes);
+        Assert.Equal(0xAB, packed.ReadByte());
+    }
+
+    [Fact]
+    public async Task LzmaStream_AsyncReadsAheadWithinPackedSubstreamWithoutRequiringExactSize()
+    {
+        const int headerSize = 13;
+        using var input = new MemoryStream();
+        input.Write(LzmaData);
+        input.WriteByte(0xA5); // Padding inside the pack stream.
+        input.WriteByte(0xAB); // Next pack stream.
+        using var packed = new BufferedSubStream(
+            input,
+            headerSize,
+            LzmaData.Length - headerSize + 1
+        );
+        await using var decoder = await LzmaStream.CreateAsync(
+            LzmaData.AsSpan(0, 5).ToArray(),
+            packed,
+            inputSize: -1,
+            outputSize: LzmaResultData.Length,
+            leaveOpen: true
+        );
+        using var output = new MemoryStream();
+        await decoder.CopyToAsync(output, CancellationToken.None);
+
+        Assert.Equal(LzmaResultData, output.ToArray());
+        Assert.Equal(0, packed.Length);
+        Assert.Equal(0xAB, input.ReadByte());
+    }
+
+    [Fact]
+    public async Task LzmaStream_ResumesCanceledBufferedInputFill()
+    {
+        using var packed = new MemoryStream(LzmaData) { Position = 13 };
+        using var input = new RangeReadInput(packed);
+        using var cancellation = new CancellationTokenSource();
+        await using var decoder = await LzmaStream.CreateAsync(
+            LzmaData.AsSpan(0, 5).ToArray(),
+            input,
+            inputSize: LzmaData.Length - 13,
+            outputSize: LzmaResultData.Length
+        );
+        input.CancelAfterBulkRead = cancellation;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            decoder.ReadAsync(new byte[1], 0, 1, cancellation.Token)
+        );
+
+        using var output = new MemoryStream();
+        await decoder.CopyToAsync(output, CancellationToken.None);
+        Assert.Equal(LzmaResultData, output.ToArray());
+    }
+
+    [Fact]
+    public async Task LzmaStream_RejectsOversizedReadCountBeforeDecodingBufferedInput()
+    {
+        using var packed = new MemoryStream(LzmaData) { Position = 13 };
+        using var input = new RangeReadInput(packed) { ReportOversizedBulkRead = true };
+        await using var decoder = await LzmaStream.CreateAsync(
+            LzmaData.AsSpan(0, 5).ToArray(),
+            input,
+            inputSize: LzmaData.Length - 13,
+            outputSize: LzmaResultData.Length
+        );
+
+        await Assert.ThrowsAsync<InvalidFormatException>(() =>
+            decoder.ReadAsync(new byte[1], 0, 1, CancellationToken.None)
+        );
+    }
+
+    private sealed class RangeReadInput(Stream stream)
+        : TestStream(stream, read: true, write: false, seek: false)
+    {
+        public bool RequestedMultipleBytes { get; private set; }
+        public CancellationTokenSource? CancelAfterBulkRead { get; set; }
+        public bool ReportOversizedBulkRead { get; set; }
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            RequestedMultipleBytes |= buffer.Length > 1;
+            if (buffer.Length > 1 && ReportOversizedBulkRead)
+            {
+                return new ValueTask<int>(buffer.Length + 1);
+            }
+            var read = base.ReadAsync(buffer[..Math.Min(buffer.Length, 7)], cancellationToken);
+            if (buffer.Length > 1)
+            {
+                CancelAfterBulkRead?.Cancel();
+            }
+            return read;
+        }
+    }
+
+    private sealed class SuspendedLzmaInput(byte[] bytes) : MemoryStream(bytes, writable: false)
+    {
+        public override async Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            return base.Read(buffer, offset, count);
+        }
     }
 #endif
 

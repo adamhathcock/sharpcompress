@@ -156,8 +156,7 @@ public class ZipEntry : Entry
 
     public override DateTime? ArchivedTime => null;
 
-    public override bool IsEncrypted =>
-        FlagUtility.HasFlag(_filePart?.Header.Flags ?? HeaderFlags.None, HeaderFlags.Encrypted);
+    public override bool IsEncrypted => _filePart?.Header.IsEncrypted ?? false;
 
     public override bool IsDirectory => _filePart?.Header.IsDirectory ?? false;
 

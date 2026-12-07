@@ -12,6 +12,16 @@ internal sealed class ReadOnlyMemoryStream(ReadOnlyMemory<byte> memory) : Stream
     private int _position;
     private bool _disposed;
 
+    internal void Reset(ReadOnlyMemory<byte> memory)
+    {
+        if (_disposed)
+        {
+            throw new ObjectDisposedException(nameof(ReadOnlyMemoryStream));
+        }
+        _memory = memory;
+        _position = 0;
+    }
+
     public override bool CanRead => !_disposed;
     public override bool CanSeek => false;
     public override bool CanWrite => false;

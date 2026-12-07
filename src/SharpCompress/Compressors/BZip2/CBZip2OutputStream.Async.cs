@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,7 +9,9 @@ namespace SharpCompress.Compressors.BZip2;
 
 internal sealed partial class CBZip2OutputStream : IAsyncDisposable
 {
-    private readonly byte[] bsAsyncWriteBuffer = new byte[1];
+    private const int AsyncWriteBufferSize = 8192;
+    private byte[] _asyncWriteBuffer;
+    private int _asyncWriteCount;
 
     /// <summary>
     /// Ensures the BZip2 stream header ('B', 'Z', 'h', blocksize) has been written
@@ -74,45 +77,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (last < allowableBlockSize)
         {
-            inUse[currentChar] = true;
-            for (var i = 0; i < runLength; i++)
-            {
-                mCrc.UpdateCRC((char)currentChar);
-            }
-            switch (runLength)
-            {
-                case 1:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                case 2:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                case 3:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                default:
-                    inUse[runLength - 4] = true;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)(runLength - 4);
-                    break;
-            }
+            WriteRunToBlock();
         }
         else
         {
@@ -157,6 +122,8 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
         }
 
         await MoveToFrontCodeAndSendAsync(cancellationToken).ConfigureAwait(false);
+        // Leave no pending bytes at a block boundary, including if sync writes follow.
+        await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask EndCompressionAsync(CancellationToken cancellationToken)
@@ -177,32 +144,49 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
     {
         while (bsLive > 0)
         {
-            var ch = bsBuff >> 24;
-            bsAsyncWriteBuffer[0] = (byte)ch;
-            await bsStream
-                .WriteAsync(bsAsyncWriteBuffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            bsBuff <<= 8;
-            bsLive -= 8;
-            bytesOut++;
+            if (_asyncWriteCount == AsyncWriteBufferSize)
+            {
+                await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
+            }
+            BufferBitOutputByte();
         }
+        await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask BsWAsync(int n, int v, CancellationToken cancellationToken)
     {
         while (bsLive >= 8)
         {
-            var ch = bsBuff >> 24;
-            bsAsyncWriteBuffer[0] = (byte)ch;
-            await bsStream
-                .WriteAsync(bsAsyncWriteBuffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            bsBuff <<= 8;
-            bsLive -= 8;
-            bytesOut++;
+            if (_asyncWriteCount == AsyncWriteBufferSize)
+            {
+                await FlushBitOutputAsync(cancellationToken).ConfigureAwait(false);
+            }
+            BufferBitOutputByte();
         }
         bsBuff |= v << (32 - bsLive - n);
         bsLive += n;
+    }
+
+    private void BufferBitOutputByte()
+    {
+        _asyncWriteBuffer ??= new byte[AsyncWriteBufferSize];
+        _asyncWriteBuffer[_asyncWriteCount++] = (byte)(bsBuff >> 24);
+        bsBuff <<= 8;
+        bsLive -= 8;
+        bytesOut++;
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask FlushBitOutputAsync(CancellationToken cancellationToken)
+    {
+        if (_asyncWriteCount != 0)
+        {
+            await bsStream
+                .WriteAsync(_asyncWriteBuffer, 0, _asyncWriteCount, cancellationToken)
+                .ConfigureAwait(false);
+            _asyncWriteCount = 0;
+        }
     }
 
     private ValueTask BsPutUCharAsync(int c, CancellationToken cancellationToken) =>
@@ -221,6 +205,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
 
     private async ValueTask SendMTFValuesAsync(CancellationToken cancellationToken)
     {
+        var mtfValues = quadrant;
         var len = CBZip2InputStream.InitCharArray(
             BZip2Constants.N_GROUPS,
             BZip2Constants.MAX_ALPHA_SIZE
@@ -374,7 +359,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
                     cost0 = cost1 = cost2 = cost3 = cost4 = cost5 = 0;
                     for (i = gs; i <= ge; i++)
                     {
-                        var icv = szptr[i];
+                        var icv = mtfValues[i];
                         cost0 += (short)len[0][icv];
                         cost1 += (short)len[1][icv];
                         cost2 += (short)len[2][icv];
@@ -393,7 +378,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
                 {
                     for (i = gs; i <= ge; i++)
                     {
-                        var icv = szptr[i];
+                        var icv = mtfValues[i];
                         for (t = 0; t < nGroups; t++)
                         {
                             cost[t] += (short)len[t][icv];
@@ -419,7 +404,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
 
                 for (i = gs; i <= ge; i++)
                 {
-                    rfreq[bt][szptr[i]]++;
+                    rfreq[bt][mtfValues[i]]++;
                 }
 
                 gs = ge + 1;
@@ -593,8 +578,8 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
             for (i = gs; i <= ge; i++)
             {
                 await BsWAsync(
-                        len[selector[selCtr]][szptr[i]],
-                        code[selector[selCtr]][szptr[i]],
+                        len[selector[selCtr]][mtfValues[i]],
+                        code[selector[selCtr]][mtfValues[i]],
                         cancellationToken
                     )
                     .ConfigureAwait(false);

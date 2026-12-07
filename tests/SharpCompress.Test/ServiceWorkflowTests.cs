@@ -17,6 +17,118 @@ namespace SharpCompress.Test;
 public class ServiceWorkflowTests : TestBase
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task SevenZip_Hint_Validates_Signature_Before_Other_Probes(
+        bool useAsync,
+        bool sevenZip
+    )
+    {
+        var zipFactory = new CountingZipFactory();
+        var composition = new ServiceComposition(
+            new FactoryCatalog(() => [zipFactory, new SevenZipFactory()], () => TarWrapper.Wrappers)
+        );
+        using var input = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, sevenZip ? "7Zip.nonsolid.7z" : "Zip.deflate.zip")
+        );
+        var options = ReaderOptions.ForExternalStream.WithExtensionHint("7Z");
+        var expected = sevenZip ? ArchiveType.SevenZip : ArchiveType.Zip;
+        var detection = useAsync
+            ? await composition.Detector.DetectArchiveAsync(input, options, CancellationToken.None)
+            : composition.Detector.DetectArchive(input, options);
+
+        Assert.Equal(expected, detection?.ContainerType);
+        Assert.Equal(0, input.Position);
+
+        if (useAsync)
+        {
+            await using var archive = await composition.Archives.OpenAsyncArchive(
+                input,
+                options,
+                CancellationToken.None
+            );
+            Assert.Equal(expected, archive.Type);
+        }
+        else
+        {
+            using var archive = composition.Archives.OpenArchive(input, options);
+            Assert.Equal(expected, archive.Type);
+        }
+        Assert.Equal(sevenZip ? 0 : 2, zipFactory.Probes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_SevenZip_Hint_Probes_Factory_Once_Per_Operation(bool useAsync)
+    {
+        var factory = new CountingSevenZipFactory();
+        var detector = new ServiceComposition(
+            new FactoryCatalog(() => [factory], () => [])
+        ).Detector;
+        using var input = new MemoryStream(new byte[32]) { Position = 4 };
+        var options = ReaderOptions.ForExternalStream.WithExtensionHint("7z");
+
+        var detected = useAsync
+            ? await detector.TryDetectArchiveAsync(input, options, CancellationToken.None)
+            : detector.TryDetectArchive(input, options);
+        Assert.Null(detected);
+        Assert.Equal(1, factory.Probes);
+        Assert.Equal(4, input.Position);
+
+        var found = useAsync
+            ? await detector.TryFindFactoryAsync(input, options, CancellationToken.None)
+            : detector.TryFindFactory(input, options);
+        Assert.Null(found);
+        Assert.Equal(2, factory.Probes);
+        Assert.Equal(4, input.Position);
+    }
+
+    private sealed class CountingSevenZipFactory : SevenZipFactory
+    {
+        public int Probes { get; private set; }
+
+        public override bool IsArchive(Stream stream, ReaderOptions readerOptions)
+        {
+            Probes++;
+            return base.IsArchive(stream, readerOptions);
+        }
+
+        public override ValueTask<bool> IsArchiveAsync(
+            Stream stream,
+            ReaderOptions readerOptions,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Probes++;
+            return base.IsArchiveAsync(stream, readerOptions, cancellationToken);
+        }
+    }
+
+    private sealed class CountingZipFactory : ZipFactory
+    {
+        public int Probes { get; private set; }
+
+        public override bool IsArchive(Stream stream, ReaderOptions readerOptions)
+        {
+            Probes++;
+            return base.IsArchive(stream, readerOptions);
+        }
+
+        public override ValueTask<bool> IsArchiveAsync(
+            Stream stream,
+            ReaderOptions readerOptions,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Probes++;
+            return base.IsArchiveAsync(stream, readerOptions, cancellationToken);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task WriterFilesystemOperations_LeaveBorrowedOutputOpen(bool useAsync)

@@ -1,28 +1,37 @@
 #nullable disable
 
 using System;
+using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.Crypto;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA.RangeCoder;
 
 internal partial class Encoder
 {
-    private byte[] SingleByteBuffer => _singleByteBuffer ??= new byte[1];
+    private const int AsyncOutputBufferSize = 8192;
+    private byte[] _asyncOutputBuffer;
+    private int _asyncOutputCount;
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask ShiftLowAsync(CancellationToken cancellationToken = default)
     {
         if ((uint)_low < 0xFF000000 || (uint)(_low >> 32) == 1)
         {
             var temp = _cache;
+            var buffer = _asyncOutputBuffer ??= ArrayPool<byte>.Shared.Rent(AsyncOutputBufferSize);
             do
             {
-                var b = (byte)(temp + (_low >> 32));
-                var buffer = SingleByteBuffer;
-                buffer[0] = b;
-                await _stream.WriteAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
+                if (_asyncOutputCount == AsyncOutputBufferSize)
+                {
+                    await FlushBufferedOutputAsync(cancellationToken).ConfigureAwait(false);
+                }
+                buffer[_asyncOutputCount++] = (byte)(temp + (_low >> 32));
                 temp = 0xFF;
             } while (--_cacheSize != 0);
             _cache = (byte)(((uint)_low) >> 24);
@@ -76,13 +85,71 @@ internal partial class Encoder
         }
     }
 
-    public async ValueTask FlushStreamAsync(CancellationToken cancellationToken = default) =>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask FlushBufferedOutputAsync(CancellationToken cancellationToken)
+    {
+        if (_asyncOutputCount != 0)
+        {
+#if !LEGACY_DOTNET
+            if (_stream is Crc32Stream crcStream)
+            {
+                await crcStream
+                    .WriteArrayAsync(_asyncOutputBuffer, 0, _asyncOutputCount, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+#endif
+            {
+                await _stream
+                    .WriteAsync(_asyncOutputBuffer, 0, _asyncOutputCount, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            _asyncOutputCount = 0;
+        }
+    }
+
+    public async ValueTask FlushStreamAsync(CancellationToken cancellationToken = default)
+    {
+        await FlushBufferedOutputAsync(cancellationToken).ConfigureAwait(false);
         await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
 }
 
 internal partial class Decoder
 {
 #if !LEGACY_DOTNET
+    internal bool CanBufferLzmaInput => _total == 5 && _fastLimit is >= 5 and <= FastBufferSize;
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask BufferLzmaInputAsync(CancellationToken cancellationToken)
+    {
+        // Initialization has already consumed the five range-coder initialization bytes.
+        var remaining = (int)(_fastLimit - _total);
+        _fastBuffer ??= System.Buffers.ArrayPool<byte>.Shared.Rent(remaining);
+        while (_fastBufferLen < remaining)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var requested = remaining - _fastBufferLen;
+            var read = await _stream
+                .ReadAsync(_fastBuffer.AsMemory(_fastBufferLen, requested), cancellationToken)
+                .ConfigureAwait(false);
+            if ((uint)read > (uint)requested)
+            {
+                throw new InvalidFormatException("LZMA: invalid compressed input read count.");
+            }
+            if (read == 0)
+            {
+                break;
+            }
+            _fastBufferLen += read;
+        }
+
+        // After buffering, the CPU decoder cannot refill synchronously. A short fill
+        // is rejected if a decode actually needs bytes beyond what was available.
+        _stream = null;
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask InitLzma2ChunkAsync(
         Stream stream,
         int compressedSize,
@@ -133,10 +200,38 @@ internal partial class Decoder
 
     private byte[] SingleByteBuffer => _singleByteBuffer ??= new byte[1];
 
-    public async ValueTask InitAsync(Stream stream, CancellationToken cancellationToken = default)
+    public ValueTask InitAsync(Stream stream, CancellationToken cancellationToken = default) =>
+        InitAsync(stream, -1, cancellationToken);
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    public async ValueTask InitAsync(
+        Stream stream,
+        long inputSize,
+        CancellationToken cancellationToken = default
+    )
     {
         _stream = stream;
 
+#if !LEGACY_DOTNET
+        if (inputSize is >= 0 and < 5)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
+        }
+        // A directly packed 7z input is bounded even when its coder does not
+        // require consuming every packed byte. Use its remaining length only
+        // for read-ahead; LzmaStream still validates against inputSize.
+        _fastLimit =
+            inputSize < 0 && stream is BufferedSubStream packedInput
+                ? packedInput.Length
+                : inputSize;
+        _fastBufferPos = 0;
+        _fastBufferLen = 0;
+        _fastEndOfStream = false;
+        _fastBufferSafeUnbounded = stream is BufferedSubStream;
+#endif
+
+        // Initialization is shared with callers that may choose synchronous decoding.
+        // Do not read ahead until the first asynchronous range read.
         _code = 0;
         _range = 0xFFFFFFFF;
         var buffer = SingleByteBuffer;
@@ -154,42 +249,90 @@ internal partial class Decoder
         _total = 5;
     }
 
+    private ValueTask<byte> ReadRangeByteAsync(CancellationToken cancellationToken)
+    {
+#if !LEGACY_DOTNET
+        if (_fastBufferPos < _fastBufferLen)
+        {
+            return new ValueTask<byte>(_fastBuffer[_fastBufferPos++]);
+        }
+#endif
+        return RefillRangeByteAsync(cancellationToken);
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<byte> RefillRangeByteAsync(CancellationToken cancellationToken)
+    {
+#if !LEGACY_DOTNET
+        if (_fastLimit >= 0)
+        {
+            // ZIP entries with unknown compressed sizes may share their source with the
+            // next entry. Only prefetch when the caller supplied an explicit boundary.
+            var remaining = _fastLimit - _total;
+            if (remaining <= 0)
+            {
+                throw new IncompleteArchiveException("Unexpected end of stream.");
+            }
+
+            var count = (int)Math.Min(FastBufferSize, remaining);
+            _fastBuffer ??= System.Buffers.ArrayPool<byte>.Shared.Rent(count);
+            _fastBufferLen = await _stream
+                .ReadAsync(_fastBuffer.AsMemory(0, count), cancellationToken)
+                .ConfigureAwait(false);
+            if (_fastBufferLen == 0)
+            {
+                throw new IncompleteArchiveException("Unexpected end of stream.");
+            }
+            _fastBufferPos = 1;
+            return _fastBuffer[0];
+        }
+#endif
+        var buffer = SingleByteBuffer;
+        if (await _stream.ReadAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false) == 0)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
+        }
+        return buffer[0];
+    }
+
     public async ValueTask NormalizeAsync(CancellationToken cancellationToken = default)
     {
         while (_range < K_TOP_VALUE)
         {
-            var buffer = SingleByteBuffer;
-            var read = await _stream
-                .ReadAsync(buffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
-            }
-            _code = (_code << 8) | buffer[0];
+            _code =
+                (_code << 8) | await ReadRangeByteAsync(cancellationToken).ConfigureAwait(false);
             _range <<= 8;
             _total++;
         }
     }
 
-    public async ValueTask Normalize2Async(CancellationToken cancellationToken = default)
+    internal bool TryNormalizeBuffered()
     {
-        if (_range < K_TOP_VALUE)
+        if (_range >= K_TOP_VALUE)
         {
-            var buffer = SingleByteBuffer;
-            var read = await _stream
-                .ReadAsync(buffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0)
-            {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
-            }
-            _code = (_code << 8) | buffer[0];
+            return true;
+        }
+#if !LEGACY_DOTNET
+        if (_fastBufferPos < _fastBufferLen)
+        {
+            _code = (_code << 8) | _fastBuffer[_fastBufferPos++];
             _range <<= 8;
             _total++;
+            return true;
         }
+#endif
+        return false;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask Normalize2WithRefillAsync(CancellationToken cancellationToken)
+    {
+        _code = (_code << 8) | await RefillRangeByteAsync(cancellationToken).ConfigureAwait(false);
+        _range <<= 8;
+        _total++;
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<uint> DecodeDirectBitsAsync(
         int numTotalBits,
         CancellationToken cancellationToken = default
@@ -198,7 +341,6 @@ internal partial class Decoder
         var range = _range;
         var code = _code;
         uint result = 0;
-        var buffer = SingleByteBuffer;
         for (var i = numTotalBits; i > 0; i--)
         {
             range >>= 1;
@@ -208,14 +350,8 @@ internal partial class Decoder
 
             if (range < K_TOP_VALUE)
             {
-                var read = await _stream
-                    .ReadAsync(buffer, 0, 1, cancellationToken)
-                    .ConfigureAwait(false);
-                if (read == 0)
-                {
-                    throw new IncompleteArchiveException("Unexpected end of stream.");
-                }
-                code = (code << 8) | buffer[0];
+                code =
+                    (code << 8) | await ReadRangeByteAsync(cancellationToken).ConfigureAwait(false);
                 range <<= 8;
                 _total++;
             }

@@ -15,11 +15,19 @@ internal partial class BufferedSubStream : Stream, IStreamStack
     public BufferedSubStream(Stream stream, long origin, long bytesToRead)
         : this(stream, origin, bytesToRead, ArrayPool<byte>.Shared) { }
 
-    internal BufferedSubStream(Stream stream, long origin, long bytesToRead, ArrayPool<byte> pool)
+    internal BufferedSubStream(
+        Stream stream,
+        long origin,
+        long bytesToRead,
+        ArrayPool<byte> pool,
+        bool leaveOpen = true,
+        int bufferSize = 81920
+    )
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _pool = pool;
-        _cache = pool.Rent(81920);
+        _cache = pool.Rent(bufferSize);
+        _leaveOpen = leaveOpen;
         this.origin = origin;
         this.BytesLeftToRead = bytesToRead;
     }
@@ -37,12 +45,17 @@ internal partial class BufferedSubStream : Stream, IStreamStack
             _pool.Return(_cache);
             _cache = null;
         }
+        if (disposing && !_leaveOpen)
+        {
+            _stream.Dispose();
+        }
         base.Dispose(disposing);
     }
 
     private int _cacheOffset;
     private int _cacheLength;
     private readonly ArrayPool<byte> _pool;
+    private readonly bool _leaveOpen;
     private byte[]? _cache;
     private long origin;
     private bool _isDisposed;

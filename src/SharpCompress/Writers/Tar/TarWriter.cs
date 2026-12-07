@@ -13,6 +13,9 @@ public partial class TarWriter : AbstractWriter
 {
     private readonly bool _finalizeArchiveOnClose;
     private readonly TarHeaderWriteFormat _headerFormat;
+    private byte[]? _headerBuffer;
+
+    private byte[] HeaderBuffer => _headerBuffer ??= new byte[TarHeader.BLOCK_SIZE];
 
     public TarWriter(Stream destination, TarWriterOptions options)
         : base(ArchiveType.Tar, GetEffectiveOptions(options))
@@ -123,7 +126,7 @@ public partial class TarWriter : AbstractWriter
         header.Size = 0;
         header.EntryType = EntryType.Directory;
         header.Metadata = metadata;
-        header.Write(OutputStream.NotNull());
+        header.Write(OutputStream.NotNull(), HeaderBuffer);
     }
 
     public void Write(string filename, Stream source, DateTime? modificationTime, long? size) =>
@@ -150,7 +153,7 @@ public partial class TarWriter : AbstractWriter
         header.Name = NormalizeFilename(filename);
         header.Size = realSize;
         header.Metadata = metadata;
-        header.Write(OutputStream.NotNull());
+        header.Write(OutputStream.NotNull(), HeaderBuffer);
         var progressStream = WrapWithProgress(source, filename);
         size = progressStream.TransferTo(
             OutputStream.NotNull(),
@@ -164,7 +167,7 @@ public partial class TarWriter : AbstractWriter
     {
         var zeros = unchecked((int)(((size + 511L) & ~511L) - size));
 
-        OutputStream.NotNull().Write(stackalloc byte[zeros]);
+        OutputStream.NotNull().Write(TarHeader.ZeroPadding, 0, zeros);
     }
 
     protected override void Dispose(bool isDisposing)
@@ -173,7 +176,9 @@ public partial class TarWriter : AbstractWriter
         {
             if (_finalizeArchiveOnClose)
             {
-                OutputStream.NotNull().Write(stackalloc byte[1024]);
+                OutputStream
+                    .NotNull()
+                    .Write(TarHeader.ZeroPadding, 0, TarHeader.ZeroPadding.Length);
             }
             // Use IFinishable interface for generic finalization
             if (OutputStream is IFinishable finishable)

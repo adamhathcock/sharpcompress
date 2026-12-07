@@ -158,12 +158,9 @@ internal partial class ZipHeaderFactory
 
     protected void LoadHeader(ZipFileEntry entryHeader, Stream stream)
     {
-        if (FlagUtility.HasFlag(entryHeader.Flags, HeaderFlags.Encrypted))
+        if (entryHeader.IsEncrypted)
         {
-            if (
-                entryHeader.CompressedSize == 0
-                && FlagUtility.HasFlag(entryHeader.Flags, HeaderFlags.UsePostDataDescriptor)
-            )
+            if (entryHeader.CompressedSize == 0 && entryHeader.UsesDataDescriptor)
             {
                 // The sizes are only in the data descriptor, which cannot be located by scanning
                 // encrypted data; a seekable stream can take them from the central directory.
@@ -173,7 +170,7 @@ internal partial class ZipHeaderFactory
             if (
                 !entryHeader.IsDirectory
                 && entryHeader.CompressedSize == 0
-                && FlagUtility.HasFlag(entryHeader.Flags, HeaderFlags.UsePostDataDescriptor)
+                && entryHeader.UsesDataDescriptor
             )
             {
                 throw new NotSupportedException(
