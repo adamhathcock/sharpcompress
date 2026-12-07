@@ -41,7 +41,7 @@ public class BZip2StreamAsyncTests
             : CBZip2InputStream.Create(compressed, decompressConcatenated: true, leaveOpen: false);
         if (useAsync)
         {
-            await decoder.CopyToAsync(decoded, CancellationToken.None);
+            await decoder.CopyToAsync(decoded, 81920, CancellationToken.None);
         }
         else
         {
