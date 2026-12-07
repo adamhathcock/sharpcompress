@@ -534,8 +534,8 @@ internal sealed partial class TarHeader
     {
         switch (key)
         {
-            // An empty value deletes the field, so the name from the header
-            // block (or a GNU long name) is used again.
+            // For interoperability, empty PAX names clear the override and
+            // fall back to a GNU extension or the base header.
             case "path":
                 pendingMetadata.Name = value.Length == 0 ? null : value;
                 break;

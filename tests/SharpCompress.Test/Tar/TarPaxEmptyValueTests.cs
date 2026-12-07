@@ -14,8 +14,8 @@ using Xunit;
 
 namespace SharpCompress.Test.Tar;
 
-// POSIX pax: a record with an empty value deletes the field, so the value from
-// the header block (or no value) is used instead.
+// Falling back to the GNU extension or base header keeps entries readable
+// when an archive contains empty PAX names.
 public class TarPaxEmptyValueTests
 {
     [Theory]
