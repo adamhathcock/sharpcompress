@@ -79,7 +79,7 @@ internal partial class CBZip2InputStream : Stream
         {
             if (inUse[i])
             {
-                seqToUnseq[nInUse] = (char)i;
+                seqToUnseq[nInUse] = (byte)i;
                 unseqToSeq[i] = (char)nInUse;
                 nInUse++;
             }
@@ -112,14 +112,14 @@ internal partial class CBZip2InputStream : Stream
     private readonly bool[] inUse = new bool[256];
     private int nInUse;
 
-    private readonly char[] seqToUnseq = new char[256];
+    private readonly byte[] seqToUnseq = new byte[256];
     private readonly char[] unseqToSeq = new char[256];
 
     private readonly char[] selector = new char[BZip2Constants.MAX_SELECTORS];
     private readonly char[] selectorMtf = new char[BZip2Constants.MAX_SELECTORS];
 
     private int[] tt = Array.Empty<int>();
-    private char[] ll8 = Array.Empty<char>();
+    private byte[] ll8 = Array.Empty<byte>();
 
     /*
     freq table collected to save a pass over the data
@@ -184,7 +184,7 @@ internal partial class CBZip2InputStream : Stream
     private int rNToGo;
     private int rTPos;
     private int j2;
-    private char z;
+    private byte z;
     private bool isDisposed;
 
     private CBZip2InputStream(
@@ -1146,7 +1146,7 @@ internal partial class CBZip2InputStream : Stream
                     }
                 }
                 rNToGo--;
-                z ^= (char)((rNToGo == 1) ? 1 : 0);
+                z ^= (byte)((rNToGo == 1) ? 1 : 0);
                 j2 = 0;
                 currentState = RAND_PART_C_STATE;
                 SetupRandPartC();
@@ -1220,7 +1220,7 @@ internal partial class CBZip2InputStream : Stream
         }
     }
 
-    private void AppendBlockRun(char value, int length, int blockLimit)
+    private void AppendBlockRun(byte value, int length, int blockLimit)
     {
         var start = last + 1;
         var end = start + length;
@@ -1235,7 +1235,8 @@ internal partial class CBZip2InputStream : Stream
 
     private void GrowBlockBuffer(int required, int blockLimit)
     {
-        var capacity = Math.Max(required, Math.Max(4096, ll8.Length * 2));
+        // Start small for short members, but limit intermediate array copies for full blocks.
+        var capacity = Math.Max(required, Math.Max(4096, ll8.Length * 4));
         Array.Resize(ref ll8, Math.Min(capacity, blockLimit));
     }
 

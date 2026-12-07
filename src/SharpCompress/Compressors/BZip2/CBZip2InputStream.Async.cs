@@ -750,7 +750,7 @@ internal partial class CBZip2InputStream
                     }
                 }
                 rNToGo--;
-                z ^= (char)((rNToGo == 1) ? 1 : 0);
+                z ^= (byte)((rNToGo == 1) ? 1 : 0);
                 j2 = 0;
                 currentState = RAND_PART_C_STATE;
                 await SetupRandPartCAsync(cancellationToken).ConfigureAwait(false);
