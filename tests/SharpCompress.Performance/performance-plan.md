@@ -42,17 +42,76 @@ to any one pooling annotation. kB and MB here are decimal managed bytes.
 
 ## Future work — no implementation decision yet
 
-1. **BZip2 writer scratch.** This is the outstanding fourth proposal from
-   the historical report. The 256 KiB random ZIP write still allocated
-   ~5.35 MB at `45266c2e`. Profile `EnsureSortStructures` on HEAD first.
-   Consider reuse only if sort/MTF buffers still dominate; compare at the
-   same block size, verify a round trip and compressed size, and measure
-   retained memory as well as allocated bytes.
-2. **ZStandard I/O attribution.** File-backed TAR extraction and ZIP writing
+1. **ZStandard I/O attribution.** File-backed TAR extraction and ZIP writing
    both changed timing direction on recheck. Compare the same payload and
    codec settings against file and memory streams; count calls and bytes per
    call. Change a wrapper only if the paired measurements isolate its cost.
-3. **Secondary allocation targets.** Profile Deflate64 dynamic Huffman
+2. **Secondary allocation targets.** Profile Deflate64 dynamic Huffman
    tables only after measuring the pooled window. For sync ZIP, use a
    many-entry fixture to separate directory scan cost from payload decoding
    before proposing another header optimization.
+
+## BZip2 writer allocation follow-up
+
+[Full dotMemory captures](README.md#run-with-memory-profiling), using
+dotMemory 2025.3.5.4, bracketed warm runs of direct BZip2 streams at the
+default block size (level 9).
+Allocation stacks from .NET EventPipe identified the eager `char[]` input
+block, the two `int[]` sort buffers and the separate `short[]` move-to-front
+(MTF) buffer. The writer now grows the input block as bytes, creates the
+bucket table only when the large-block sort needs it, and reuses one sort
+buffer for MTF symbols after sorting. No buffers are added to a shared pool.
+
+Unprofiled managed allocation per operation, Release/net10.0 on macOS ARM64,
+against `31b6d2b1`. Input is loaded once and output is discarded. The runs use
+20 iterations after one warm-up, tiering disabled, in baseline/changed and
+changed/baseline order. MB and kB are decimal.
+
+| Input | Sync before → after | Async before → after |
+| --- | ---: | ---: |
+| Empty | 2.14 MB → 75 kB | 2.15 MB → 83 kB |
+| 1 KiB random | 2.17 MB → 103 kB | 2.18 MB → 112 kB |
+| 256 KiB random | 5.31 MB → 2.81 MB | 5.33 MB → 2.82 MB |
+| 1,950,000 random bytes (multiple blocks) | 13.00 MB → 8.85 MB | 13.01 MB → 8.85 MB |
+| 270,000 repeating text bytes | 5.41 MB → 3.77 MB | 5.42 MB → 3.78 MB |
+
+On the 256 KiB input, the main block and sort arrays held about
+5.21 MB → 2.62 MB of live buffer capacity per encoder, excluding array
+headers and smaller scratch. Sync and async streams produced byte-identical
+output against the baseline for all five inputs, and system `bzip2` decoded
+them back to the original bytes. Larger-input timing was similar across
+run orders; these are codec-only measurements.
+
+## BZip2 decoder block index pooling
+
+The decoder now rents the inverse-transform index (`int[]`) based on decoded
+block size. It returns the table when superseded, at the end of the stream,
+or on early disposal, including when the caller owns the source stream.
+The symbol buffer remains unchanged.
+
+Unprofiled results on the same macOS ARM64 Release/net10.0 setup. Each variant
+ran in a fresh process, in both run orders, with tiering disabled. Cold is
+the first decode or sequence. Warm is the mean of 12 sequences after two
+warm-ups. Output was discarded during measurement; SHA-256 hashes were
+checked separately against the original payloads. MB and kB are decimal.
+
+| Input | Cold sync before → after | Warm sync before → after | Warm async before → after |
+| --- | ---: | ---: | ---: |
+| 1 KiB random | 240 kB → 241 kB | 105 kB → 101 kB | 106 kB → 102 kB |
+| 256 KiB random | 1.63 MB → 1.63 MB | 1.49 MB → 445 kB | 1.49 MB → 446 kB |
+| 1,950,000 random bytes (multiple blocks) | 5.09 MB → 5.68 MB | 4.95 MB → 1.35 MB | 4.96 MB → 1.35 MB |
+| Mixed sequence: 1 KiB, 256 KiB, multi-block, 1 KiB | 6.79 MB → 7.38 MB | 6.66 MB → 2.00 MB | 6.66 MB → 2.01 MB |
+| `Zip.bzip2.zip`, all entries (Archive API) | 2.96 MB → 3.08 MB | 2.82 MB → 2.48 MB | 839 kB → 496 kB |
+
+Full dotMemory captures of the multi-block sync decode reported the same
+4.95 MB → 1.35 MB managed allocations per operation. An EventPipe trace
+sampled one 4.19 MB index allocation during warm-up and none in the following
+16 decodes; symbol buffer growth was the largest remaining allocation.
+The ZIP workload used a memory-backed archive, and extracted payload hashes
+matched before and after. No consistent throughput change was established.
+In the sync probes, the live managed heap after a forced full GC was
+4.20 MB higher for the multi-block input and 5.25 MB higher for the mixed
+sequence, compared with the unpooled decoder. That is consistent with
+retaining one rented array per exercised bucket. These short-lived probes
+do not establish long-term retention under memory pressure or concurrent
+workloads.

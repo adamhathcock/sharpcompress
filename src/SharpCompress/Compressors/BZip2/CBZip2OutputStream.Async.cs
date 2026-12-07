@@ -77,45 +77,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (last < allowableBlockSize)
         {
-            inUse[currentChar] = true;
-            for (var i = 0; i < runLength; i++)
-            {
-                mCrc.UpdateCRC((char)currentChar);
-            }
-            switch (runLength)
-            {
-                case 1:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                case 2:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                case 3:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                default:
-                    inUse[runLength - 4] = true;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)(runLength - 4);
-                    break;
-            }
+            WriteRunToBlock();
         }
         else
         {
@@ -243,6 +205,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
 
     private async ValueTask SendMTFValuesAsync(CancellationToken cancellationToken)
     {
+        var mtfValues = quadrant;
         var len = CBZip2InputStream.InitCharArray(
             BZip2Constants.N_GROUPS,
             BZip2Constants.MAX_ALPHA_SIZE
@@ -396,7 +359,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
                     cost0 = cost1 = cost2 = cost3 = cost4 = cost5 = 0;
                     for (i = gs; i <= ge; i++)
                     {
-                        var icv = szptr[i];
+                        var icv = mtfValues[i];
                         cost0 += (short)len[0][icv];
                         cost1 += (short)len[1][icv];
                         cost2 += (short)len[2][icv];
@@ -415,7 +378,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
                 {
                     for (i = gs; i <= ge; i++)
                     {
-                        var icv = szptr[i];
+                        var icv = mtfValues[i];
                         for (t = 0; t < nGroups; t++)
                         {
                             cost[t] += (short)len[t][icv];
@@ -441,7 +404,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
 
                 for (i = gs; i <= ge; i++)
                 {
-                    rfreq[bt][szptr[i]]++;
+                    rfreq[bt][mtfValues[i]]++;
                 }
 
                 gs = ge + 1;
@@ -615,8 +578,8 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
             for (i = gs; i <= ge; i++)
             {
                 await BsWAsync(
-                        len[selector[selCtr]][szptr[i]],
-                        code[selector[selCtr]][szptr[i]],
+                        len[selector[selCtr]][mtfValues[i]],
+                        code[selector[selCtr]][mtfValues[i]],
                         cancellationToken
                     )
                     .ConfigureAwait(false);

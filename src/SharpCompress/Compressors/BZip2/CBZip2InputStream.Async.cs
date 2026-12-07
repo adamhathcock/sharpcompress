@@ -1,6 +1,7 @@
 #nullable disable
 
 using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -21,6 +22,10 @@ internal partial class CBZip2InputStream
         if (streamEnd)
         {
             return -1;
+        }
+        if (isDisposed)
+        {
+            throw new ObjectDisposedException(nameof(CBZip2InputStream));
         }
         var retChar = currentChar;
         switch (currentState)
@@ -910,21 +915,35 @@ internal partial class CBZip2InputStream
         bool decompressConcatenated,
         bool leaveOpen = false,
         bool tolerateTruncatedStream = false,
+        ArrayPool<int> blockIndexPool = null,
         CancellationToken cancellationToken = default
     )
     {
         var cbZip2InputStream = new CBZip2InputStream(
             decompressConcatenated,
             leaveOpen,
-            tolerateTruncatedStream
+            tolerateTruncatedStream,
+            blockIndexPool ?? ArrayPool<int>.Shared
         );
         cbZip2InputStream.BsSetStream(zStream);
-        if (!await cbZip2InputStream.InitializeAsync(true, cancellationToken).ConfigureAwait(false))
+        try
         {
-            throw new InvalidFormatException("Not a valid BZip2 stream");
+            if (
+                !await cbZip2InputStream
+                    .InitializeAsync(true, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                throw new InvalidFormatException("Not a valid BZip2 stream");
+            }
+            await cbZip2InputStream.InitBlockAsync(cancellationToken).ConfigureAwait(false);
+            await cbZip2InputStream.SetupBlockAsync(cancellationToken).ConfigureAwait(false);
+            return cbZip2InputStream;
         }
-        await cbZip2InputStream.InitBlockAsync(cancellationToken).ConfigureAwait(false);
-        await cbZip2InputStream.SetupBlockAsync(cancellationToken).ConfigureAwait(false);
-        return cbZip2InputStream;
+        catch
+        {
+            cbZip2InputStream.ReturnBlockIndex();
+            throw;
+        }
     }
 }

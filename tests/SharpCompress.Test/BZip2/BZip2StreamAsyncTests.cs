@@ -25,20 +25,30 @@ public class BZip2StreamAsyncTests
         new Random(42).NextBytes(payload);
         using var compressed = new MemoryStream();
         using (var encoder = new CBZip2OutputStream(compressed, 9, leaveOpen: true)) { }
-        using (var encoder = new CBZip2OutputStream(compressed, 1, leaveOpen: true))
-        {
-            encoder.Write(payload, 0, payload.Length - 1024);
-        }
         using (var encoder = new CBZip2OutputStream(compressed, 9, leaveOpen: true))
         {
-            encoder.Write(payload, payload.Length - 1024, 1024);
+            encoder.Write(payload, 0, 1024);
+        }
+        using (var encoder = new CBZip2OutputStream(compressed, 1, leaveOpen: true))
+        {
+            encoder.Write(payload, 1024, payload.Length - 1024);
         }
         compressed.Position = 0;
 
+        var pool = new TrackingBlockIndexPool();
         using var decoded = new MemoryStream();
         using var decoder = useAsync
-            ? await CBZip2InputStream.CreateAsync(compressed, decompressConcatenated: true)
-            : CBZip2InputStream.Create(compressed, decompressConcatenated: true, leaveOpen: false);
+            ? await CBZip2InputStream.CreateAsync(
+                compressed,
+                decompressConcatenated: true,
+                blockIndexPool: pool
+            )
+            : CBZip2InputStream.Create(
+                compressed,
+                decompressConcatenated: true,
+                leaveOpen: false,
+                blockIndexPool: pool
+            );
         if (useAsync)
         {
             await decoder.CopyToAsync(decoded, 81920, CancellationToken.None);
@@ -49,6 +59,75 @@ public class BZip2StreamAsyncTests
         }
 
         Assert.Equal(payload, decoded.ToArray());
+        Assert.Equal(2, pool.Rented);
+        Assert.Equal(pool.Rented, pool.Returned);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task BZip2_Returns_Block_Index_On_Early_Dispose(bool useAsync, bool leaveOpen)
+    {
+        using var compressed = new MemoryStream();
+        var payload = Encoding.ASCII.GetBytes("BZip2 early disposal test");
+        using (var encoder = new CBZip2OutputStream(compressed, leaveOpen: true))
+        {
+            encoder.Write(payload, 0, payload.Length);
+        }
+        compressed.Position = 0;
+
+        var pool = new TrackingBlockIndexPool();
+        using var decoder = useAsync
+            ? await CBZip2InputStream.CreateAsync(
+                compressed,
+                decompressConcatenated: false,
+                leaveOpen: leaveOpen,
+                blockIndexPool: pool
+            )
+            : CBZip2InputStream.Create(compressed, false, leaveOpen, blockIndexPool: pool);
+        Assert.Equal(1, pool.Rented);
+        Assert.Equal(0, pool.Returned);
+
+#if STREAM_DISPOSEASYNC
+        if (useAsync)
+        {
+            await decoder.DisposeAsync();
+        }
+        else
+#endif
+        {
+            decoder.Dispose();
+        }
+        decoder.Dispose();
+
+        Assert.Equal(1, pool.Returned);
+        Assert.Equal(leaveOpen, compressed.CanRead);
+        Assert.Throws<ObjectDisposedException>(() => decoder.ReadByte());
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
+            await decoder.ReadByteAsync(CancellationToken.None)
+        );
+    }
+
+    private sealed class TrackingBlockIndexPool : ArrayPool<int>
+    {
+        public int Rented { get; private set; }
+        public int Returned { get; private set; }
+
+        public override int[] Rent(int minimumLength)
+        {
+            Rented++;
+            var buffer = new int[minimumLength + 16];
+            buffer.AsSpan().Fill(-1);
+            return buffer;
+        }
+
+        public override void Return(int[] array, bool clearArray = false)
+        {
+            Returned++;
+            array.AsSpan().Fill(-1);
+        }
     }
 
     [Fact]
@@ -72,6 +151,49 @@ public class BZip2StreamAsyncTests
         Assert.Equal(expected.ToArray(), actual.ToArray());
         Assert.InRange(actual.AsyncWrites, 2, 24);
         Assert.True(actual.LargestAsyncWrite > 1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BZip2_Encodes_Run_Across_Block_Buffer_Growth(bool useAsync)
+    {
+        var payload = new byte[17_000];
+        new Random(42).NextBytes(payload);
+        for (var i = 0; i < 4095; i++)
+        {
+            payload[i] = (byte)(i % 2);
+        }
+        // The encoded run needs five bytes when there is only one byte of room.
+        payload.AsSpan(4095, 255).Fill(byte.MaxValue);
+        payload[4350] = 0;
+
+        using var compressed = new MemoryStream();
+        var encoder = new CBZip2OutputStream(compressed, leaveOpen: true);
+        if (useAsync)
+        {
+            await using (encoder)
+            {
+                await encoder.WriteAsync(payload, 0, payload.Length, CancellationToken.None);
+            }
+        }
+        else
+        {
+            using (encoder)
+            {
+                encoder.Write(payload, 0, payload.Length);
+            }
+        }
+
+        compressed.Position = 0;
+        using var decoder = CBZip2InputStream.Create(
+            compressed,
+            decompressConcatenated: false,
+            leaveOpen: true
+        );
+        using var decoded = new MemoryStream();
+        decoder.CopyTo(decoded);
+        Assert.Equal(payload, decoded.ToArray());
     }
 
     private sealed class WriteCountingStream : MemoryStream

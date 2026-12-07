@@ -108,12 +108,41 @@ dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.c
 dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release -- --profile --type memory --output ./my-memory-snapshots
 ```
 
+To profile BZip2 directly, select compression or decompression and supply a raw
+input file or a `.bz2` member, respectively:
+
+```bash
+dotnet run --project tests/SharpCompress.Performance -c Release -- \
+  --profile --type memory --workload bzip2-compress \
+  --input tests/TestArchives/Archives/Tar.tar --output ./my-memory-snapshots
+```
+
+The app loads the input and runs one warm-up before taking the `Before` snapshot.
+Each measured iteration opens a new codec and discards its output. The command
+prints process-wide allocated bytes per operation; use `--type none` to take
+those measurements without profiler overhead.
+
+The self-attached profiler saves heap snapshots and collects sampled allocation
+data where supported. To collect **full** allocation data between `Before` and
+`After`, build in Release and launch the compiled benchmark app under the
+dotMemory command-line profiler:
+
+```bash
+dotMemory start --use-api --save-to-file=./bzip2-allocations.dmw \
+  ./tests/SharpCompress.Performance/bin/Release/net10.0/SharpCompress.Performance -- \
+  --profile --type memory --workload bzip2-compress --input tests/TestArchives/Archives/Tar.tar
+```
+
+In this mode, dotMemory controls the workspace path via `--save-to-file`.
+
 ### Profiler Options
 - `--profile`: Enable profiler mode
-- `--type cpu|memory`: Choose profiling type (default: cpu)
-- `--output <path>`: Specify snapshot output directory (default: ./profiler-snapshots)
-
-The profiler will run a sample benchmark and save snapshots that can be opened in JetBrains profiler tools for detailed analysis.
+- `--type cpu|memory|none`: Choose profiling type (default: cpu)
+- `--output <path>`: Set the self-profiler snapshot directory (default: ./profiler-snapshots)
+- `--workload rar|bzip2-compress|bzip2-decompress`: Choose the workload (default: rar)
+- `--input <path>`: Supply the input for a BZip2 workload
+- `--async`: Use the async BZip2 API (memory-backed I/O)
+- `--iterations <count>`: Set the number of measured operations (default: 100 for RAR, 10 for BZip2)
 
 ## CI Integration
 
