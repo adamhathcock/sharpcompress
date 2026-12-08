@@ -81,6 +81,40 @@ public class UnixTimeExtraFieldTests
         Assert.Equal(expected, reader.Entry.LastModifiedTime);
     }
 
+    [Fact]
+    public void Unix_Modification_Time_Before_1980_Is_Clamped_To_The_Earliest_Dos_Time()
+    {
+        // Info-ZIP writes 1980-01-01 in the DOS fields of a file older than 1980
+        // and keeps the real time in "UT". Use 1970-01-01 00:00:00 UTC there.
+        var archiveBytes = (byte[])InfoZipArchive.Clone();
+        var modified = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(modified, ModifiedSeconds);
+        var replaced = 0;
+        for (var i = 0; i + 4 <= archiveBytes.Length; i++)
+        {
+            if (archiveBytes.AsSpan(i, 4).SequenceEqual(modified))
+            {
+                archiveBytes.AsSpan(i, 4).Clear();
+                replaced++;
+            }
+        }
+        Assert.Equal(2, replaced);
+
+        var expected = new DateTime(1980, 1, 1);
+
+        using (var archive = ZipArchive.OpenArchive(new MemoryStream(archiveBytes)))
+        {
+            Assert.Equal(expected, archive.Entries.Single().LastModifiedTime);
+        }
+
+        using var reader = ZipReader.OpenReader(
+            new MemoryStream(archiveBytes),
+            ReaderOptions.ForExternalStream
+        );
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal(expected, reader.Entry.LastModifiedTime);
+    }
+
     private static UnixTimeExtraField CreateField(byte flags, params int[] seconds)
     {
         var data = new byte[1 + (4 * seconds.Length)];
