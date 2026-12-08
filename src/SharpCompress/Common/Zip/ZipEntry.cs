@@ -30,9 +30,7 @@ public class ZipEntry : Entry
         LastAccessedTime = times?.Item2;
         CreatedTime = times?.Item3;
 
-        // Keep the existing fallback order without converting Unix times through the DOS fields.
-        var modifiedTime = times?.Item1 ?? times?.Item2 ?? times?.Item3;
-        LastModifiedTime = modifiedTime?.ToLocalTime()
+        LastModifiedTime = times?.Item1?.ToLocalTime()
             ?? Utility.DosDateToDateTime(
                 filePart.Header.OriginalLastModifiedDate,
                 filePart.Header.OriginalLastModifiedTime

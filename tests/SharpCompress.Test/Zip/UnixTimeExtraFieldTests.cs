@@ -110,6 +110,32 @@ public class UnixTimeExtraFieldTests
         Assert.Equal(expected, asyncReader.Entry.LastModifiedTime);
     }
 
+    [Fact]
+    public void Missing_Unix_Modification_Time_Uses_Dos_Time()
+    {
+        // Local UT flags 0x06: access time and creation time only.
+        // The central UT field repeats the flags and has no timestamps.
+        var bytes = FromHex(
+            "504B0304140000000000A472655800000000000000000000000005000D00612E"
+                + "74787455540900068BC0E76500000000504B01021403140000000000A4726558"
+                + "000000000000000000000000050005000000000000000000800100000000612E"
+                + "7478745554010006504B0506000000000100010038000000300000000000"
+        );
+        var expected = new DateTime(2024, 3, 5, 14, 21, 8, DateTimeKind.Local);
+
+        using var archive = ZipArchive.OpenArchive(new MemoryStream(bytes));
+        Assert.Equal(expected, archive.Entries.Single().LastModifiedTime);
+
+        using var reader = ZipReader.OpenReader(
+            new MemoryStream(bytes),
+            ReaderOptions.ForExternalStream
+        );
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal(Accessed, reader.Entry.LastAccessedTime);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime, reader.Entry.CreatedTime);
+        Assert.Equal(expected, reader.Entry.LastModifiedTime);
+    }
+
     private static UnixTimeExtraField CreateField(byte flags, params int[] seconds)
     {
         var data = new byte[1 + (4 * seconds.Length)];
