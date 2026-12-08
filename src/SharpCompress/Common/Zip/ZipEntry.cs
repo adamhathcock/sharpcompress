@@ -23,18 +23,18 @@ public class ZipEntry : Entry
         }
         _filePart = filePart;
 
-        LastModifiedTime = Utility.DosDateToDateTime(
-            filePart.Header.LastModifiedDate,
-            filePart.Header.LastModifiedTime
-        );
+        var times = filePart
+            .Header.Extra.OfType<UnixTimeExtraField>()
+            .FirstOrDefault()
+            ?.UnicodeTimes;
+        LastAccessedTime = times?.Item2;
+        CreatedTime = times?.Item3;
 
-        var times =
-            filePart.Header.Extra.FirstOrDefault(header =>
-                header.GetType() == typeof(UnixTimeExtraField)
-            ) as UnixTimeExtraField;
-
-        LastAccessedTime = times?.UnicodeTimes.Item2;
-        CreatedTime = times?.UnicodeTimes.Item3;
+        LastModifiedTime = times?.Item1?.ToLocalTime()
+            ?? Utility.DosDateToDateTime(
+                filePart.Header.OriginalLastModifiedDate,
+                filePart.Header.OriginalLastModifiedTime
+            );
     }
 
     public override CompressionType CompressionType

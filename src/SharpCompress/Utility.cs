@@ -106,6 +106,9 @@ internal static partial class Utility
         return dt;
     }
 
+    private static readonly DateTime dosDateTimeMin = new(1980, 1, 1, 0, 0, 0);
+    private static readonly DateTime dosDateTimeMax = new(2107, 12, 31, 23, 59, 58);
+
     public static uint DateTimeToDosTime(this DateTime? dateTime)
     {
         if (dateTime is null)
@@ -114,6 +117,17 @@ internal static partial class Utility
         }
 
         var localDateTime = dateTime.Value.ToLocalTime();
+
+        // The 7-bit year field only covers 1980 to 2107. Clamp other times to
+        // that range instead of letting the year wrap around.
+        if (localDateTime < dosDateTimeMin)
+        {
+            localDateTime = dosDateTimeMin;
+        }
+        else if (localDateTime > dosDateTimeMax)
+        {
+            localDateTime = dosDateTimeMax;
+        }
 
         return (uint)(
             (localDateTime.Second / 2)

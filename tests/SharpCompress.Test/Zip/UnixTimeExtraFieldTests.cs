@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.Readers;
@@ -55,29 +56,83 @@ public class UnixTimeExtraFieldTests
         Assert.Null(times.Item3);
     }
 
-    [Fact]
-    public void Zip_Archive_And_Reader_Use_The_Same_Unix_Modification_Time()
+    [Theory]
+    [InlineData(ModifiedSeconds)] // Odd second, which a DOS timestamp cannot represent.
+    [InlineData(0)] // 1970-01-01 UTC, before the DOS timestamp range.
+    public async Task Zip_Archive_And_Reader_Preserve_Unix_Modification_Time(int unixSeconds)
     {
-        var local = Modified.ToLocalTime();
-        var expected = new DateTime(
-            local.Year,
-            local.Month,
-            local.Day,
-            local.Hour,
-            local.Minute,
-            local.Second / 2 * 2
-        );
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var archiveBytes = (byte[])InfoZipArchive.Clone();
+        var modified = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(modified, ModifiedSeconds);
+        var replaced = 0;
+        for (var i = 0; i + 4 <= archiveBytes.Length; i++)
+        {
+            if (archiveBytes.AsSpan(i, 4).SequenceEqual(modified))
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(archiveBytes.AsSpan(i, 4), unixSeconds);
+                replaced++;
+            }
+        }
+        Assert.Equal(2, replaced);
 
-        using (var archive = ZipArchive.OpenArchive(new MemoryStream(InfoZipArchive)))
+        var expected = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
+
+        using (var archive = ZipArchive.OpenArchive(new MemoryStream(archiveBytes)))
         {
             Assert.Equal(expected, archive.Entries.Single().LastModifiedTime);
         }
 
         using var reader = ZipReader.OpenReader(
-            new MemoryStream(InfoZipArchive),
+            new MemoryStream(archiveBytes),
             ReaderOptions.ForExternalStream
         );
         Assert.True(reader.MoveToNextEntry());
+        Assert.Equal(expected, reader.Entry.LastModifiedTime);
+
+        await using (
+            var archive = await ZipArchive.OpenAsyncArchive(
+                new MemoryStream(archiveBytes),
+                cancellationToken: cancellationToken
+            )
+        )
+        {
+            var entry = await archive.EntriesAsync.SingleAsync();
+            Assert.Equal(expected, entry.LastModifiedTime);
+        }
+
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+            new MemoryStream(archiveBytes),
+            ReaderOptions.ForExternalStream,
+            cancellationToken
+        );
+        Assert.True(await asyncReader.MoveToNextEntryAsync(cancellationToken));
+        Assert.Equal(expected, asyncReader.Entry.LastModifiedTime);
+    }
+
+    [Fact]
+    public void Missing_Unix_Modification_Time_Uses_Dos_Time()
+    {
+        // Local UT flags 0x06: access time and creation time only.
+        // The central UT field repeats the flags and has no timestamps.
+        var bytes = FromHex(
+            "504B0304140000000000A472655800000000000000000000000005000D00612E"
+                + "74787455540900068BC0E76500000000504B01021403140000000000A4726558"
+                + "000000000000000000000000050005000000000000000000800100000000612E"
+                + "7478745554010006504B0506000000000100010038000000300000000000"
+        );
+        var expected = new DateTime(2024, 3, 5, 14, 21, 8, DateTimeKind.Local);
+
+        using var archive = ZipArchive.OpenArchive(new MemoryStream(bytes));
+        Assert.Equal(expected, archive.Entries.Single().LastModifiedTime);
+
+        using var reader = ZipReader.OpenReader(
+            new MemoryStream(bytes),
+            ReaderOptions.ForExternalStream
+        );
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal(Accessed, reader.Entry.LastAccessedTime);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime, reader.Entry.CreatedTime);
         Assert.Equal(expected, reader.Entry.LastModifiedTime);
     }
 
