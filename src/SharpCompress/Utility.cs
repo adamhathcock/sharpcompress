@@ -119,7 +119,7 @@ internal static partial class Utility
         var localDateTime = dateTime.Value.ToLocalTime();
 
         // The 7-bit year field only covers 1980 to 2107. Clamp other times to
-        // that range, as Info-ZIP does, instead of letting the year wrap around.
+        // that range instead of letting the year wrap around.
         if (localDateTime < dosDateTimeMin)
         {
             localDateTime = dosDateTimeMin;

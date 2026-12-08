@@ -15,12 +15,8 @@ internal partial class DirectoryEntryHeader
         Flags = (HeaderFlags)await reader.ReadUInt16Async().ConfigureAwait(false);
         CompressionMethod = (ZipCompressionMethod)
             await reader.ReadUInt16Async().ConfigureAwait(false);
-        OriginalLastModifiedTime = LastModifiedTime = await reader
-            .ReadUInt16Async()
-            .ConfigureAwait(false);
-        OriginalLastModifiedDate = LastModifiedDate = await reader
-            .ReadUInt16Async()
-            .ConfigureAwait(false);
+        OriginalLastModifiedTime = await reader.ReadUInt16Async().ConfigureAwait(false);
+        OriginalLastModifiedDate = await reader.ReadUInt16Async().ConfigureAwait(false);
         Crc = await reader.ReadUInt32Async().ConfigureAwait(false);
         IsCrcAvailable = true;
         CompressedSize = await reader.ReadUInt32Async().ConfigureAwait(false);

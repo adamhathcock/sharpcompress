@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.Readers;
@@ -55,37 +56,12 @@ public class UnixTimeExtraFieldTests
         Assert.Null(times.Item3);
     }
 
-    [Fact]
-    public void Zip_Archive_And_Reader_Use_The_Same_Unix_Modification_Time()
+    [Theory]
+    [InlineData(ModifiedSeconds)] // Odd second, which a DOS timestamp cannot represent.
+    [InlineData(0)] // 1970-01-01 UTC, before the DOS timestamp range.
+    public async Task Zip_Archive_And_Reader_Preserve_Unix_Modification_Time(int unixSeconds)
     {
-        var local = Modified.ToLocalTime();
-        var expected = new DateTime(
-            local.Year,
-            local.Month,
-            local.Day,
-            local.Hour,
-            local.Minute,
-            local.Second / 2 * 2
-        );
-
-        using (var archive = ZipArchive.OpenArchive(new MemoryStream(InfoZipArchive)))
-        {
-            Assert.Equal(expected, archive.Entries.Single().LastModifiedTime);
-        }
-
-        using var reader = ZipReader.OpenReader(
-            new MemoryStream(InfoZipArchive),
-            ReaderOptions.ForExternalStream
-        );
-        Assert.True(reader.MoveToNextEntry());
-        Assert.Equal(expected, reader.Entry.LastModifiedTime);
-    }
-
-    [Fact]
-    public void Unix_Modification_Time_Before_1980_Is_Clamped_To_The_Earliest_Dos_Time()
-    {
-        // Info-ZIP writes 1980-01-01 in the DOS fields of a file older than 1980
-        // and keeps the real time in "UT". Use 1970-01-01 00:00:00 UTC there.
+        var cancellationToken = TestContext.Current.CancellationToken;
         var archiveBytes = (byte[])InfoZipArchive.Clone();
         var modified = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(modified, ModifiedSeconds);
@@ -94,13 +70,13 @@ public class UnixTimeExtraFieldTests
         {
             if (archiveBytes.AsSpan(i, 4).SequenceEqual(modified))
             {
-                archiveBytes.AsSpan(i, 4).Clear();
+                BinaryPrimitives.WriteInt32LittleEndian(archiveBytes.AsSpan(i, 4), unixSeconds);
                 replaced++;
             }
         }
         Assert.Equal(2, replaced);
 
-        var expected = new DateTime(1980, 1, 1);
+        var expected = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
 
         using (var archive = ZipArchive.OpenArchive(new MemoryStream(archiveBytes)))
         {
@@ -113,6 +89,25 @@ public class UnixTimeExtraFieldTests
         );
         Assert.True(reader.MoveToNextEntry());
         Assert.Equal(expected, reader.Entry.LastModifiedTime);
+
+        await using (
+            var archive = await ZipArchive.OpenAsyncArchive(
+                new MemoryStream(archiveBytes),
+                cancellationToken: cancellationToken
+            )
+        )
+        {
+            var entry = await archive.EntriesAsync.SingleAsync();
+            Assert.Equal(expected, entry.LastModifiedTime);
+        }
+
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+            new MemoryStream(archiveBytes),
+            ReaderOptions.ForExternalStream,
+            cancellationToken
+        );
+        Assert.True(await asyncReader.MoveToNextEntryAsync(cancellationToken));
+        Assert.Equal(expected, asyncReader.Entry.LastModifiedTime);
     }
 
     private static UnixTimeExtraField CreateField(byte flags, params int[] seconds)

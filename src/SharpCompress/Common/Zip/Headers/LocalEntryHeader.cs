@@ -13,8 +13,8 @@ internal partial class LocalEntryHeader : ZipFileEntry
         Version = reader.ReadUInt16();
         Flags = (HeaderFlags)reader.ReadUInt16();
         CompressionMethod = (ZipCompressionMethod)reader.ReadUInt16();
-        OriginalLastModifiedTime = LastModifiedTime = reader.ReadUInt16();
-        OriginalLastModifiedDate = LastModifiedDate = reader.ReadUInt16();
+        OriginalLastModifiedTime = reader.ReadUInt16();
+        OriginalLastModifiedDate = reader.ReadUInt16();
         Crc = reader.ReadUInt32();
         IsCrcAvailable = !Flags.HasFlag(HeaderFlags.UsePostDataDescriptor);
         CompressedSize = reader.ReadUInt32();
@@ -78,36 +78,6 @@ internal partial class LocalEntryHeader : ZipFileEntry
             if (UncompressedSize == uint.MaxValue)
             {
                 UncompressedSize = zip64ExtraData.UncompressedSize;
-            }
-        }
-
-        var unixTimeExtra = Extra.FirstOrDefault(u => u.Type == ExtraDataType.UnixTimeExtraField);
-
-        if (unixTimeExtra is not null)
-        {
-            // Tuple order is last modified time, last access time, and creation time.
-            var unixTimeTuple = ((UnixTimeExtraField)unixTimeExtra).UnicodeTimes;
-
-            if (unixTimeTuple.Item1.HasValue)
-            {
-                var dosTime = Utility.DateTimeToDosTime(unixTimeTuple.Item1.Value);
-
-                LastModifiedDate = (ushort)(dosTime >> 16);
-                LastModifiedTime = (ushort)(dosTime & 0x0FFFF);
-            }
-            else if (unixTimeTuple.Item2.HasValue)
-            {
-                var dosTime = Utility.DateTimeToDosTime(unixTimeTuple.Item2.Value);
-
-                LastModifiedDate = (ushort)(dosTime >> 16);
-                LastModifiedTime = (ushort)(dosTime & 0x0FFFF);
-            }
-            else if (unixTimeTuple.Item3.HasValue)
-            {
-                var dosTime = Utility.DateTimeToDosTime(unixTimeTuple.Item3.Value);
-
-                LastModifiedDate = (ushort)(dosTime >> 16);
-                LastModifiedTime = (ushort)(dosTime & 0x0FFFF);
             }
         }
     }
