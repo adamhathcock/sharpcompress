@@ -40,17 +40,15 @@ public class RarReaderEntry : RarEntry
     /// The File's 32 bit CRC Hash
     /// </summary>
     /// <remarks>
-    /// For a file split across volumes, only the header in the last volume holds the CRC of the
-    /// whole file; the earlier headers hold the CRC of the packed data in their own volume.
-    /// A reader from <c>RarArchive.ExtractAllEntries()</c> reports the CRC of the whole file from
-    /// the start, because the archive has already read every volume. A reader opened on the
-    /// volume streams reaches the last header while it reads the entry's data, so for a split
-    /// file this is the CRC of the whole file once the entry has been extracted or skipped.
-    /// Before that it is the value from the first part's header.
+    /// For a file split across volumes, the whole-file CRC, when present, is stored in the last
+    /// volume. A reader from <c>RarArchive.ExtractAllEntries()</c> can report it immediately. A
+    /// reader opened on the volume streams can report it once the entry has been extracted or
+    /// skipped. Before then, or if the last header has no checksum, the reader uses the first
+    /// part's header.
     /// </remarks>
     public override long Crc =>
-        LastPartFileHeader is not null
-            ? BitConverter.ToUInt32(LastPartFileHeader.FileCrc.NotNull(), 0)
+        LastPartFileHeader?.FileCrc is { } crc
+            ? BitConverter.ToUInt32(crc, 0)
             : SplitFileCrc ?? base.Crc;
 
     /// <summary>

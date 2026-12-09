@@ -107,15 +107,15 @@ public partial class RarArchive
         return (RarReader)RarReader.OpenReader(stream, ReaderOptions);
     }
 
-    // Only the last part's header holds the CRC of a split file. The entries have already read
-    // it, so the reader can report it before it reaches that part.
+    // Only the last part's header can hold the whole-file CRC. Keep an item in the queue even
+    // when the checksum is absent so the following split files stay in archive order.
     private static Queue<(string? Key, long? Crc)> GetSplitFileCrcs(
         IEnumerable<RarArchiveEntry> entries
     ) =>
         new(
             entries
                 .Where(entry => entry.IsSplitAfter && !entry.FileHeader.IsSplitBefore)
-                .Select(entry => (entry.Key, entry.IsComplete ? entry.Crc : (long?)null))
+                .Select(entry => (entry.Key, entry.WholeFileCrc))
         );
 
     public override bool IsSolid => Volumes.First().IsSolidArchive;
