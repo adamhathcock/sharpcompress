@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -313,6 +314,57 @@ public class RarArchiveAsyncTests : ArchiveTests
             ],
             true
         );
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async ValueTask Rar5_MultiSolid_ExtractAllEntries_Crc_Matches_Entries_Async(bool extract)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var archive = await RarArchive.OpenAsyncArchive(
+            Enumerable
+                .Range(1, 6)
+                .Select(i => new FileInfo(
+                    Path.Combine(TEST_ARCHIVES_PATH, $"Rar.multi.solid.part{i:00}.rar")
+                ))
+                .ToArray(),
+            cancellationToken: cancellationToken
+        );
+        var expected = new List<(string?, long)>();
+        var hasSplitEntry = false;
+        await foreach (var entry in archive.EntriesAsync.WithCancellation(cancellationToken))
+        {
+            hasSplitEntry |= entry.IsSplitAfter;
+            if (!entry.IsDirectory)
+            {
+                expected.Add((entry.Key, entry.Crc));
+            }
+        }
+        Assert.True(hasSplitEntry);
+
+        // The archive has already read every volume, so the CRC is right before extraction too.
+        var beforeExtraction = new List<(string?, long)>();
+        var entries = new List<IEntry>();
+        await using (var reader = await archive.ExtractAllEntriesAsync())
+        {
+            while (await reader.MoveToNextEntryAsync(cancellationToken))
+            {
+                var entry = reader.Entry;
+                if (!entry.IsDirectory)
+                {
+                    beforeExtraction.Add((entry.Key, entry.Crc));
+                    entries.Add(entry);
+                    if (extract)
+                    {
+                        await reader.WriteEntryToAsync(Stream.Null, cancellationToken);
+                    }
+                }
+            }
+        }
+
+        Assert.Equal(expected, beforeExtraction);
+        Assert.Equal(expected, entries.Select(entry => (entry.Key, entry.Crc)).ToList());
+    }
 
     [Fact]
     public async ValueTask RarNoneArchiveFileRead_Async() =>

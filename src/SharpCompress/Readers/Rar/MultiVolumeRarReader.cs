@@ -52,6 +52,7 @@ internal partial class MultiVolumeRarReader : RarReader
     private class MultiVolumeStreamEnumerator : IEnumerable<FilePart>, IEnumerator<FilePart>
     {
         private readonly MultiVolumeRarReader reader;
+        private readonly RarReaderEntry entry;
         private readonly IEnumerator<Stream> nextReadableStreams;
         private Stream? tempStream;
         private bool isFirst = true;
@@ -63,6 +64,7 @@ internal partial class MultiVolumeRarReader : RarReader
         )
         {
             reader = r;
+            entry = r.Entry;
             this.nextReadableStreams = nextReadableStreams;
             this.tempStream = tempStream;
         }
@@ -107,6 +109,12 @@ internal partial class MultiVolumeRarReader : RarReader
             }
 
             Current = reader.Entry.Parts.First();
+            if (!reader.Entry.IsSplitAfter)
+            {
+                // Only the last part's header holds the CRC of the whole file. reader.Entry now
+                // points at that part, so hand its header to the entry the caller already has.
+                entry.LastPartFileHeader = reader.Entry.FileHeader;
+            }
             return true;
         }
 

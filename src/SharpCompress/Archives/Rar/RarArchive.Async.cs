@@ -37,7 +37,11 @@ public partial class RarArchive
                 })
                 .ToListAsync()
                 .ConfigureAwait(false);
-            return (RarReader)RarReader.OpenReader(streams, ReaderOptions);
+            var reader = (RarReader)RarReader.OpenReader(streams, ReaderOptions);
+            reader.SplitFileCrcs = GetSplitFileCrcs(
+                await EntriesAsync.ToListAsync().ConfigureAwait(false)
+            );
+            return reader;
         }
 
         var stream = (await VolumesAsync.FirstAsync().ConfigureAwait(false)).Stream;
