@@ -1,4 +1,5 @@
 using System;
+using System.Security.Cryptography;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.Compressors.Deflate;
 
@@ -32,14 +33,14 @@ internal class PkwareTraditionalEncryptionData
     )
     {
         var encryptor = new PkwareTraditionalEncryptionData(password, header.ArchiveEncoding);
-        var plainTextHeader = encryptor.Decrypt(encryptionHeader, encryptionHeader.Length);
-        if (plainTextHeader[11] != (byte)((header.Crc >> 24) & 0xff))
+        encryptor.Decrypt(encryptionHeader);
+        if (encryptionHeader[11] != (byte)((header.Crc >> 24) & 0xff))
         {
             if (!FlagUtility.HasFlag(header.Flags, HeaderFlags.UsePostDataDescriptor))
             {
                 throw new CryptographicException("The password did not match.");
             }
-            if (plainTextHeader[11] != (byte)((header.OriginalLastModifiedTime >> 8) & 0xff))
+            if (encryptionHeader[11] != (byte)((header.OriginalLastModifiedTime >> 8) & 0xff))
             {
                 throw new CryptographicException("The password did not match.");
             }
@@ -47,52 +48,47 @@ internal class PkwareTraditionalEncryptionData
         return encryptor;
     }
 
-    public byte[] Decrypt(byte[] cipherText, int length)
+    internal static PkwareTraditionalEncryptionData ForWrite(
+        string password,
+        IArchiveEncoding archiveEncoding,
+        uint dosTime,
+        out byte[] header
+    )
     {
-        if (length > cipherText.Length)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(length),
-                "Bad length during Decryption: the length parameter must be smaller than or equal to the size of the destination array."
-            );
-        }
-
-        var plainText = new byte[length];
-        for (var i = 0; i < length; i++)
-        {
-            var c = (byte)(cipherText[i] ^ MagicByte);
-            UpdateKeys(c);
-            plainText[i] = c;
-        }
-        return plainText;
+        var encryptor = new PkwareTraditionalEncryptionData(password, archiveEncoding);
+        header = new byte[12];
+        using var random = RandomNumberGenerator.Create();
+        random.GetBytes(header);
+        // With a data descriptor, the verifier is the high byte of the DOS time.
+        header[11] = (byte)(dosTime >> 8);
+        encryptor.Encrypt(header, header);
+        return encryptor;
     }
 
-    public byte[] Encrypt(byte[] plainText, int length)
+    internal void Decrypt(Span<byte> data)
     {
-        ThrowHelper.ThrowIfNull(plainText);
-
-        if (length > plainText.Length)
+        for (var i = 0; i < data.Length; i++)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(length),
-                "Bad length during Encryption: The length parameter must be smaller than or equal to the size of the destination array."
-            );
+            var c = (byte)(data[i] ^ MagicByte);
+            UpdateKeys(c);
+            data[i] = c;
         }
+    }
 
-        var cipherText = new byte[length];
-        for (var i = 0; i < length; i++)
+    internal void Encrypt(ReadOnlySpan<byte> plainText, Span<byte> cipherText)
+    {
+        for (var i = 0; i < plainText.Length; i++)
         {
             var c = plainText[i];
-            cipherText[i] = (byte)(plainText[i] ^ MagicByte);
+            cipherText[i] = (byte)(c ^ MagicByte);
             UpdateKeys(c);
         }
-        return cipherText;
     }
 
     private void Initialize(string password)
     {
         var p = StringToByteArray(password);
-        for (var i = 0; i < password.Length; i++)
+        for (var i = 0; i < p.Length; i++)
         {
             UpdateKeys(p[i]);
         }

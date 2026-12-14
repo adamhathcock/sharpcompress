@@ -119,6 +119,7 @@ public partial class ZipWriter
         {
             Comment = options.EntryComment,
             ModificationTime = options.ModificationDateTime,
+            EncryptionType = encryptionType,
         };
 
         var useZip64 = isZip64;
@@ -129,8 +130,6 @@ public partial class ZipWriter
 
         var headersize = (uint)
             await WriteHeaderAsync(
-                    entryPath,
-                    options,
                     entry,
                     useZip64,
                     usesDataDescriptor: !OutputStream.NotNull().CanSeek,
@@ -151,8 +150,6 @@ public partial class ZipWriter
     }
 
     private async ValueTask<int> WriteHeaderAsync(
-        string filename,
-        ZipWriterEntryOptions zipWriterEntryOptions,
         ZipCentralDirectoryEntry entry,
         bool useZip64,
         bool usesDataDescriptor,
@@ -163,15 +160,7 @@ public partial class ZipWriter
         // This avoids any synchronous writes to the potentially async-only output stream.
         using var ms = new PooledMemoryStream();
         var outputStream = OutputStream.NotNull();
-        var result = WriteHeader(
-            ms,
-            filename,
-            zipWriterEntryOptions,
-            entry,
-            useZip64,
-            outputStream.CanSeek,
-            usesDataDescriptor
-        );
+        var result = WriteHeader(ms, entry, useZip64, usesDataDescriptor);
         ms.Position = 0;
         await ms.CopyToAsync(outputStream, 81920, cancellationToken).ConfigureAwait(false);
         return result;
@@ -239,14 +228,7 @@ public partial class ZipWriter
         }
 
         var headersize = (uint)
-            await WriteHeaderAsync(
-                    directoryPath,
-                    options,
-                    entry,
-                    useZip64,
-                    usesDataDescriptor: false,
-                    cancellationToken
-                )
+            await WriteHeaderAsync(entry, useZip64, usesDataDescriptor: false, cancellationToken)
                 .ConfigureAwait(false);
         streamPosition += headersize;
         entries.Add(entry);

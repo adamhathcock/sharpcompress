@@ -36,6 +36,71 @@ internal class ZipCentralDirectoryEntry
     internal ulong HeaderOffset { get; }
     internal bool UsesDataDescriptor { get; set; }
     internal bool UsesZip64 { get; set; }
+    internal ZipEncryptionType EncryptionType { get; set; }
+    internal WinzipAesKeySize? AesKeySize =>
+        EncryptionType switch
+        {
+            ZipEncryptionType.Aes128 => WinzipAesKeySize.KeySize128,
+            ZipEncryptionType.Aes256 => WinzipAesKeySize.KeySize256,
+            _ => null,
+        };
+    internal ZipCompressionMethod HeaderMethod =>
+        AesKeySize.HasValue ? ZipCompressionMethod.WinzipAes : compression;
+    internal int AesExtraLength => AesKeySize.HasValue ? 11 : 0;
+
+    internal byte[] EncodeFilename() => archiveEncoding.Encode(fileName);
+
+    // Both headers must advertise the same encryption, encoding and descriptor flags.
+    internal HeaderFlags Flags
+    {
+        get
+        {
+            var flags =
+                archiveEncoding.GetEncoding().CodePage == Encoding.UTF8.CodePage
+                    ? HeaderFlags.Efs
+                    : HeaderFlags.None;
+            if (EncryptionType != ZipEncryptionType.None)
+            {
+                flags |= HeaderFlags.Encrypted;
+            }
+            if (UsesDataDescriptor)
+            {
+                flags |= HeaderFlags.UsePostDataDescriptor;
+                if (compression == ZipCompressionMethod.LZMA)
+                {
+                    flags |= HeaderFlags.Bit1; // EOS marker
+                }
+            }
+            return flags;
+        }
+    }
+
+    internal byte VersionNeeded =>
+        compression switch
+        {
+            not (ZipCompressionMethod.None or ZipCompressionMethod.Deflate) => 63,
+            _ when AesKeySize.HasValue => 51,
+            _ when UsesZip64 || HeaderOffset >= uint.MaxValue => 45,
+            _ => 20,
+        };
+
+    internal void WriteAesExtra(Stream stream)
+    {
+        if (AesKeySize is not { } keySize)
+        {
+            return;
+        }
+
+        Span<byte> extra = stackalloc byte[11];
+        BinaryPrimitives.WriteUInt16LittleEndian(extra, (ushort)ExtraDataType.WinZipAes);
+        BinaryPrimitives.WriteUInt16LittleEndian(extra.Slice(2), 7);
+        BinaryPrimitives.WriteUInt16LittleEndian(extra.Slice(4), 2); // AE-2
+        extra[6] = (byte)'A';
+        extra[7] = (byte)'E';
+        extra[8] = (byte)keySize;
+        BinaryPrimitives.WriteUInt16LittleEndian(extra.Slice(9), (ushort)compression);
+        stream.Write(extra);
+    }
 
     internal byte[] CreateDataDescriptor()
     {
@@ -65,7 +130,7 @@ internal class ZipCentralDirectoryEntry
 
     internal uint Write(Stream outputStream)
     {
-        var encodedFilename = archiveEncoding.Encode(fileName);
+        var encodedFilename = EncodeFilename();
         var encodedComment = archiveEncoding.Encode(Comment ?? string.Empty);
 
         var zip64_stream =
@@ -73,50 +138,15 @@ internal class ZipCentralDirectoryEntry
             || Compressed >= uint.MaxValue
             || Decompressed >= uint.MaxValue;
         var zip64 = zip64_stream || HeaderOffset >= uint.MaxValue;
-        var usedCompression = compression;
+        var usedCompression = HeaderMethod;
 
         var compressedvalue = zip64 ? uint.MaxValue : (uint)Compressed;
         var decompressedvalue = zip64 ? uint.MaxValue : (uint)Decompressed;
         var headeroffsetvalue = zip64 ? uint.MaxValue : (uint)HeaderOffset;
         // The disk number stays zero, so it must not appear in the ZIP64 extra field.
-        var extralength = zip64 ? (2 + 2 + 8 + 8 + 8) : 0;
-
-        // Determine version needed to extract:
-        // - Version 63 for LZMA, PPMd, BZip2, ZStandard (advanced compression methods)
-        // - Version 45 for Zip64 extensions (when enabled or actual sizes require it)
-        // - Version 20 for standard Deflate/None compression
-        byte version;
-        if (
-            compression == ZipCompressionMethod.LZMA
-            || compression == ZipCompressionMethod.PPMd
-            || compression == ZipCompressionMethod.BZip2
-            || compression == ZipCompressionMethod.ZStandard
-        )
-        {
-            version = 63;
-        }
-        else if (zip64 || UsesZip64)
-        {
-            version = 45;
-        }
-        else
-        {
-            version = 20;
-        }
-
-        var flags =
-            archiveEncoding.GetEncoding().CodePage == Encoding.UTF8.CodePage
-                ? HeaderFlags.Efs
-                : HeaderFlags.None;
-        if (UsesDataDescriptor)
-        {
-            flags |= HeaderFlags.UsePostDataDescriptor;
-
-            if (usedCompression == ZipCompressionMethod.LZMA)
-            {
-                flags |= HeaderFlags.Bit1; // eos marker
-            }
-        }
+        var zip64Length = zip64 ? (2 + 2 + 8 + 8 + 8) : 0;
+        var extralength = zip64Length + AesExtraLength;
+        var version = VersionNeeded;
 
         // Support for zero byte files
         if (Decompressed == 0 && Compressed == 0)
@@ -128,7 +158,7 @@ internal class ZipCentralDirectoryEntry
         //constant sig, then version made by, then version to extract
         outputStream.Write(intBuf);
 
-        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)flags);
+        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)Flags);
         outputStream.Write(intBuf.Slice(0, 2));
         BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)usedCompression);
         outputStream.Write(intBuf.Slice(0, 2)); // zipping method
@@ -181,7 +211,7 @@ internal class ZipCentralDirectoryEntry
         {
             BinaryPrimitives.WriteUInt16LittleEndian(intBuf, 0x0001);
             outputStream.Write(intBuf.Slice(0, 2));
-            BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)(extralength - 4));
+            BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)(zip64Length - 4));
             outputStream.Write(intBuf.Slice(0, 2));
 
             BinaryPrimitives.WriteUInt64LittleEndian(intBuf, Decompressed);
@@ -192,6 +222,7 @@ internal class ZipCentralDirectoryEntry
             outputStream.Write(intBuf);
         }
 
+        WriteAesExtra(outputStream);
         outputStream.Write(encodedComment, 0, encodedComment.Length);
 
         return (uint)(
