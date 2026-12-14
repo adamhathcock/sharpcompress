@@ -38,9 +38,30 @@ public class RarTimestampTests : TestBase
         await CheckModificationTimes(
             "Rar5.comment.rar",
             useAsync,
-            new DateTime(2002, 5, 19, 12, 43, 42, DateTimeKind.Utc).AddTicks(3_278_080),
-            new DateTime(2011, 7, 5, 21, 0, 17, DateTimeKind.Utc).AddTicks(884_179)
+            new DateTime(2002, 5, 19, 4, 43, 42, DateTimeKind.Local).AddTicks(3_278_080),
+            new DateTime(2011, 7, 5, 13, 0, 17, DateTimeKind.Local).AddTicks(884_179)
         );
+    }
+
+    [Fact]
+    public void Rar4_Invalid_Dos_Time_Does_Not_Shift_The_Creation_Time()
+    {
+        // The first header's three fraction bytes precede a new creation time.
+        var data = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Rar.none.rar"));
+        const int start = 20;
+        Array.Clear(data, start + 20, 4);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(start + 5), 53);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(64), 0xB800);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(69), 0x58779997);
+        BinaryPrimitives.WriteUInt16LittleEndian(
+            data.AsSpan(start),
+            (ushort)~RarCRC.CheckCrc(uint.MaxValue, data, start + 2, 51)
+        );
+        using var reader = ReaderFactory.OpenReader(new MemoryStream(data));
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Null(reader.Entry.LastModifiedTime);
+        Assert.Equal(new DateTime(2024, 3, 23, 19, 12, 46), reader.Entry.CreatedTime);
+        Assert.Equal(DateTimeKind.Local, reader.Entry.CreatedTime?.Kind);
     }
 
     [Theory]

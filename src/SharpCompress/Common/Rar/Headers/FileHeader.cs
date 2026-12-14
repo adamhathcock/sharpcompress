@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common.Rar;
 using SharpCompress.IO;
-using SharpCompress.Services;
 using size_t = System.UInt32;
 
 namespace SharpCompress.Common.Rar.Headers;
@@ -212,7 +211,7 @@ internal partial class FileHeader : RarHeader
             {
                 var fileTime = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(offset));
                 offset += 8;
-                return LibraryDefaults.Time.ToLocalTime(DateTime.FromFileTimeUtc(fileTime));
+                return DateTime.FromFileTimeUtc(fileTime);
             }
 
             var seconds = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
@@ -255,7 +254,7 @@ internal partial class FileHeader : RarHeader
 
         FileCrc = reader.ReadBytes(4);
 
-        FileLastModifiedTime = Utility.DosDateToDateTime(reader.ReadUInt32());
+        FileLastModifiedTime = ReadDosTime(reader.ReadUInt32());
 
         CompressionAlgorithm = reader.ReadByte();
         CompressionMethod = (byte)(reader.ReadByte() - 0x30);
@@ -353,15 +352,13 @@ internal partial class FileHeader : RarHeader
             if (RemainingHeaderBytes(reader) >= 2)
             {
                 var extendedFlags = reader.ReadUInt16();
-                if (FileLastModifiedTime is not null)
-                {
-                    FileLastModifiedTime = ProcessExtendedTimeV4(
-                        extendedFlags,
-                        FileLastModifiedTime,
-                        reader,
-                        0
-                    );
-                }
+                // Consume any fraction even when the base DOS timestamp is invalid.
+                FileLastModifiedTime = ProcessExtendedTimeV4(
+                    extendedFlags,
+                    FileLastModifiedTime,
+                    reader,
+                    0
+                );
 
                 FileCreatedTime = ProcessExtendedTimeV4(extendedFlags, null, reader, 1);
                 FileLastAccessedTime = ProcessExtendedTimeV4(extendedFlags, null, reader, 2);
@@ -375,6 +372,12 @@ internal partial class FileHeader : RarHeader
         long l = x;
         l <<= 32;
         return l + y;
+    }
+
+    private static DateTime? ReadDosTime(uint value)
+    {
+        var time = Utility.DosDateToDateTime(value, useFallback: false);
+        return time == DateTime.MinValue ? null : time;
     }
 
     private static DateTime? ProcessExtendedTimeV4(
@@ -392,7 +395,7 @@ internal partial class FileHeader : RarHeader
         if (i != 0)
         {
             var dosTime = reader.ReadUInt32();
-            time = Utility.DosDateToDateTime(dosTime);
+            time = ReadDosTime(dosTime);
         }
         uint ticks = 0;
         var count = (int)rmode & 3;

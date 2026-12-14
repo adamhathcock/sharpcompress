@@ -208,7 +208,7 @@ internal partial class FileHeader
 
         FileCrc = await reader.ReadBytesAsync(4, cancellationToken).ConfigureAwait(false);
 
-        FileLastModifiedTime = Utility.DosDateToDateTime(
+        FileLastModifiedTime = ReadDosTime(
             await reader.ReadUInt32Async(cancellationToken).ConfigureAwait(false)
         );
 
@@ -322,17 +322,14 @@ internal partial class FileHeader
                 var extendedFlags = await reader
                     .ReadUInt16Async(cancellationToken)
                     .ConfigureAwait(false);
-                if (FileLastModifiedTime is not null)
-                {
-                    FileLastModifiedTime = await ProcessExtendedTimeV4Async(
-                            extendedFlags,
-                            FileLastModifiedTime,
-                            reader,
-                            0,
-                            cancellationToken
-                        )
-                        .ConfigureAwait(false);
-                }
+                FileLastModifiedTime = await ProcessExtendedTimeV4Async(
+                        extendedFlags,
+                        FileLastModifiedTime,
+                        reader,
+                        0,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
 
                 FileCreatedTime = await ProcessExtendedTimeV4Async(
                         extendedFlags,
@@ -378,7 +375,7 @@ internal partial class FileHeader
         if (i != 0)
         {
             var dosTime = await reader.ReadUInt32Async(cancellationToken).ConfigureAwait(false);
-            time = Utility.DosDateToDateTime(dosTime);
+            time = ReadDosTime(dosTime);
         }
         uint ticks = 0;
         var count = (int)rmode & 3;
