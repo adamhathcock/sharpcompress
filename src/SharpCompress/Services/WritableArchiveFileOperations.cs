@@ -32,7 +32,7 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
                     stream,
                     true,
                     stream.Length,
-                    fileInfo.LastWriteTime
+                    LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc)
                 );
             }
         }
@@ -60,7 +60,7 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
                         stream,
                         true,
                         stream.Length,
-                        fileInfo.LastWriteTime,
+                        LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc),
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -75,7 +75,13 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
             throw new ArgumentException("FileInfo does not exist.");
         }
         var stream = fileInfo.OpenRead();
-        return writableArchive.AddEntry(key, stream, true, stream.Length, fileInfo.LastWriteTime);
+        return writableArchive.AddEntry(
+            key,
+            stream,
+            true,
+            stream.Length,
+            LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc)
+        );
     }
 
     public ValueTask<IArchiveEntry> AddEntryAsync(
@@ -95,7 +101,7 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
             stream,
             true,
             stream.Length,
-            fileInfo.LastWriteTime,
+            LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc),
             cancellationToken
         );
     }

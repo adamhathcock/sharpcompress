@@ -1,17 +1,84 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using SharpCompress.Archives;
+using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
 using SharpCompress.Services;
 using SharpCompress.Writers;
+using SharpCompress.Writers.Tar;
 using Xunit;
 
 namespace SharpCompress.Test;
 
-public class ArchiveTimeZoneTests
+public class ArchiveTimeZoneTests : TestBase
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task File_Modification_Time_Survives_Changing_Zones(bool useArchive, bool useAsync)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new FileInfo(GetScratchPath("source.txt"));
+        File.WriteAllText(source.FullName, "contents");
+        var modified = TestTime.Instant.AddDays(-1);
+        source.LastWriteTimeUtc = modified.UtcDateTime;
+        using var output = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true);
+        using (TestTime.Freeze(330))
+        {
+            if (useArchive && useAsync)
+            {
+                await using var archive = await TarArchive.CreateAsyncArchive();
+                await archive.AddEntryAsync(source.Name, source);
+                await archive.SaveToAsync(output, options, token);
+            }
+            else if (useArchive)
+            {
+                using var archive = TarArchive.CreateArchive();
+                archive.AddEntry(source.Name, source);
+                archive.SaveTo(output, options);
+            }
+            else if (useAsync)
+            {
+                await using var writer = new TarWriter(output, options);
+                await writer.WriteAsync(source.Name, source, token);
+            }
+            else
+            {
+                using var writer = new TarWriter(output, options);
+                writer.Write(source.Name, source);
+            }
+        }
+
+        using var scope = TestTime.Freeze(-480);
+        var destination = GetScratch2Path(source.Name);
+        var expectedLocal = TestTime.LocalAt(-480, modified.ToUnixTimeSeconds());
+        output.Position = 0;
+        if (useAsync)
+        {
+            await using var archive = await TarArchive.OpenAsyncArchive(
+                output,
+                cancellationToken: token
+            );
+            var entry = await archive.EntriesAsync.SingleAsync();
+            Assert.Equal(expectedLocal, entry.LastModifiedTime);
+            await entry.WriteToFileAsync(destination, cancellationToken: token);
+        }
+        else
+        {
+            using var archive = TarArchive.OpenArchive(output);
+            var entry = Assert.Single(archive.Entries);
+            Assert.Equal(expectedLocal, entry.LastModifiedTime);
+            entry.WriteToFile(destination);
+        }
+        Assert.Equal(modified.UtcDateTime, File.GetLastWriteTimeUtc(destination));
+    }
+
     [Theory]
     [InlineData(ArchiveType.Tar, CompressionType.None)]
     [InlineData(ArchiveType.SevenZip, CompressionType.LZMA)]

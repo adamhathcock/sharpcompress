@@ -187,7 +187,8 @@ and are isolated from parallel tests.
 
 The fake clock does not change the host time zone. Use `LibraryDefaults.Time.ToLocalTime(value)`
 and `LibraryDefaults.Time.ToUniversalTime(value)` for format conversions; calling those methods
-on `DateTime` directly uses the host instead. File system metadata still uses the OS clock.
+on `DateTime` directly uses the host instead. Read and write file system metadata via the UTC
+properties on `FileInfo` so the host does not apply a second time zone conversion.
 
 ### 1. Factory Pattern
 
