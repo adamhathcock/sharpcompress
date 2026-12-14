@@ -177,7 +177,9 @@ Compression providers still come from each operation's existing reader/writer op
 Use `LibraryDefaults.Time` for the current time and archive time zone conversions. It defaults
 to `TimeProvider.System` (provided by `Microsoft.Bcl.TimeProvider` before .NET 8). Use
 `GetUtcNow().UtcDateTime` for UTC defaults and `GetLocalDateTime()` for local defaults.
-Keep each format's handling of missing and `DateTimeKind.Unspecified` values explicit.
+Decode Unix time and FILETIME as UTC instants, and DOS time as a local wall
+clock. Expose local entry timestamps or `null`. Treat `DateTimeKind.Unspecified`
+writer inputs as local wall time. See [Archive timestamps](TIMESTAMPS.md).
 
 For tests that need a sample timestamp, use `TestTime.Utc` or `TestTime.Local`.
 For clock-dependent tests, `using var scope = TestTime.Freeze(330);` fixes the current instant at Unix second

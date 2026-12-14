@@ -46,6 +46,13 @@ Default behavior in factory APIs:
 
 If using Compression Stream classes directly and you don't want the wrapped stream to be closed.  Use the `NonDisposingStream` as a wrapper to prevent the stream being disposed.  The change in 0.21 simplified a lot even though the usage is a bit more convoluted.
 
+## Entry timestamps
+
+Read entry times as nullable local `DateTime` values. When writing a known
+instant, pass a UTC `DateTime` such as `fileInfo.LastWriteTimeUtc`. Writers
+interpret `DateTimeKind.Unspecified` as local wall time. See the
+[timestamp grid](TIMESTAMPS.md) for format limits and defaults.
+
 ## Samples
 
 Also, look over the tests for more thorough [examples](https://github.com/adamhathcock/sharpcompress/tree/master/tests/SharpCompress.Test)
