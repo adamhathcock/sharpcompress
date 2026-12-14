@@ -8,6 +8,7 @@ using SharpCompress.Compressors.Xz;
 using SharpCompress.Readers;
 using SharpCompress.Readers.Zip;
 using Xunit;
+using static SharpCompress.Test.Zip.ZipExtraFieldFixture;
 
 namespace SharpCompress.Test.Zip;
 
@@ -82,8 +83,11 @@ public class UnicodePathExtraFieldTests
         name.CopyTo(data, 5);
         return ExtraField(0x7075, data);
     }
+}
 
-    private static byte[] ExtraField(ushort id, byte[] data)
+internal static class ZipExtraFieldFixture
+{
+    internal static byte[] ExtraField(ushort id, byte[] data)
     {
         var field = new byte[4 + data.Length];
         BinaryPrimitives.WriteUInt16LittleEndian(field.AsSpan(0), id);
@@ -94,7 +98,7 @@ public class UnicodePathExtraFieldTests
 
     // A single stored entry with the same name and extra field in the local
     // header and the central directory.
-    private static byte[] CreateZip(string headerName, byte[] extra)
+    internal static byte[] CreateZip(string headerName, byte[] extra)
     {
         var name = Encoding.ASCII.GetBytes(headerName);
         var content = Encoding.ASCII.GetBytes("hi");

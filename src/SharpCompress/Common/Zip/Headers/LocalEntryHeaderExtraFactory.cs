@@ -15,6 +15,7 @@ internal enum ExtraDataType : ushort
     // -Info-ZIP Unicode Path Extra Field
     UnicodePathExtraField = 0x7075,
     Zip64ExtendedInformationExtraField = 0x0001,
+    NtfsExtraField = 0x000A,
     UnixTimeExtraField = 0x5455,
 }
 
@@ -162,6 +163,46 @@ internal sealed class Zip64ExtendedInformationExtraField : ExtraData
     public uint VolumeNumber { get; private set; }
 }
 
+internal sealed class NtfsExtraField : ExtraData
+{
+    internal DateTime? ModifiedUtc { get; }
+    internal DateTime? AccessedUtc { get; }
+    internal DateTime? CreatedUtc { get; }
+
+    internal NtfsExtraField(ExtraDataType type, ushort length, byte[] dataBytes)
+        : base(type, length, dataBytes)
+    {
+        // APPNOTE 4.5.5: four reserved bytes, then tagged, length-delimited attributes.
+        for (var offset = 4; offset + 4 <= dataBytes.Length; )
+        {
+            var tag = BinaryPrimitives.ReadUInt16LittleEndian(dataBytes.AsSpan(offset));
+            var size = BinaryPrimitives.ReadUInt16LittleEndian(dataBytes.AsSpan(offset + 2));
+            offset += 4;
+            if (size > dataBytes.Length - offset)
+            {
+                break;
+            }
+            if (tag == 1 && size == 24)
+            {
+                ModifiedUtc = ReadTime(dataBytes.AsSpan(offset));
+                AccessedUtc = ReadTime(dataBytes.AsSpan(offset + 8));
+                CreatedUtc = ReadTime(dataBytes.AsSpan(offset + 16));
+                break;
+            }
+            offset += size;
+        }
+    }
+
+    private static DateTime? ReadTime(ReadOnlySpan<byte> bytes)
+    {
+        var fileTime = BinaryPrimitives.ReadInt64LittleEndian(bytes);
+        // Writers commonly use zero for individual times they do not have.
+        return fileTime > 0 && fileTime <= DateTime.MaxValue.ToFileTimeUtc()
+            ? DateTime.FromFileTimeUtc(fileTime)
+            : null;
+    }
+}
+
 internal sealed class UnixTimeExtraField : ExtraData
 {
     public UnixTimeExtraField(ExtraDataType type, ushort length, byte[] dataBytes)
@@ -254,6 +295,7 @@ internal static class LocalEntryHeaderExtraFactory
             ),
             ExtraDataType.Zip64ExtendedInformationExtraField =>
                 new Zip64ExtendedInformationExtraField(type, length, extraData),
+            ExtraDataType.NtfsExtraField => new NtfsExtraField(type, length, extraData),
             ExtraDataType.UnixTimeExtraField => new UnixTimeExtraField(type, length, extraData),
             _ => new ExtraData(type, length, extraData),
         };

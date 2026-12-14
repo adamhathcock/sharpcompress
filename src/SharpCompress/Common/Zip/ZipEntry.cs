@@ -24,14 +24,14 @@ public class ZipEntry : Entry
         }
         _filePart = filePart;
 
-        var times = filePart
-            .Header.Extra.OfType<UnixTimeExtraField>()
-            .FirstOrDefault()
-            ?.UnicodeTimes;
+        // Prefer the higher precision NTFS field independently for each timestamp.
+        var extra = filePart.Header.Extra;
+        var ntfs = extra.OfType<NtfsExtraField>().FirstOrDefault();
+        var unix = extra.OfType<UnixTimeExtraField>().FirstOrDefault()?.UnicodeTimes;
         var clock = LibraryDefaults.Time;
-        LastAccessedTime = clock.ToLocalTime(times?.Item2);
-        CreatedTime = clock.ToLocalTime(times?.Item3);
-        LastModifiedTime = clock.ToLocalTime(times?.Item1);
+        LastAccessedTime = clock.ToLocalTime(ntfs?.AccessedUtc ?? unix?.Item2);
+        CreatedTime = clock.ToLocalTime(ntfs?.CreatedUtc ?? unix?.Item3);
+        LastModifiedTime = clock.ToLocalTime(ntfs?.ModifiedUtc ?? unix?.Item1);
         if (LastModifiedTime is null)
         {
             var dosTime = Utility.DosDateToDateTime(
