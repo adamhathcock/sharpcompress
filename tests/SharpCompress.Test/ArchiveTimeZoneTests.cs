@@ -4,7 +4,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using SharpCompress.Archives;
+using SharpCompress.Archives.GZip;
 using SharpCompress.Archives.Tar;
+using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
 using SharpCompress.Services;
 using SharpCompress.Writers;
@@ -15,6 +17,34 @@ namespace SharpCompress.Test;
 
 public class ArchiveTimeZoneTests : TestBase
 {
+    [Theory]
+    [InlineData(ArchiveType.GZip)]
+    [InlineData(ArchiveType.Tar)]
+    [InlineData(ArchiveType.Zip)]
+    public void Newly_Added_Entries_Expose_Local_Time(ArchiveType format)
+    {
+        using var scope = TestTime.Freeze(330);
+        using IWritableArchive archive = format switch
+        {
+            ArchiveType.GZip => GZipArchive.CreateArchive(),
+            ArchiveType.Tar => TarArchive.CreateArchive(),
+            ArchiveType.Zip => ZipArchive.CreateArchive(),
+            _ => throw new ArgumentOutOfRangeException(nameof(format)),
+        };
+        using var data = new MemoryStream([1]);
+        var entry = archive.AddEntry("a", data, false, data.Length, TestTime.Utc);
+        Assert.Equal(TestTime.LocalAt(330), entry.LastModifiedTime);
+        Assert.Equal(DateTimeKind.Local, entry.LastModifiedTime?.Kind);
+        if (format != ArchiveType.GZip)
+        {
+            var wallTime = DateTime.SpecifyKind(TestTime.Utc, DateTimeKind.Unspecified);
+            var directory = archive.AddDirectoryEntry("b", wallTime);
+            Assert.Equal(wallTime, directory.LastModifiedTime);
+            Assert.Equal(DateTimeKind.Local, directory.LastModifiedTime?.Kind);
+            Assert.Null(archive.AddDirectoryEntry("c").LastModifiedTime);
+        }
+    }
+
     [Fact]
     public async Task SevenZip_Exposes_All_Three_Local_File_Times()
     {
