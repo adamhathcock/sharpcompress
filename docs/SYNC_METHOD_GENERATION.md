@@ -6,9 +6,8 @@ overloads converted in commit `c303856c` had already diverged (the async path ho
 `ExtractionOptions.BufferSize`, the sync path did not).
 
 [Zomp.SyncMethodGenerator](https://github.com/zompinc/sync-method-generator) removes the duplication
-by generating the sync method from the async one. It is already referenced for every project
-(`Directory.Packages.props`, `GlobalPackageReference`), so it runs in all six TFMs with no per-project
-setup.
+by generating the sync method from the async one. `SharpCompress.csproj` references the generator
+for all target frameworks.
 
 A normalised scan (strip `await`, `.ConfigureAwait(false)`, the `Async` suffix, `CancellationToken`;
 map `Task<T>`→`T`) over ~130 `.cs`/`.Async.cs` pairs found **626 `XAsync`/`X` method pairs, 298 of
@@ -115,7 +114,7 @@ created a new member instead of replacing a duplicate. Report those separately a
 
 If a dump has to survive `clean`, override `CompilerGeneratedFilesOutputPath` — but build one TFM at
 a time (it is a global property with no `$(TargetFramework)` expansion, so a multi-TFM build races all
-six inner builds into one directory) and point it **outside the repo tree** so csharpier never sees it.
+inner builds into one directory) and point it **outside the repo tree** so csharpier never sees it.
 
 ### 2. The repo gate
 
@@ -123,8 +122,8 @@ six inner builds into one directory) and point it **outside the repo tree** so c
 dotnet run --project build/build.csproj
 ```
 
-check-format → `restore --locked-mode` → build all six TFMs → test on net10.0 and net48 → pack.
-Note ns2.0/ns2.1/net6.0/net8.0 are compile-verified only, which is why step 1 matters.
+check-format → `restore --locked-mode` → build all TFMs → test on net10.0 and net48 → pack.
+Note ns2.0/ns2.1/net8.0 are compile-verified only, which is why step 1 matters.
 
 ### 3. AOT
 

@@ -959,7 +959,7 @@ using (var reader = ReaderFactory.OpenReader(stream))
 
 ## Low-Level XZ Memory Reads
 
-On .NET 6 and later, `SharpCompress.Compressors.Xz.XZStream` and `XZBlock`
+On .NET 8 and later, `SharpCompress.Compressors.Xz.XZStream` and `XZBlock`
 override `ReadAsync(Memory<byte>, CancellationToken)` with a native ValueTask
 read path. Array-backed and custom/native memory are supported; CRC32, CRC64,
 and SHA-256 checks remain enabled. SHA-256 uses a bounded pooled scratch buffer
