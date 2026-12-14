@@ -15,6 +15,31 @@ namespace SharpCompress.Test;
 
 public class ArchiveTimeZoneTests : TestBase
 {
+    [Fact]
+    public async Task SevenZip_Exposes_All_Three_Local_File_Times()
+    {
+        using var scope = TestTime.Freeze(330);
+        var path = Path.Combine(TEST_ARCHIVES_PATH, "7Zip.EmptyStream.7z");
+        using var archive = ArchiveFactory.OpenArchive(path);
+        Check(archive.Entries.First());
+        await using var asyncArchive = await ArchiveFactory.OpenAsyncArchive(
+            path,
+            cancellationToken: TestContext.Current.CancellationToken
+        );
+        Check(await asyncArchive.EntriesAsync.FirstAsync());
+
+        static void Check(IEntry entry)
+        {
+            Assert.Equal("NewFolder", entry.Key);
+            var local = new DateTime(2025, 11, 24, 9, 59, 32, DateTimeKind.Local);
+            Assert.Equal(local.AddTicks(5_614_000), entry.LastModifiedTime);
+            Assert.Equal(local.AddTicks(5_614_000), entry.CreatedTime);
+            Assert.Equal(local.AddSeconds(1).AddTicks(6_258_711), entry.LastAccessedTime);
+            Assert.Equal(DateTimeKind.Local, entry.CreatedTime?.Kind);
+            Assert.Equal(DateTimeKind.Local, entry.LastAccessedTime?.Kind);
+        }
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
