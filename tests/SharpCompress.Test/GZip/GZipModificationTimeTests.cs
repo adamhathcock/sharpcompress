@@ -93,7 +93,7 @@ public class GZipModificationTimeTests
         Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(utc));
         Assert.Equal(
             TestTime.UnixSeconds,
-            WriteStreamMtime(DateTime.SpecifyKind(utc, DateTimeKind.Unspecified))
+            WriteStreamMtime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified))
         );
     }
 

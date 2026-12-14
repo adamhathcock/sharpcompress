@@ -22,6 +22,7 @@ public class ZipDosTimeRangeTests
         using var scope = TestTime.Freeze(offsetMinutes);
         using var output = new MemoryStream();
         using var source = new MemoryStream([1]);
+        var wallTime = new DateTime(2024, 2, 29, 23, 59, 58, DateTimeKind.Unspecified);
         var options = new ZipWriterOptions(CompressionType.None) { LeaveStreamOpen = true };
         if (useAsync)
         {
@@ -30,6 +31,7 @@ public class ZipDosTimeRangeTests
             await writer.WriteDirectoryAsync("dir", null, token);
             await writer.WriteAsync("dir/default", source, modificationTime: null, token);
             await writer.WriteAsync("dir/explicit", Stream.Null, TestTime.Utc.AddHours(1), token);
+            await writer.WriteAsync("dir/unspecified", Stream.Null, wallTime, token);
         }
         else
         {
@@ -37,10 +39,11 @@ public class ZipDosTimeRangeTests
             writer.WriteDirectory("dir", null);
             writer.Write("dir/default", source, modificationTime: null);
             writer.Write("dir/explicit", Stream.Null, TestTime.Utc.AddHours(1));
+            writer.Write("dir/unspecified", Stream.Null, wallTime);
         }
 
         var local = TestTime.LocalAt(offsetMinutes);
-        DateTime?[] expected = [local, local, local.AddHours(1)];
+        DateTime?[] expected = [local, local, local.AddHours(1), wallTime];
         output.Position = 0;
         using (var archive = ZipArchive.OpenArchive(output, ReaderOptions.ForExternalStream))
         {

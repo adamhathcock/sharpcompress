@@ -107,6 +107,33 @@ public class ArchiveTimeZoneTests : TestBase
     [Theory]
     [InlineData(ArchiveType.Tar, CompressionType.None)]
     [InlineData(ArchiveType.SevenZip, CompressionType.LZMA)]
+    [InlineData(ArchiveType.GZip, CompressionType.GZip)]
+    public void Writers_Interpret_Unspecified_Time_In_The_Writing_Zone(
+        ArchiveType format,
+        CompressionType compression
+    )
+    {
+        using var output = new MemoryStream();
+        var options = new WriterOptions(compression) { LeaveStreamOpen = true };
+        using (TestTime.Freeze(330))
+        using (var writer = WriterFactory.OpenWriter(output, format, options))
+        {
+            using var data = new MemoryStream([1]);
+            var wallTime = DateTime.SpecifyKind(TestTime.LocalAt(330), DateTimeKind.Unspecified);
+            writer.Write("a", data, wallTime);
+        }
+
+        using var scope = TestTime.Freeze(-480);
+        output.Position = 0;
+        using var archive = ArchiveFactory.OpenArchive(output);
+        var entry = Assert.Single(archive.Entries);
+        Assert.Equal(TestTime.LocalAt(-480), entry.LastModifiedTime);
+        Assert.Equal(DateTimeKind.Local, entry.LastModifiedTime?.Kind);
+    }
+
+    [Theory]
+    [InlineData(ArchiveType.Tar, CompressionType.None)]
+    [InlineData(ArchiveType.SevenZip, CompressionType.LZMA)]
     public void Local_Timestamps_Cross_Daylight_Saving_And_Zone_Boundaries(
         ArchiveType format,
         CompressionType compression

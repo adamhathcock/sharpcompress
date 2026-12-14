@@ -384,11 +384,8 @@ public partial class GZipStream : Stream
         var clock = LibraryDefaults.Time;
         LastModified ??= clock.GetUtcNow().UtcDateTime;
         // MTIME is an unsigned 32-bit count of seconds since the Unix epoch in UTC;
-        // 0 means no time stamp is available. Local times are converted to UTC first.
-        var modified =
-            LastModified.Value.Kind == DateTimeKind.Local
-                ? clock.ToUniversalTime(LastModified.Value)
-                : LastModified.Value;
+        // 0 means no time stamp is available. Unspecified inputs are local wall times.
+        var modified = clock.ToUniversalTime(LastModified.Value);
         var seconds = (modified - UNIX_EPOCH).Ticks / TimeSpan.TicksPerSecond;
         var timet = seconds is >= 0 and <= uint.MaxValue ? (uint)seconds : 0u;
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(i), timet);

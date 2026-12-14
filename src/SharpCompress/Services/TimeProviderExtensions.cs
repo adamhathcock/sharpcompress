@@ -18,6 +18,12 @@ internal static class TimeProviderExtensions
 
     internal static DateTime ToLocalTime(this TimeProvider provider, DateTime value)
     {
+        // Archive writers interpret an unspecified value as local wall time.
+        if (value.Kind == DateTimeKind.Unspecified)
+        {
+            return DateTime.SpecifyKind(value, DateTimeKind.Local);
+        }
+
         // Native conversions preserve the hidden DST flag on ambiguous local DateTimes.
         if (provider == TimeProvider.System || value.Kind == DateTimeKind.Local)
         {
