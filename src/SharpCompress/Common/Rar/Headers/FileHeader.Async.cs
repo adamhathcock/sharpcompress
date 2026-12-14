@@ -335,7 +335,7 @@ internal partial class FileHeader
         }
         if (HasFlag(FileFlagsV4.EXT_TIME))
         {
-            if (reader.CurrentReadByteCount >= 2)
+            if (RemainingHeaderBytesAsync(reader) >= 2)
             {
                 var extendedFlags = await reader
                     .ReadUInt16Async(cancellationToken)
@@ -411,29 +411,21 @@ internal partial class FileHeader
         var rmode = (uint)extendedFlags >> ((3 - i) * 4);
         if ((rmode & 8) == 0)
         {
-            return null;
+            return time;
         }
         if (i != 0)
         {
             var dosTime = await reader.ReadUInt32Async(cancellationToken).ConfigureAwait(false);
             time = Utility.DosDateToDateTime(dosTime);
         }
-        if ((rmode & 4) == 0 && time is not null)
-        {
-            time = time.Value.AddSeconds(1);
-        }
-        uint nanosecondHundreds = 0;
+        uint ticks = 0;
         var count = (int)rmode & 3;
         for (var j = 0; j < count; j++)
         {
             var b = await reader.ReadByteAsync(cancellationToken).ConfigureAwait(false);
-            nanosecondHundreds |= (((uint)b) << ((j + 3 - count) * 8));
+            ticks |= (uint)b << ((j + 3 - count) * 8);
         }
 
-        if (time is not null)
-        {
-            return time.Value.AddMilliseconds(nanosecondHundreds * Math.Pow(10, -4));
-        }
-        return null;
+        return ApplyExtendedTimeV4(time, rmode, ticks);
     }
 }

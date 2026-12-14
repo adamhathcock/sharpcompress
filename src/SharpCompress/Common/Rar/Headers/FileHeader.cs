@@ -333,32 +333,27 @@ internal partial class FileHeader : RarHeader
         var rmode = (uint)extendedFlags >> ((3 - i) * 4);
         if ((rmode & 8) == 0)
         {
-            return null;
+            return time;
         }
         if (i != 0)
         {
             var dosTime = reader.ReadUInt32();
             time = Utility.DosDateToDateTime(dosTime);
         }
-        if ((rmode & 4) == 0 && time is not null)
-        {
-            time = time.Value.AddSeconds(1);
-        }
-        uint nanosecondHundreds = 0;
+        uint ticks = 0;
         var count = (int)rmode & 3;
         for (var j = 0; j < count; j++)
         {
             var b = reader.ReadByte();
-            nanosecondHundreds |= (((uint)b) << ((j + 3 - count) * 8));
+            ticks |= (uint)b << ((j + 3 - count) * 8);
         }
 
-        //10^-7 to 10^-3
-        if (time is not null)
-        {
-            return time.Value.AddMilliseconds(nanosecondHundreds * Math.Pow(10, -4));
-        }
-        return null;
+        return ApplyExtendedTimeV4(time, rmode, ticks);
     }
+
+    // DOS stores even seconds. Bit 2 restores the odd second; the fraction is in 100 ns ticks.
+    private static DateTime? ApplyExtendedTimeV4(DateTime? time, uint mode, uint ticks) =>
+        time?.AddTicks(ticks + ((mode & 4) != 0 ? TimeSpan.TicksPerSecond : 0));
 
     private static string ConvertPathV4(string path)
     {
