@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using SharpCompress.Archives.GZip;
 using SharpCompress.Readers.GZip;
+using SharpCompress.Writers.GZip;
 using Xunit;
 using SharpCompressionMode = SharpCompress.Compressors.CompressionMode;
 using SystemCompressionMode = System.IO.Compression.CompressionMode;
@@ -54,6 +55,59 @@ public class GZipModificationTimeTests
         }
 
         Assert.Equal(expected, BinaryPrimitives.ReadUInt32LittleEndian(output.ToArray().AsSpan(4)));
+    }
+
+    [Fact]
+    public void GZipStream_Write_Local_Mtime_Is_Stored_As_Utc()
+    {
+        var local = UnixEpoch.AddSeconds(1700000000).ToLocalTime();
+
+        Assert.Equal(1700000000u, WriteStreamMtime(local));
+    }
+
+    [Fact]
+    public void GZipStream_Write_Default_Mtime_Is_Current_Utc_Time()
+    {
+        var before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var mtime = WriteStreamMtime(null);
+        var after = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        Assert.InRange((long)mtime, before, after);
+    }
+
+    [Fact]
+    public void GZipWriter_Write_Local_Mtime_Is_Stored_As_Utc()
+    {
+        var local = UnixEpoch.AddSeconds(1700000000).ToLocalTime();
+        using var output = new MemoryStream();
+        using (
+            var writer = new GZipWriter(output, new GZipWriterOptions { LeaveStreamOpen = true })
+        )
+        {
+            writer.Write("file.txt", new MemoryStream([1, 2, 3]), local);
+        }
+
+        Assert.Equal(
+            1700000000u,
+            BinaryPrimitives.ReadUInt32LittleEndian(output.ToArray().AsSpan(4))
+        );
+    }
+
+    private static uint WriteStreamMtime(DateTime? lastModified)
+    {
+        using var output = new MemoryStream();
+        using (
+            var gzip = new SharpCompress.Compressors.Deflate.GZipStream(
+                output,
+                SharpCompressionMode.Compress
+            )
+        )
+        {
+            gzip.LastModified = lastModified;
+            gzip.Write([1, 2, 3], 0, 3);
+        }
+
+        return BinaryPrimitives.ReadUInt32LittleEndian(output.ToArray().AsSpan(4));
     }
 
     private static byte[] CreateGZip(uint mtime)
