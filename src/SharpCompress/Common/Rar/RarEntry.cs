@@ -1,11 +1,14 @@
 using System;
 using SharpCompress.Common.Options;
 using SharpCompress.Common.Rar.Headers;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.Rar;
 
 public abstract class RarEntry : Entry
 {
+    private readonly TimeProvider _clock = LibraryDefaults.Time;
+
     internal abstract FileHeader FileHeader { get; }
 
     protected RarEntry(IReaderOptions readerOptions)
@@ -36,22 +39,24 @@ public abstract class RarEntry : Entry
     /// <summary>
     /// The entry last modified time in the archive, if recorded
     /// </summary>
-    public override DateTime? LastModifiedTime => FileHeader.FileLastModifiedTime;
+    public override DateTime? LastModifiedTime =>
+        _clock.ToLocalTime(FileHeader.FileLastModifiedTime);
 
     /// <summary>
     /// The entry create time in the archive, if recorded
     /// </summary>
-    public override DateTime? CreatedTime => FileHeader.FileCreatedTime;
+    public override DateTime? CreatedTime => _clock.ToLocalTime(FileHeader.FileCreatedTime);
 
     /// <summary>
     /// The entry last accessed time in the archive, if recorded
     /// </summary>
-    public override DateTime? LastAccessedTime => FileHeader.FileLastAccessedTime;
+    public override DateTime? LastAccessedTime =>
+        _clock.ToLocalTime(FileHeader.FileLastAccessedTime);
 
     /// <summary>
-    /// The entry time whend archived, if recorded
+    /// The time when the entry was archived, if recorded
     /// </summary>
-    public override DateTime? ArchivedTime => FileHeader.FileArchivedTime;
+    public override DateTime? ArchivedTime => _clock.ToLocalTime(FileHeader.FileArchivedTime);
 
     /// <summary>
     /// Entry is password protected and encrypted and cannot be extracted.

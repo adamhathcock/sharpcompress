@@ -5,6 +5,7 @@
 * Archive classes allow random access to a seekable stream.
 * Reader classes allow forward-only reading on a stream.
 * Writer classes allow forward-only Writing on a stream.
+* [Archive timestamps](TIMESTAMPS.md) compares time zones, precision, missing values and writer defaults by format.
 
 ## Supported Format Table
 
@@ -44,6 +45,7 @@
 
 ### Rar Format Notes
 
+- RAR4 DOS timestamps are local times. Extended records restore odd seconds and fractions to 100 ns precision. RAR5 Unix timestamps and Windows file times are stored in UTC and returned in local time. Nanoseconds are truncated to the nearest lower `DateTime` tick (100 ns).
 - RAR5 encrypted headers and data accept KDF counts from 0 through 24 (the binary logarithm of the PBKDF2 iteration count), matching UnRAR's acceptance limit. Larger counts are rejected before key derivation.
 - RAR companion filenames use the same exact-match-first, case-insensitive fallback as ZIP, with ambiguous fallback matches rejected.
 - Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on both synchronous and asynchronous reads.

@@ -22,7 +22,7 @@ public class TarWriterDirectoryTests : TestBase
             )
         )
         {
-            writer.WriteDirectory("test-dir", DateTime.Now);
+            writer.WriteDirectory("test-dir", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -45,7 +45,7 @@ public class TarWriterDirectoryTests : TestBase
             )
         )
         {
-            writer.WriteDirectory("test-dir/", DateTime.Now);
+            writer.WriteDirectory("test-dir/", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -68,7 +68,7 @@ public class TarWriterDirectoryTests : TestBase
             )
         )
         {
-            writer.WriteDirectory("test-dir\\subdir", DateTime.Now);
+            writer.WriteDirectory("test-dir\\subdir", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -91,7 +91,7 @@ public class TarWriterDirectoryTests : TestBase
             )
         )
         {
-            writer.WriteDirectory("", DateTime.Now);
+            writer.WriteDirectory("", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -111,9 +111,9 @@ public class TarWriterDirectoryTests : TestBase
             )
         )
         {
-            writer.WriteDirectory("dir1", DateTime.Now);
-            writer.WriteDirectory("dir2", DateTime.Now);
-            writer.WriteDirectory("dir1/subdir", DateTime.Now);
+            writer.WriteDirectory("dir1", TestTime.Local);
+            writer.WriteDirectory("dir2", TestTime.Local);
+            writer.WriteDirectory("dir1/subdir", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -140,14 +140,14 @@ public class TarWriterDirectoryTests : TestBase
             )
         )
         {
-            writer.WriteDirectory("dir1", DateTime.Now);
+            writer.WriteDirectory("dir1", TestTime.Local);
 
             using var contentStream = new MemoryStream(
                 System.Text.Encoding.UTF8.GetBytes("test content")
             );
-            writer.Write("dir1/file.txt", contentStream, DateTime.Now);
+            writer.Write("dir1/file.txt", contentStream, TestTime.Local);
 
-            writer.WriteDirectory("dir2", DateTime.Now);
+            writer.WriteDirectory("dir2", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -174,7 +174,7 @@ public class TarWriterDirectoryTests : TestBase
 
         var longDirectoryName = new string('a', 170);
         Assert.Throws<InvalidFormatException>(() =>
-            writer.WriteDirectory(longDirectoryName, DateTime.Now)
+            writer.WriteDirectory(longDirectoryName, TestTime.Local)
         );
     }
 
@@ -195,7 +195,7 @@ public class TarWriterDirectoryTests : TestBase
             )
         )
         {
-            writer.WriteDirectory(longDirectoryName, DateTime.Now);
+            writer.WriteDirectory(longDirectoryName, TestTime.Local);
         }
 
         memoryStream.Position = 0;

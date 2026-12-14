@@ -34,6 +34,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
+using SharpCompress.Services;
 
 namespace SharpCompress.Compressors.Deflate;
 
@@ -43,6 +44,10 @@ public partial class GZipStream : Stream
 #endif
 {
     internal static readonly DateTime UNIX_EPOCH = new(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    // RFC 1952 reserves zero for an unavailable modification time.
+    internal static DateTime? DecodeMtime(uint seconds) =>
+        seconds == 0 ? null : LibraryDefaults.Time.ToLocalTime(UNIX_EPOCH.AddSeconds(seconds));
 
     private string? _comment;
     private string? _fileName;
@@ -287,6 +292,9 @@ public partial class GZipStream : Stream
         }
     }
 
+    /// <summary>
+    /// On decompression, the local modification time or null if MTIME is zero.
+    /// </summary>
     public DateTime? LastModified
     {
         get => _lastModified;
@@ -373,13 +381,11 @@ public partial class GZipStream : Stream
         header[i++] = flag;
 
         // mtime
-        LastModified ??= DateTime.UtcNow;
+        var clock = LibraryDefaults.Time;
+        LastModified ??= clock.GetUtcNow().UtcDateTime;
         // MTIME is an unsigned 32-bit count of seconds since the Unix epoch in UTC;
-        // 0 means no time stamp is available. Local times are converted to UTC first.
-        var modified =
-            LastModified.Value.Kind == DateTimeKind.Local
-                ? LastModified.Value.ToUniversalTime()
-                : LastModified.Value;
+        // 0 means no time stamp is available. Unspecified inputs are local wall times.
+        var modified = clock.ToUniversalTime(LastModified.Value);
         var seconds = (modified - UNIX_EPOCH).Ticks / TimeSpan.TicksPerSecond;
         var timet = seconds is >= 0 and <= uint.MaxValue ? (uint)seconds : 0u;
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(i), timet);

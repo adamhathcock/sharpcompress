@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SharpCompress.Common.Options;
 using SharpCompress.Common.Zip.Headers;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.Zip;
 
@@ -23,18 +24,23 @@ public class ZipEntry : Entry
         }
         _filePart = filePart;
 
-        var times = filePart
-            .Header.Extra.OfType<UnixTimeExtraField>()
-            .FirstOrDefault()
-            ?.UnicodeTimes;
-        LastAccessedTime = times?.Item2;
-        CreatedTime = times?.Item3;
-
-        LastModifiedTime = times?.Item1?.ToLocalTime()
-            ?? Utility.DosDateToDateTime(
+        // Prefer the higher precision NTFS field independently for each timestamp.
+        var extra = filePart.Header.Extra;
+        var ntfs = extra.OfType<NtfsExtraField>().FirstOrDefault();
+        var unix = extra.OfType<UnixTimeExtraField>().FirstOrDefault()?.UnicodeTimes;
+        var clock = LibraryDefaults.Time;
+        LastAccessedTime = clock.ToLocalTime(ntfs?.AccessedUtc ?? unix?.Item2);
+        CreatedTime = clock.ToLocalTime(ntfs?.CreatedUtc ?? unix?.Item3);
+        LastModifiedTime = clock.ToLocalTime(ntfs?.ModifiedUtc ?? unix?.Item1);
+        if (LastModifiedTime is null)
+        {
+            var dosTime = Utility.DosDateToDateTime(
                 filePart.Header.OriginalLastModifiedDate,
-                filePart.Header.OriginalLastModifiedTime
+                filePart.Header.OriginalLastModifiedTime,
+                useFallback: false
             );
+            LastModifiedTime = dosTime == DateTime.MinValue ? null : dosTime;
+        }
     }
 
     public override CompressionType CompressionType
@@ -142,16 +148,8 @@ public class ZipEntry : Entry
 
     public override DateTime? LastModifiedTime { get; }
 
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The returned time is UTC, not local.
-    /// </remarks>
     public override DateTime? CreatedTime { get; }
 
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The returned time is UTC, not local.
-    /// </remarks>
     public override DateTime? LastAccessedTime { get; }
 
     public override DateTime? ArchivedTime => null;

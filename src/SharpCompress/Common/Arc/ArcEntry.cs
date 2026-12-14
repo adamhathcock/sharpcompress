@@ -18,6 +18,11 @@ public class ArcEntry : Entry
         : base(readerOptions)
     {
         _filePart = filePart;
+        // The forward-only reader reuses its header for the next entry.
+        if (filePart?.Header.DateTime is { } time && time != DateTime.MinValue)
+        {
+            LastModifiedTime = time;
+        }
     }
 
     public override long Crc
@@ -48,7 +53,7 @@ public class ArcEntry : Entry
 
     public override long Size => throw new NotImplementedException();
 
-    public override DateTime? LastModifiedTime => null;
+    public override DateTime? LastModifiedTime { get; }
 
     public override DateTime? CreatedTime => null;
 

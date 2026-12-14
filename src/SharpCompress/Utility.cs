@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.IO;
+using SharpCompress.Services;
 
 namespace SharpCompress;
 
@@ -73,7 +74,7 @@ internal static partial class Utility
         yield return item;
     }
 
-    public static DateTime DosDateToDateTime(ushort iDate, ushort iTime)
+    public static DateTime DosDateToDateTime(ushort iDate, ushort iTime, bool useFallback = true)
     {
         var year = (iDate / 512) + 1980;
         var month = iDate % 512 / 32;
@@ -82,7 +83,13 @@ internal static partial class Utility
         var minute = iTime % 2048 / 32;
         var second = iTime % 2048 % 32 * 2;
 
-        if (iDate == ushort.MaxValue || month == 0 || day == 0)
+        var invalidDate = iDate == ushort.MaxValue || month == 0 || day == 0;
+        if (!useFallback && (invalidDate || iTime == ushort.MaxValue))
+        {
+            return DateTime.MinValue;
+        }
+
+        if (invalidDate)
         {
             year = 1980;
             month = 1;
@@ -116,7 +123,7 @@ internal static partial class Utility
             return 0;
         }
 
-        var localDateTime = dateTime.Value.ToLocalTime();
+        var localDateTime = LibraryDefaults.Time.ToLocalTime(dateTime.Value);
 
         // The 7-bit year field only covers 1980 to 2107. Clamp other times to
         // that range instead of letting the year wrap around.
@@ -139,8 +146,8 @@ internal static partial class Utility
         );
     }
 
-    public static DateTime DosDateToDateTime(uint iTime) =>
-        DosDateToDateTime((ushort)(iTime / 65536), (ushort)(iTime % 65536));
+    public static DateTime DosDateToDateTime(uint iTime, bool useFallback = true) =>
+        DosDateToDateTime((ushort)(iTime / 65536), (ushort)(iTime % 65536), useFallback);
 
     /// <summary>
     /// Convert Unix time value to a DateTime object.

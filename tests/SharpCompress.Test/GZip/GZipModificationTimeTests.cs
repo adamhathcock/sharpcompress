@@ -17,6 +17,17 @@ public class GZipModificationTimeTests
     private static readonly DateTime UnixEpoch = new(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GZip_Zero_Mtime_Is_Missing(bool useAsync)
+    {
+        var bytes = CreateGZip(0);
+        Assert.Null(await ReadStreamMtime(bytes, useAsync));
+        Assert.Null(await ReadReaderMtime(bytes, useAsync));
+        Assert.Null(await ReadArchiveMtime(bytes, useAsync));
+    }
+
+    [Theory]
     [InlineData(0x7FFFFFFFu, false)]
     [InlineData(0x7FFFFFFFu, true)]
     [InlineData(0x80000000u, false)]
@@ -25,12 +36,21 @@ public class GZipModificationTimeTests
     [InlineData(0xFFFFFFFFu, true)]
     public async Task GZip_Read_Mtime_Is_Unsigned(uint mtime, bool useAsync)
     {
-        var expected = UnixEpoch.AddSeconds(mtime);
+        using var scope = TestTime.Freeze(330);
+        var expected = TestTime.LocalAt(330, mtime);
         var bytes = CreateGZip(mtime);
 
-        Assert.Equal(expected, await ReadStreamMtime(bytes, useAsync));
-        Assert.Equal(expected, await ReadReaderMtime(bytes, useAsync));
-        Assert.Equal(expected, await ReadArchiveMtime(bytes, useAsync));
+        DateTime?[] times =
+        [
+            await ReadStreamMtime(bytes, useAsync),
+            await ReadReaderMtime(bytes, useAsync),
+            await ReadArchiveMtime(bytes, useAsync),
+        ];
+        Assert.All(times, time =>
+        {
+            Assert.Equal(expected, time);
+            Assert.Equal(DateTimeKind.Local, time?.Kind);
+        });
     }
 
     [Theory]
@@ -57,28 +77,30 @@ public class GZipModificationTimeTests
         Assert.Equal(expected, BinaryPrimitives.ReadUInt32LittleEndian(output.ToArray().AsSpan(4)));
     }
 
-    [Fact]
-    public void GZipStream_Write_Local_Mtime_Is_Stored_As_Utc()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(480)]
+    [InlineData(-480)]
+    [InlineData(330)]
+    public void GZipStream_Write_Mtime_Uses_Utc_Seconds(int offsetMinutes)
     {
-        var local = UnixEpoch.AddSeconds(1700000000).ToLocalTime();
+        using var scope = TestTime.Freeze(offsetMinutes);
+        var utc = TestTime.Utc;
+        var local = TestTime.LocalAt(offsetMinutes);
 
-        Assert.Equal(1700000000u, WriteStreamMtime(local));
-    }
-
-    [Fact]
-    public void GZipStream_Write_Default_Mtime_Is_Current_Utc_Time()
-    {
-        var before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var mtime = WriteStreamMtime(null);
-        var after = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-        Assert.InRange((long)mtime, before, after);
+        Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(null));
+        Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(local));
+        Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(utc));
+        Assert.Equal(
+            TestTime.UnixSeconds,
+            WriteStreamMtime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified))
+        );
     }
 
     [Fact]
     public void GZipWriter_Write_Local_Mtime_Is_Stored_As_Utc()
     {
-        var local = UnixEpoch.AddSeconds(1700000000).ToLocalTime();
+        var local = TestTime.Local;
         using var output = new MemoryStream();
         using (
             var writer = new GZipWriter(output, new GZipWriterOptions { LeaveStreamOpen = true })
@@ -88,7 +110,7 @@ public class GZipModificationTimeTests
         }
 
         Assert.Equal(
-            1700000000u,
+            TestTime.UnixSeconds,
             BinaryPrimitives.ReadUInt32LittleEndian(output.ToArray().AsSpan(4))
         );
     }

@@ -273,10 +273,11 @@ foreach (var entry in archive.Entries)
 }
 ```
 
-ZIP entries expose `LastModifiedTime` in local time. If an entry has a Unix
-modification time in its [extended timestamp (`UT`) field](https://libzip.org/specifications/extrafld.txt),
-SharpCompress preserves its one-second precision and dates outside the DOS timestamp
-range. Otherwise, it uses the DOS modification time from the ZIP header.
+`LastModifiedTime`, `CreatedTime`, `LastAccessedTime` and `ArchivedTime` return
+local `DateTime` values or `null` when unavailable. ZIP prefers NTFS timestamps,
+then Unix timestamps, then the DOS modification time. See the
+[timestamp comparison](TIMESTAMPS.md) for precision, field availability and
+changes to `DateTimeKind`.
 
 ### Creating Archives
 

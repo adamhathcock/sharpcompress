@@ -245,7 +245,7 @@ public class GZipArchiveAsyncTests : ArchiveTests
     [Fact]
     public async ValueTask GZip_Archive_SaveTo_Async_Preserves_Modification_Time()
     {
-        var modificationTime = new DateTime(2024, 1, 2, 3, 4, 5);
+        var modificationTime = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Local);
         using var destination = new MemoryStream();
         await using (var archive = (GZipArchive)await GZipArchive.CreateAsyncArchive())
         {

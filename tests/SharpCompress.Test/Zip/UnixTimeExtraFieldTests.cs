@@ -57,10 +57,15 @@ public class UnixTimeExtraFieldTests
     }
 
     [Theory]
-    [InlineData(ModifiedSeconds)] // Odd second, which a DOS timestamp cannot represent.
-    [InlineData(0)] // 1970-01-01 UTC, before the DOS timestamp range.
-    public async Task Zip_Archive_And_Reader_Preserve_Unix_Modification_Time(int unixSeconds)
+    [InlineData(ModifiedSeconds, 0)] // Odd second, which a DOS timestamp cannot represent.
+    [InlineData(ModifiedSeconds, 330)]
+    [InlineData(0, -480)] // 1970-01-01 UTC, before the DOS timestamp range.
+    public async Task Zip_Archive_And_Reader_Preserve_Unix_Modification_Time(
+        int unixSeconds,
+        int offsetMinutes
+    )
     {
+        using var scope = TestTime.Freeze(offsetMinutes);
         var cancellationToken = TestContext.Current.CancellationToken;
         var archiveBytes = (byte[])InfoZipArchive.Clone();
         var modified = new byte[4];
@@ -76,7 +81,7 @@ public class UnixTimeExtraFieldTests
         }
         Assert.Equal(2, replaced);
 
-        var expected = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
+        var expected = TestTime.LocalAt(offsetMinutes, unixSeconds);
 
         using (var archive = ZipArchive.OpenArchive(new MemoryStream(archiveBytes)))
         {
@@ -113,6 +118,7 @@ public class UnixTimeExtraFieldTests
     [Fact]
     public void Missing_Unix_Modification_Time_Uses_Dos_Time()
     {
+        using var scope = TestTime.Freeze(330);
         // Local UT flags 0x06: access time and creation time only.
         // The central UT field repeats the flags and has no timestamps.
         var bytes = FromHex(
@@ -131,9 +137,27 @@ public class UnixTimeExtraFieldTests
             ReaderOptions.ForExternalStream
         );
         Assert.True(reader.MoveToNextEntry());
-        Assert.Equal(Accessed, reader.Entry.LastAccessedTime);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime, reader.Entry.CreatedTime);
+        Assert.Equal(TestTime.LocalAt(330, AccessedSeconds), reader.Entry.LastAccessedTime);
+        Assert.Equal(DateTimeKind.Local, reader.Entry.LastAccessedTime?.Kind);
+        Assert.Equal(TestTime.LocalAt(330, 0), reader.Entry.CreatedTime);
+        Assert.Equal(DateTimeKind.Local, reader.Entry.CreatedTime?.Kind);
         Assert.Equal(expected, reader.Entry.LastModifiedTime);
+    }
+
+    [Fact]
+    public void Missing_Unix_And_Dos_Timestamps_Return_Null()
+    {
+        var bytes = (byte[])InfoZipArchive.Clone();
+        Array.Clear(bytes, 10, 4);
+        bytes[39] = 0; // Local UT flags
+        using var reader = ZipReader.OpenReader(
+            new MemoryStream(bytes),
+            ReaderOptions.ForExternalStream
+        );
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Null(reader.Entry.LastModifiedTime);
+        Assert.Null(reader.Entry.LastAccessedTime);
+        Assert.Null(reader.Entry.CreatedTime);
     }
 
     private static UnixTimeExtraField CreateField(byte flags, params int[] seconds)
