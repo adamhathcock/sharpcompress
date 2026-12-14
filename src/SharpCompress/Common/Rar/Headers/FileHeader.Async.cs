@@ -100,12 +100,18 @@ internal partial class FileHeader
         const ushort FHEXTRA_HTIME = 0x03;
         const ushort FHEXTRA_REDIR = 0x05;
 
-        while (reader.CurrentReadByteCount < HeaderSize)
+        while (RemainingHeaderBytesAsync(reader) >= 2)
         {
             var size = await reader
                 .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             var n = RemainingHeaderBytesAsync(reader);
+            // Same as unrar's ProcessExtra50: a record needs at least a size and a type,
+            // and its size must not go past the end of the header.
+            if (size == 0 || size > n)
+            {
+                break;
+            }
             var type = await reader
                 .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
                 .ConfigureAwait(false);

@@ -877,4 +877,23 @@ public class RarArchiveTests : ArchiveTests
         // Verify that the exception is related to seeking beyond available data
         Assert.Contains("Cannot seek to position", exception.Message);
     }
+
+    /// <summary>
+    /// Older WinRAR versions declared the extra record in the RAR5 recovery
+    /// service header ("RR") one byte too short. The parser must not treat
+    /// the trailing byte as the start of another record.
+    /// </summary>
+    [Fact]
+    public void Rar5_Short_Extra_Record_Archive()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.short_extra_record.rar")
+        );
+        using var archive = RarArchive.OpenArchive(stream);
+
+        var entry = Assert.Single(archive.Entries);
+        Assert.Equal("a.txt", entry.Key);
+        using var reader = new StreamReader(entry.OpenEntryStream());
+        Assert.Equal("hello", reader.ReadToEnd());
+    }
 }

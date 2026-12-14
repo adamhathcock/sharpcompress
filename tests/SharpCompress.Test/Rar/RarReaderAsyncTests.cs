@@ -470,4 +470,27 @@ public class RarReaderAsyncTests : ReaderTests
         }
         VerifyFiles();
     }
+
+    /// <summary>
+    /// Older WinRAR versions declared the extra record in the RAR5 recovery
+    /// service header ("RR") one byte too short. The parser must not treat
+    /// the trailing byte as the start of another record.
+    /// </summary>
+    [Fact]
+    public async ValueTask Rar5_Short_Extra_Record_Reader_Async()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.short_extra_record.rar")
+        );
+        await using var reader = await ReaderFactory.OpenAsyncReader(new AsyncOnlyStream(stream));
+
+        Assert.True(await reader.MoveToNextEntryAsync());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            await reader.WriteEntryToAsync(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(await reader.MoveToNextEntryAsync());
+    }
 }
