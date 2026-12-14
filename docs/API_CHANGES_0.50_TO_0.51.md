@@ -5,6 +5,12 @@ upgrading from 0.50.0, see [changes in the 0.50 patch releases](#changes-in-the-
 
 ## Breaking changes
 
+### Target frameworks
+
+SharpCompress no longer ships a `net6.0` assembly. NuGet selects the
+`netstandard2.1` assembly for .NET 6 and 7 projects. Target .NET 8 or later
+to use the runtime-specific optimizations.
+
 ### Archive detection and information
 
 `ArchiveFactory.GetArchiveInformation(...)` and
@@ -98,7 +104,7 @@ available. The writer setting currently has no effect.
 - `EntryStream`, `SharpCompressStream`, and `ZlibStream` support `DisposeAsync()`
   on all targets, including .NET Framework 4.8 and .NET Standard 2.0, where
   `System.IO.Stream` itself does not expose it.
-- `XZStream` and `XZBlock` override `ReadAsync(Memory<byte>, ...)` on .NET 6
+- `XZStream` and `XZBlock` override `ReadAsync(Memory<byte>, ...)` on .NET 8
   and later.
 - ZIP and TAR archive entries support `OpenEntryStreamAsync()` for newly added
   writable entries. The methods are now virtual on their archive entry types.
@@ -125,9 +131,6 @@ The `0.50.x` patch releases also added:
 - `CryptographicException(string message, Exception inner)`.
 - A writable-archive `EntriesAsync` override that reflects pending additions
   and removals.
-
-The target frameworks are unchanged: .NET Framework 4.8, .NET Standard 2.0 and
-2.1, and .NET 6, 8, and 10.
 
 See [API.md](API.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md) for further
 usage and compatibility details.
