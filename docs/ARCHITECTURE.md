@@ -172,6 +172,27 @@ them at composition time, so late `Factory.RegisterFactory` calls continue to wo
 compose independent graphs with their own catalogs without changing global registrations.
 Compression providers still come from each operation's existing reader/writer options.
 
+### Archive timestamps
+
+Use `LibraryDefaults.Time` for the current time and archive time zone conversions. It defaults
+to `TimeProvider.System` (provided by `Microsoft.Bcl.TimeProvider` before .NET 8). Use
+`GetUtcNow().UtcDateTime` for UTC defaults and `GetLocalDateTime()` for local defaults.
+Decode Unix time and FILETIME as UTC instants, and DOS time as a local wall
+clock. Expose local entry timestamps or `null`. Treat `DateTimeKind.Unspecified`
+writer inputs as local wall time. See [Archive timestamps](TIMESTAMPS.md).
+
+For tests that need a sample timestamp, use `TestTime.Utc` or `TestTime.Local`.
+For clock-dependent tests, `using var scope = TestTime.Freeze(330);` fixes the current instant at Unix second
+`1_700_000_000` with a UTC+05:30 offset. `TestTime.LocalAt(330)` gives the expected local
+`DateTime`. For daylight saving rules or a moving clock, pass Microsoft's `FakeTimeProvider`
+to `LibraryDefaults.UseTimeProvider(clock)` in a `using` block. Overrides flow across `await`
+and are isolated from parallel tests.
+
+The fake clock does not change the host time zone. Use `LibraryDefaults.Time.ToLocalTime(value)`
+and `LibraryDefaults.Time.ToUniversalTime(value)` for format conversions; calling those methods
+on `DateTime` directly uses the host instead. Read and write file system metadata via the UTC
+properties on `FileInfo` so the host does not apply a second time zone conversion.
+
 ### 1. Factory Pattern
 
 **Purpose:** Auto-detect format and create appropriate reader/writer.

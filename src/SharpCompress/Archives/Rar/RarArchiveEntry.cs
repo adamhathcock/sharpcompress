@@ -39,6 +39,11 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
 
     internal override FileHeader FileHeader => parts.First().FileHeader;
 
+    internal long? WholeFileCrc =>
+        IsComplete && parts.Last().FileHeader.FileCrc is { } crc
+            ? BitConverter.ToUInt32(crc, 0)
+            : null;
+
     public override long Crc
     {
         get

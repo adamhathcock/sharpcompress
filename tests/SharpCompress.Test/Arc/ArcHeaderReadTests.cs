@@ -1,15 +1,71 @@
+using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.Arc;
+using SharpCompress.Readers;
+using SharpCompress.Readers.Arc;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Arc;
 
-public class ArcHeaderReadTests
+public class ArcHeaderReadTests : TestBase
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Arc_Reader_Preserves_Local_Dos_Time_Per_Entry(bool useAsync)
+    {
+        using var scope = TestTime.Freeze(-480);
+        var path = Path.Combine(TEST_ARCHIVES_PATH, "Arc.uncompressed.arc");
+        IEntry first;
+        IEntry second;
+        if (useAsync)
+        {
+            var token = TestContext.Current.CancellationToken;
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                path,
+                cancellationToken: token
+            );
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            first = reader.Entry;
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            second = reader.Entry;
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(path);
+            Assert.True(reader.MoveToNextEntry());
+            first = reader.Entry;
+            Assert.True(reader.MoveToNextEntry());
+            second = reader.Entry;
+        }
+
+        Assert.Equal(new DateTime(2022, 8, 1, 19, 23, 4), first.LastModifiedTime);
+        Assert.Equal(DateTimeKind.Local, first.LastModifiedTime?.Kind);
+        Assert.Equal(new DateTime(2024, 3, 23, 19, 12, 46), second.LastModifiedTime);
+        Assert.Equal(DateTimeKind.Local, second.LastModifiedTime?.Kind);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0x54, 0x5f)] // February 31
+    public void Arc_Reader_Omits_Missing_Or_Invalid_Dates(byte high, byte low)
+    {
+        var header = new byte[29];
+        header[0] = 0x1A;
+        header[1] = 2;
+        header[2] = (byte)'x';
+        header[19] = low;
+        header[20] = high;
+        using var input = new MemoryStream(header);
+        using var reader = ArcReader.OpenReader(input);
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Null(reader.Entry.LastModifiedTime);
+    }
+
     [Fact]
     public async Task Arc_Header_Allows_Partial_Reads()
     {

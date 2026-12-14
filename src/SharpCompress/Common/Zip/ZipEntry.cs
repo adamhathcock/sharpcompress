@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SharpCompress.Common.Options;
 using SharpCompress.Common.Zip.Headers;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.Zip;
 
@@ -23,18 +24,36 @@ public class ZipEntry : Entry
         }
         _filePart = filePart;
 
-        LastModifiedTime = Utility.DosDateToDateTime(
-            filePart.Header.LastModifiedDate,
-            filePart.Header.LastModifiedTime
-        );
-
-        var times =
-            filePart.Header.Extra.FirstOrDefault(header =>
-                header.GetType() == typeof(UnixTimeExtraField)
-            ) as UnixTimeExtraField;
-
-        LastAccessedTime = times?.UnicodeTimes.Item2;
-        CreatedTime = times?.UnicodeTimes.Item3;
+        // Prefer the higher precision NTFS field independently for each timestamp.
+        var extra = filePart.Header.Extra;
+        NtfsExtraField? ntfs = null;
+        UnixTimeExtraField? unixField = null;
+        for (var i = 0; i < extra.Count; i++)
+        {
+            switch (extra[i])
+            {
+                case NtfsExtraField field:
+                    ntfs ??= field;
+                    break;
+                case UnixTimeExtraField field:
+                    unixField ??= field;
+                    break;
+            }
+        }
+        var unix = unixField?.UnicodeTimes;
+        var clock = LibraryDefaults.Time;
+        LastAccessedTime = clock.ToLocalTime(ntfs?.AccessedUtc ?? unix?.Item2);
+        CreatedTime = clock.ToLocalTime(ntfs?.CreatedUtc ?? unix?.Item3);
+        LastModifiedTime = clock.ToLocalTime(ntfs?.ModifiedUtc ?? unix?.Item1);
+        if (LastModifiedTime is null)
+        {
+            var dosTime = Utility.DosDateToDateTime(
+                filePart.Header.OriginalLastModifiedDate,
+                filePart.Header.OriginalLastModifiedTime,
+                useFallback: false
+            );
+            LastModifiedTime = dosTime == DateTime.MinValue ? null : dosTime;
+        }
     }
 
     public override CompressionType CompressionType
@@ -142,16 +161,8 @@ public class ZipEntry : Entry
 
     public override DateTime? LastModifiedTime { get; }
 
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The returned time is UTC, not local.
-    /// </remarks>
     public override DateTime? CreatedTime { get; }
 
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The returned time is UTC, not local.
-    /// </remarks>
     public override DateTime? LastAccessedTime { get; }
 
     public override DateTime? ArchivedTime => null;

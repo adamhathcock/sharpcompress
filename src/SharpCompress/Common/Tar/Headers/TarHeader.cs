@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading.Tasks;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.Tar.Headers;
 
@@ -73,17 +74,11 @@ internal sealed partial class TarHeader
                 LastModifiedTime = LastModifiedTime,
             };
 
-        internal void ApplyTo(TarHeader header)
+        internal void ApplyTo(TarHeader header, string? longName = null, string? longLink = null)
         {
-            if (Name is not null)
-            {
-                header.Name = Name;
-            }
-
-            if (LinkName is not null)
-            {
-                header.LinkName = LinkName;
-            }
+            // Clearing a PAX override leaves a preceding GNU extension available as a fallback.
+            header.Name = Name ?? longName ?? header.Name;
+            header.LinkName = LinkName ?? longLink ?? header.LinkName;
 
             if (Size.HasValue)
             {
@@ -287,6 +282,8 @@ internal sealed partial class TarHeader
     {
         globalPaxMetadata ??= new PaxMetadata();
         var pendingMetadata = globalPaxMetadata.Clone();
+        string? longName = null;
+        string? longLink = null;
         byte[] buffer;
         EntryType entryType;
 
@@ -305,13 +302,15 @@ internal sealed partial class TarHeader
             // to apply to the header that follows them.
             if (entryType == EntryType.LongName)
             {
-                pendingMetadata.Name = ReadLongName(reader, buffer);
+                longName = ReadLongName(reader, buffer);
+                pendingMetadata.Name = longName;
                 continue;
             }
 
             if (entryType == EntryType.LongLink)
             {
-                pendingMetadata.LinkName = ReadLongName(reader, buffer);
+                longLink = ReadLongName(reader, buffer);
+                pendingMetadata.LinkName = longLink;
                 continue;
             }
 
@@ -368,7 +367,7 @@ internal sealed partial class TarHeader
             }
         }
 
-        pendingMetadata.ApplyTo(this);
+        pendingMetadata.ApplyTo(this, longName, longLink);
 
         if (entryType != EntryType.LongName && Name.Length == 0)
         {
@@ -535,11 +534,13 @@ internal sealed partial class TarHeader
     {
         switch (key)
         {
+            // For interoperability, empty PAX names clear the override and
+            // fall back to a GNU extension or the base header.
             case "path":
-                pendingMetadata.Name = value;
+                pendingMetadata.Name = value.Length == 0 ? null : value;
                 break;
             case "linkpath":
-                pendingMetadata.LinkName = value;
+                pendingMetadata.LinkName = value.Length == 0 ? null : value;
                 break;
             case "size":
                 pendingMetadata.Size = ParsePaxInt64(value, key, allowNegative: false);
@@ -625,7 +626,7 @@ internal sealed partial class TarHeader
 
         try
         {
-            return EPOCH.AddSeconds(seconds).ToLocalTime();
+            return LibraryDefaults.Time.ToLocalTime(EPOCH.AddSeconds(seconds));
         }
         catch (ArgumentOutOfRangeException ex)
         {
@@ -800,7 +801,8 @@ internal sealed partial class TarHeader
 
     private void WriteModificationTime(byte[] buffer)
     {
-        var time = (long)(LastModifiedTime.ToUniversalTime() - EPOCH).TotalSeconds;
+        var modifiedUtc = LibraryDefaults.Time.ToUniversalTime(LastModifiedTime);
+        var time = (long)(modifiedUtc - EPOCH).TotalSeconds;
         if (time is >= 0 and <= MAX_OCTAL_FIELD_VALUE)
         {
             WriteOctalBytes(time, buffer, 136, 12);
@@ -812,7 +814,7 @@ internal sealed partial class TarHeader
         if (WriteFormat == TarHeaderWriteFormat.USTAR)
         {
             throw new InvalidFormatException(
-                $"TAR modification time {LastModifiedTime.ToUniversalTime():u} does not fit USTAR's eleven octal digits. Try using GNU Tar format instead."
+                $"TAR modification time {modifiedUtc:u} does not fit USTAR's eleven octal digits. Try using GNU Tar format instead."
             );
         }
 
@@ -856,7 +858,7 @@ internal sealed partial class TarHeader
 
         try
         {
-            return EPOCH.AddSeconds(seconds).ToLocalTime();
+            return LibraryDefaults.Time.ToLocalTime(EPOCH.AddSeconds(seconds));
         }
         catch (ArgumentOutOfRangeException ex)
         {

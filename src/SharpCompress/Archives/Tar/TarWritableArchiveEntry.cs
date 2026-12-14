@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.IO;
+using SharpCompress.Services;
 
 namespace SharpCompress.Archives.Tar;
 
@@ -28,7 +29,7 @@ internal sealed class TarWritableArchiveEntry : TarArchiveEntry, IWritableArchiv
         this.stream = stream;
         Key = path;
         Size = size;
-        LastModifiedTime = lastModified;
+        LastModifiedTime = LibraryDefaults.Time.ToLocalTime(lastModified);
         this.closeStream = closeStream;
         isDirectory = false;
     }
@@ -43,7 +44,7 @@ internal sealed class TarWritableArchiveEntry : TarArchiveEntry, IWritableArchiv
         stream = null;
         Key = directoryPath;
         Size = 0;
-        LastModifiedTime = lastModified;
+        LastModifiedTime = LibraryDefaults.Time.ToLocalTime(lastModified);
         closeStream = false;
         isDirectory = true;
     }

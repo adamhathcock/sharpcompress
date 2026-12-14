@@ -218,7 +218,7 @@ public class TestBase : IAsyncDisposable
     {
         var fi1 = new FileInfo(file1);
         var fi2 = new FileInfo(file2);
-        Assert.NotEqual(fi1.LastWriteTime, fi2.LastWriteTime);
+        Assert.NotEqual(fi1.LastWriteTimeUtc, fi2.LastWriteTimeUtc);
         Assert.Equal(fi1.Attributes, fi2.Attributes);
     }
 

@@ -554,7 +554,7 @@ public class SevenZipArchiveTests : ArchiveTests
             }
         );
         using var source = new MemoryStream(payload);
-        writer.Write("payload.bin", source, DateTime.UtcNow);
+        writer.Write("payload.bin", source, TestTime.Utc);
         return payload;
     }
 

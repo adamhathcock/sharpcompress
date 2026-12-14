@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+See the [0.50 to 0.51 migration guide](API_CHANGES_0.50_TO_0.51.md) for public API
+changes and replacements.
+
 LZMA2 now checks the same 64 MiB default against retained decoder history, not
 the declared dictionary size. Small 7z and XZ streams can declare a larger
 dictionary and still extract. Archives whose history grows past the limit

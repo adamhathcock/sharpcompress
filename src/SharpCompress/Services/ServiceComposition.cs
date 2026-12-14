@@ -52,7 +52,7 @@ internal partial class ServiceComposition
             .Root<IWritableArchiveFileOperations>("ArchiveFiles");
 }
 
-internal static class LibraryDefaults
+internal static partial class LibraryDefaults
 {
     // Do not construct built-in factories here: Factory owns their initialization and registration.
     private static ServiceComposition Composition { get; } =

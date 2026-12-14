@@ -273,6 +273,12 @@ foreach (var entry in archive.Entries)
 }
 ```
 
+`LastModifiedTime`, `CreatedTime`, `LastAccessedTime` and `ArchivedTime` return
+local `DateTime` values or `null` when unavailable. ZIP prefers NTFS timestamps,
+then Unix timestamps, then the DOS modification time. See the
+[timestamp comparison](TIMESTAMPS.md) for precision, field availability and
+changes to `DateTimeKind`.
+
 ### Creating Archives
 
 ```csharp

@@ -163,8 +163,8 @@ public class SevenZipWriterEncryptionTests : TestBase
             )
         )
         {
-            writer.WriteDirectory("a", DateTime.UtcNow);
-            writer.WriteDirectory("a/b", DateTime.UtcNow);
+            writer.WriteDirectory("a", TestTime.Utc);
+            writer.WriteDirectory("a/b", TestTime.Utc);
         }
 
         archiveStream.Position = 0;
@@ -219,22 +219,18 @@ public class SevenZipWriterEncryptionTests : TestBase
                 new AsyncOnlyStream(archiveStream),
                 options
             );
-            await writer.WriteDirectoryAsync("dir", DateTime.UtcNow);
-            await writer.WriteAsync(
-                "dir/large.bin",
-                new MemoryStream(LargeContent),
-                DateTime.UtcNow
-            );
-            await writer.WriteAsync("small.txt", new MemoryStream(SmallContent), DateTime.UtcNow);
-            await writer.WriteAsync("empty.txt", new MemoryStream(), DateTime.UtcNow);
+            await writer.WriteDirectoryAsync("dir", TestTime.Utc);
+            await writer.WriteAsync("dir/large.bin", new MemoryStream(LargeContent), TestTime.Utc);
+            await writer.WriteAsync("small.txt", new MemoryStream(SmallContent), TestTime.Utc);
+            await writer.WriteAsync("empty.txt", new MemoryStream(), TestTime.Utc);
         }
         else
         {
             using var writer = new SevenZipWriter(archiveStream, options);
-            writer.WriteDirectory("dir", DateTime.UtcNow);
-            writer.Write("dir/large.bin", new MemoryStream(LargeContent), DateTime.UtcNow);
-            writer.Write("small.txt", new MemoryStream(SmallContent), DateTime.UtcNow);
-            writer.Write("empty.txt", new MemoryStream(), DateTime.UtcNow);
+            writer.WriteDirectory("dir", TestTime.Utc);
+            writer.Write("dir/large.bin", new MemoryStream(LargeContent), TestTime.Utc);
+            writer.Write("small.txt", new MemoryStream(SmallContent), TestTime.Utc);
+            writer.Write("empty.txt", new MemoryStream(), TestTime.Utc);
         }
 
         return archiveStream.ToArray();

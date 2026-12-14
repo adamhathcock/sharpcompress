@@ -48,6 +48,15 @@ jobs:
     - name: Build and Test
       run: dotnet run --project build/build.csproj
 
+    - name: Check archive timestamps on a non-UTC host
+      if: matrix.os == 'ubuntu-latest'
+      env:
+        TZ: America/Los_Angeles
+      run: >-
+        dotnet test --project tests/SharpCompress.Test/SharpCompress.Test.csproj
+        -c Release -f net10.0 --no-build
+        --filter 'FullyQualifiedName~TimeProviderTests|FullyQualifiedName~ArchiveTimeZoneTests|FullyQualifiedName~GZipModificationTimeTests|FullyQualifiedName~GZip_Archive_SaveTo_Async_Preserves_Modification_Time|FullyQualifiedName~ZipDosTimeRangeTests|FullyQualifiedName~UnixTimeExtraFieldTests|FullyQualifiedName~NtfsExtraFieldTests|FullyQualifiedName~TarHeaderNumberRangeTests|FullyQualifiedName~PaxLocalHeader|FullyQualifiedName~PaxGlobalHeader|FullyQualifiedName~RarTimestampTests|FullyQualifiedName~ArcHeaderReadTests|FullyQualifiedName~AceHeaderReadTests|FullyQualifiedName~ArjHeaderReadTests'
+
     - name: Validate AOT Smoke Test
       if: matrix.os == 'ubuntu-latest'
       run: |

@@ -394,7 +394,7 @@ public class CompressionProviderTests
         using (var writer = new TarWriter(stream, options))
         {
             var data = Encoding.UTF8.GetBytes("Test content");
-            writer.Write("test.txt", new MemoryStream(data), DateTime.Now);
+            writer.Write("test.txt", new MemoryStream(data), TestTime.Local);
         }
 
         // Should have written compressed data
@@ -411,7 +411,7 @@ public class CompressionProviderTests
         using (var writer = new TarWriter(stream, options))
         {
             var data = Encoding.UTF8.GetBytes("Test content");
-            writer.Write("test.txt", new MemoryStream(data), DateTime.Now);
+            writer.Write("test.txt", new MemoryStream(data), TestTime.Local);
         }
 
         stream.Position = 0;
@@ -427,7 +427,7 @@ public class CompressionProviderTests
         using (var writer = new TarWriter(archiveStream, writeOptions))
         {
             var data = Encoding.UTF8.GetBytes("Test content for reading");
-            writer.Write("test.txt", new MemoryStream(data), DateTime.Now);
+            writer.Write("test.txt", new MemoryStream(data), TestTime.Local);
         }
 
         // Now read it back with a custom provider
@@ -458,7 +458,7 @@ public class CompressionProviderTests
         )
         {
             var data = Encoding.UTF8.GetBytes("Test content for context-required provider");
-            writer.Write("test.txt", new MemoryStream(data), DateTime.Now);
+            writer.Write("test.txt", new MemoryStream(data), TestTime.Local);
         }
 
         archiveStream.Position = 0;
@@ -527,7 +527,7 @@ public class CompressionProviderTests
         )
         {
             var data = Encoding.UTF8.GetBytes("tar archive provider usage");
-            writer.Write("test.txt", new MemoryStream(data), DateTime.Now);
+            writer.Write("test.txt", new MemoryStream(data), TestTime.Local);
         }
 
         var trackingProvider = new TrackingCompressionProvider(new GZipCompressionProvider());
@@ -556,7 +556,7 @@ public class CompressionProviderTests
         )
         {
             var data = Encoding.UTF8.GetBytes("tar async archive provider usage");
-            writer.Write("test.txt", new MemoryStream(data), DateTime.Now);
+            writer.Write("test.txt", new MemoryStream(data), TestTime.Local);
         }
 
         var trackingProvider = new TrackingCompressionProvider(new GZipCompressionProvider());
@@ -621,7 +621,7 @@ public class CompressionProviderTests
             writer.Write(
                 "test.txt",
                 new MemoryStream(Encoding.UTF8.GetBytes("tar archive provider usage")),
-                DateTime.Now
+                TestTime.Local
             );
         }
 
@@ -851,7 +851,7 @@ public class CompressionProviderTests
         using (var writer = new TarWriter(archiveStream, writeOptions))
         {
             var data = Encoding.UTF8.GetBytes("Content written with System.IO.Compression");
-            writer.Write("test.txt", new MemoryStream(data), DateTime.Now);
+            writer.Write("test.txt", new MemoryStream(data), TestTime.Local);
         }
 
         // Read back using internal provider (should be compatible)

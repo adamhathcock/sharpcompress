@@ -16,6 +16,7 @@ using SharpCompress.Compressors.PPMd;
 using SharpCompress.Compressors.ZStandard;
 using SharpCompress.IO;
 using SharpCompress.Providers;
+using SharpCompress.Services;
 
 namespace SharpCompress.Writers.Zip;
 
@@ -83,7 +84,7 @@ public partial class ZipWriter : AbstractWriter
         var compression = ToZipCompressionMethod(options.CompressionType ?? compressionType);
 
         entryPath = NormalizeFilename(entryPath);
-        options.ModificationDateTime ??= DateTime.Now;
+        options.ModificationDateTime ??= LibraryDefaults.Time.GetLocalDateTime();
         options.EntryComment ??= string.Empty;
         var entry = new ZipCentralDirectoryEntry(
             compression,

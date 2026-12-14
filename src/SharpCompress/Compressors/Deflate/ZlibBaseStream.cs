@@ -37,7 +37,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
-using SharpCompress.Common.Tar.Headers;
 using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Deflate;
@@ -71,7 +70,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
     private readonly CRC32 crc;
     protected internal string _GzipFileName;
     protected internal string _GzipComment;
-    protected internal DateTime _GzipMtime;
+    protected internal DateTime? _GzipMtime;
     protected internal int _gzipHeaderByteCount;
 
     private readonly Encoding _encoding;
@@ -681,7 +680,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         }
 
         var timet = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4));
-        _GzipMtime = TarHeader.EPOCH.AddSeconds(timet);
+        _GzipMtime = GZipStream.DecodeMtime(timet);
         totalBytesRead += header.Length;
         if ((header[3] & 0x04) == 0x04)
         {
@@ -752,7 +751,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         }
 
         var timet = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4));
-        _GzipMtime = TarHeader.EPOCH.AddSeconds(timet);
+        _GzipMtime = GZipStream.DecodeMtime(timet);
         totalBytesRead += header.Length;
         if ((header[3] & 0x04) == 0x04)
         {

@@ -33,12 +33,8 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         Flags = (HeaderFlags)BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(4));
         CompressionMethod = (ZipCompressionMethod)
             BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(6));
-        OriginalLastModifiedTime = LastModifiedTime = BinaryPrimitives.ReadUInt16LittleEndian(
-            header.Slice(8)
-        );
-        OriginalLastModifiedDate = LastModifiedDate = BinaryPrimitives.ReadUInt16LittleEndian(
-            header.Slice(10)
-        );
+        OriginalLastModifiedTime = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(8));
+        OriginalLastModifiedDate = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(10));
         Crc = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(12));
         IsCrcAvailable = true;
         CompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(16));
@@ -74,7 +70,7 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
             Comment = ArchiveEncoding.Decode(comment);
         }
 
-        var (unicodePathExtra, zip64ExtraData, unixTimeExtra) = LoadExtra(extra);
+        var (unicodePathExtra, zip64ExtraData) = LoadExtra(extra);
         if (
             unicodePathExtra is not null
             && ArchiveEncoding.Forced is null
@@ -84,7 +80,7 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
             Name = unicodeName;
         }
 
-        if (zip64ExtraData != null)
+        if (zip64ExtraData is not null)
         {
             zip64ExtraData.Process(
                 UncompressedSize,
@@ -108,8 +104,6 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
                 RelativeOffsetOfEntryHeader = zip64ExtraData.RelativeOffsetOfEntryHeader;
             }
         }
-
-        ApplyUnixTime(unixTimeExtra);
     }
 
     internal ushort Version { get; private set; }

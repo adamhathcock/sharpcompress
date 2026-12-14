@@ -191,6 +191,7 @@ public class TarReaderAsyncTests : ReaderTests
     [Fact]
     public async ValueTask Tar_PaxLocalHeader_Reader_Async()
     {
+        using var scope = TestTime.Freeze(330);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxLocalHeader.tar");
 
         using Stream stream = File.OpenRead(archivePath);
@@ -204,7 +205,7 @@ public class TarReaderAsyncTests : ReaderTests
         Assert.Equal(2345, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), firstEntry.Mode);
 
-        var expectedTime = DateTimeOffset.FromUnixTimeSeconds(1700000000).LocalDateTime;
+        var expectedTime = TestTime.LocalAt(330, 1700000000);
         Assert.Equal(expectedTime, firstEntry.LastModifiedTime);
 
         using (var entryStream = await reader.OpenEntryStreamAsync())
@@ -243,13 +244,14 @@ public class TarReaderAsyncTests : ReaderTests
     [Fact]
     public async ValueTask Tar_PaxGlobalHeader_Reader_Async()
     {
+        using var scope = TestTime.Freeze(-480);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxGlobalHeader.tar");
 
         using Stream stream = File.OpenRead(archivePath);
         await using var reader = await TarReader.OpenAsyncReader(stream);
 
-        var globalTime = DateTimeOffset.FromUnixTimeSeconds(1700000100).LocalDateTime;
-        var localOverrideTime = DateTimeOffset.FromUnixTimeSeconds(1700000200).LocalDateTime;
+        var globalTime = TestTime.LocalAt(-480, 1700000100);
+        var localOverrideTime = TestTime.LocalAt(-480, 1700000200);
 
         Assert.True(await reader.MoveToNextEntryAsync());
         var firstEntry = (TarEntry)reader.Entry;

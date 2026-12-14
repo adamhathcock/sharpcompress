@@ -122,35 +122,6 @@ public abstract partial class AceHeader
         return true;
     }
 
-    protected DateTime ConvertDosDateTime(uint dosDateTime)
-    {
-        try
-        {
-            int second = (int)(dosDateTime & 0x1F) * 2;
-            int minute = (int)((dosDateTime >> 5) & 0x3F);
-            int hour = (int)((dosDateTime >> 11) & 0x1F);
-            int day = (int)((dosDateTime >> 16) & 0x1F);
-            int month = (int)((dosDateTime >> 21) & 0x0F);
-            int year = (int)((dosDateTime >> 25) & 0x7F) + 1980;
-
-            if (
-                day < 1
-                || day > 31
-                || month < 1
-                || month > 12
-                || hour > 23
-                || minute > 59
-                || second > 59
-            )
-            {
-                return DateTime.MinValue;
-            }
-
-            return new DateTime(year, month, day, hour, minute, second);
-        }
-        catch
-        {
-            return DateTime.MinValue;
-        }
-    }
+    protected DateTime ConvertDosDateTime(uint dosDateTime) =>
+        Utility.DosDateToDateTime(dosDateTime, useFallback: false);
 }

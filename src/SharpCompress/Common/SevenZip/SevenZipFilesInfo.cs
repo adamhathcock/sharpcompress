@@ -3,6 +3,7 @@ using System.Buffers;
 using System.IO;
 using System.Text;
 using SharpCompress.Compressors.LZMA.Utilities;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.SevenZip;
 
@@ -176,7 +177,7 @@ internal sealed class SevenZipFilesInfoWriter
         {
             if (Entries[i].ModificationTime is { } mtime)
             {
-                var fileTime = (ulong)mtime.ToUniversalTime().ToFileTimeUtc();
+                var fileTime = (ulong)LibraryDefaults.Time.ToUniversalTime(mtime).ToFileTimeUtc();
                 System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(buf, fileTime);
                 stream.Write(buf);
             }

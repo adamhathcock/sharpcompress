@@ -33,7 +33,7 @@ public class Lzma2ParallelDictionaryLimitTests : TestBase
         {
             // Two full-reset chunks make the file-backed parallel path eligible.
             using var source = new MemoryStream(new byte[(2 << 20) + (1 << 16)]);
-            writer.Write("payload.bin", source, DateTime.UtcNow);
+            writer.Write("payload.bin", source, TestTime.Utc);
         }
         DictionarySizeLimits.Lzma2 = 4096;
         using var archive = SevenZipArchive.OpenArchive(

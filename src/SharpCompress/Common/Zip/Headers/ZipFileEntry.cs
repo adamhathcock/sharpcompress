@@ -57,21 +57,9 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
     internal ushort OriginalLastModifiedDate { get; set; }
 
     /// <summary>
-    /// The last modified date from the UnixTimeExtraField, if present, or the
-    /// Local or Cental Directory header, if not.
-    /// </summary>
-    internal ushort LastModifiedDate { get; set; }
-
-    /// <summary>
     /// The last modified time as read from the Local or Central Directory header.
     /// </summary>
     internal ushort OriginalLastModifiedTime { get; set; }
-
-    /// <summary>
-    /// The last modified time from the UnixTimeExtraField, if present, or the
-    /// Local or Cental Directory header, if not.
-    /// </summary>
-    internal ushort LastModifiedTime { get; set; }
 
     internal uint Crc { get; set; }
 
@@ -114,13 +102,11 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
 
     protected (
         ExtraUnicodePathExtraField? UnicodePath,
-        Zip64ExtendedInformationExtraField? Zip64,
-        UnixTimeExtraField? UnixTime
+        Zip64ExtendedInformationExtraField? Zip64
     ) LoadExtra(byte[] extra)
     {
         ExtraUnicodePathExtraField? unicodePath = null;
         Zip64ExtendedInformationExtraField? zip64 = null;
-        UnixTimeExtraField? unixTime = null;
         for (var i = 0; i < extra.Length; )
         {
             // Ensure we have at least a header (2-byte ID + 2-byte length)
@@ -168,26 +154,11 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
                 case Zip64ExtendedInformationExtraField sizes:
                     zip64 ??= sizes;
                     break;
-                case UnixTimeExtraField time:
-                    unixTime ??= time;
-                    break;
             }
 
             i += length + 4;
         }
-        return (unicodePath, zip64, unixTime);
-    }
-
-    protected void ApplyUnixTime(UnixTimeExtraField? field)
-    {
-        var times = field?.UnicodeTimes;
-        var timestamp = times?.Item1 ?? times?.Item2 ?? times?.Item3;
-        if (timestamp.HasValue)
-        {
-            var dosTime = Utility.DateTimeToDosTime(timestamp.Value);
-            LastModifiedDate = (ushort)(dosTime >> 16);
-            LastModifiedTime = (ushort)dosTime;
-        }
+        return (unicodePath, zip64);
     }
 
     internal ZipFilePart? Part { get; set; }

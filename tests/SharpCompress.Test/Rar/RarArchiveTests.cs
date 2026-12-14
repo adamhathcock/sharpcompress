@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using SharpCompress.Archives;
@@ -324,6 +325,49 @@ public class RarArchiveTests : ArchiveTests
             ],
             true
         );
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Rar5_MultiSolid_ExtractAllEntries_Crc_Matches_Entries(bool extract)
+    {
+        using var archive = RarArchive.OpenArchive(
+            Enumerable
+                .Range(1, 6)
+                .Select(i => new FileInfo(
+                    Path.Combine(TEST_ARCHIVES_PATH, $"Rar.multi.solid.part{i:00}.rar")
+                ))
+                .ToArray()
+        );
+        Assert.Contains(archive.Entries, entry => entry.IsSplitAfter);
+        var expected = archive
+            .Entries.Where(entry => !entry.IsDirectory)
+            .Select(entry => (entry.Key, entry.Crc))
+            .ToList();
+
+        // The archive has already read every volume, so the CRC is right before extraction too.
+        var beforeExtraction = new List<(string?, long)>();
+        var entries = new List<IEntry>();
+        using (var reader = archive.ExtractAllEntries())
+        {
+            while (reader.MoveToNextEntry())
+            {
+                var entry = reader.Entry;
+                if (!entry.IsDirectory)
+                {
+                    beforeExtraction.Add((entry.Key, entry.Crc));
+                    entries.Add(entry);
+                    if (extract)
+                    {
+                        reader.WriteEntryTo(Stream.Null);
+                    }
+                }
+            }
+        }
+
+        Assert.Equal(expected, beforeExtraction);
+        Assert.Equal(expected, entries.Select(entry => (entry.Key, entry.Crc)).ToList());
+    }
 
     [Fact]
     public void RarNoneArchiveFileRead() => ArchiveFileRead("Rar.none.rar");

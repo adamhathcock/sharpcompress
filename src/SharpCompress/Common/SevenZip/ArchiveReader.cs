@@ -10,6 +10,7 @@ using SharpCompress.Compressors.Deflate64;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.IO;
+using SharpCompress.Services;
 using BlockType = SharpCompress.Compressors.LZMA.Utilities.BlockType;
 
 namespace SharpCompress.Common.SevenZip;
@@ -167,7 +168,7 @@ internal partial class ArchiveReader
 
     private DateTime TranslateTime(long time) =>
         // FILETIME = 100-nanosecond intervals since January 1, 1601 (UTC)
-        DateTime.FromFileTimeUtc(time).ToLocalTime();
+        LibraryDefaults.Time.ToLocalTime(DateTime.FromFileTimeUtc(time));
 
     private DateTime? TranslateTime(long? time)
     {

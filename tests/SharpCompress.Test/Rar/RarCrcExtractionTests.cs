@@ -109,6 +109,53 @@ public class RarCrcExtractionTests : ArchiveTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rar5_Split_Entry_Without_Final_Checksum_Extracts(bool useArchive)
+    {
+        using var firstVolume = CreateFirstSplitVolume();
+        using var lastVolume = CreateLastSplitVolume();
+        Stream[] volumes = [firstVolume, lastVolume];
+        using var archive = useArchive ? RarArchive.OpenArchive(volumes) : null;
+        using var reader = archive?.ExtractAllEntries() ?? RarReader.OpenReader(volumes);
+        using var output = new MemoryStream();
+
+        Assert.True(reader.MoveToNextEntry());
+        var entry = reader.Entry;
+        Assert.Equal(0xD1256687L, entry.Crc);
+        reader.WriteEntryTo(output);
+        Assert.Equal("hello", Encoding.UTF8.GetString(output.ToArray()));
+        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.False(reader.MoveToNextEntry());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rar5_Split_Entry_Without_Final_Checksum_Extracts_Async(bool useArchive)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var firstVolume = CreateFirstSplitVolume();
+        using var lastVolume = CreateLastSplitVolume();
+        Stream[] volumes = [firstVolume, lastVolume];
+        await using var archive = useArchive
+            ? await RarArchive.OpenAsyncArchive(volumes, cancellationToken: cancellationToken)
+            : null;
+        await using var reader = archive is not null
+            ? await archive.ExtractAllEntriesAsync()
+            : (IAsyncReader)RarReader.OpenReader(volumes);
+        using var output = new MemoryStream();
+
+        Assert.True(await reader.MoveToNextEntryAsync(cancellationToken));
+        var entry = reader.Entry;
+        Assert.Equal(0xD1256687L, entry.Crc);
+        await reader.WriteEntryToAsync(output, cancellationToken);
+        Assert.Equal("hello", Encoding.UTF8.GetString(output.ToArray()));
+        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.False(await reader.MoveToNextEntryAsync(cancellationToken));
+    }
+
     private static async Task<int> Read(Stream input, byte[] buffer, int count, int readMode)
     {
         if (readMode == 0)
@@ -124,16 +171,39 @@ public class RarCrcExtractionTests : ArchiveTests
         return await input.ReadAsync(buffer, 0, count, CancellationToken.None);
     }
 
-    private static MemoryStream CreateChecksumFreeArchive()
+    private static MemoryStream CreateChecksumFreeArchive() =>
+        // Stored RAR5 file, no CRC flag or hash extra record; all vints fit in one byte.
+        CreateRar5Volume([1, 0, 0], [2, 2, 5, 0, 5, 0, 0, 1, 1, (byte)'a'], "hello");
+
+    private static MemoryStream CreateFirstSplitVolume() =>
+        CreateRar5Volume(
+            [1, 0, 0x05], // First volume of a solid archive.
+            [2, 0x12, 2, 4, 5, 0, 0x87, 0x66, 0x25, 0xD1, 0, 1, 1, (byte)'a'],
+            "he", // The non-final part stores the CRC of these packed bytes.
+            moreVolumes: true
+        );
+
+    private static MemoryStream CreateLastSplitVolume() =>
+        CreateRar5Volume(
+            [1, 0, 0x07, 1], // Second volume of a solid archive.
+            [2, 0x0A, 3, 0, 5, 0, 0, 1, 1, (byte)'a'], // No whole-file checksum.
+            "llo"
+        );
+
+    private static MemoryStream CreateRar5Volume(
+        byte[] archiveHeader,
+        byte[] fileHeader,
+        string payload,
+        bool moreVolumes = false
+    )
     {
         var archive = new MemoryStream();
         using var writer = new BinaryWriter(archive, Encoding.UTF8, leaveOpen: true);
         writer.Write(new byte[] { 0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00 });
-        WriteHeader([1, 0, 0]);
-        // Stored RAR5 file, no CRC flag or hash extra record; all vints fit in one byte.
-        WriteHeader([2, 2, 5, 0, 5, 0, 0, 1, 1, (byte)'a']);
-        writer.Write(Encoding.UTF8.GetBytes("hello"));
-        WriteHeader([5, 0, 0]);
+        WriteHeader(archiveHeader);
+        WriteHeader(fileHeader);
+        writer.Write(Encoding.UTF8.GetBytes(payload));
+        WriteHeader([5, 0, moreVolumes ? (byte)1 : (byte)0]);
         archive.Position = 0;
         return archive;
 
