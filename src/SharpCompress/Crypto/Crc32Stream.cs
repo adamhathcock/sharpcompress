@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -84,6 +85,21 @@ public sealed class Crc32Stream : Stream
     }
 
 #if !LEGACY_DOTNET
+    // Keep calling the destination's array overload even when the caller can
+    // await a pooled ValueTask directly.
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask WriteArrayAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
+        await stream.WriteAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+        seed = CalculateCrc(_table, seed, buffer.AsSpan(offset, count));
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public override async ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
         CancellationToken cancellationToken = default

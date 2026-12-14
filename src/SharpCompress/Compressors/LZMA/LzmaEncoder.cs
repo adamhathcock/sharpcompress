@@ -3,11 +3,13 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.RangeCoder;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
 
@@ -402,11 +404,9 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         }
     }
 
-    private class LenPriceTableEncoder : LenEncoder
+    private class LenPriceTableEncoder : LenEncoder, IDisposable
     {
-        private readonly uint[] _prices = new uint[
-            Base.K_NUM_LEN_SYMBOLS << Base.K_NUM_POS_STATES_BITS_ENCODING_MAX
-        ];
+        private uint[] _prices = Array.Empty<uint>();
         private uint _tableSize;
         private readonly uint[] _counters = new uint[Base.K_NUM_POS_STATES_ENCODING_MAX];
 
@@ -423,9 +423,29 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
 
         public void UpdateTables(uint numPosStates)
         {
+            var count = checked((int)(numPosStates * Base.K_NUM_LEN_SYMBOLS));
+            if (_prices.Length < count || _prices.Length >= count * 2)
+            {
+                var replacement = ArrayPool<uint>.Shared.Rent(count);
+                Dispose();
+                _prices = replacement;
+            }
+
+            // Keep the full symbol stride. Entries outside the priced prefix
+            // must start at zero, just as they did with the old fixed array.
+            Array.Clear(_prices, 0, count);
             for (uint posState = 0; posState < numPosStates; posState++)
             {
                 UpdateTable(posState);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_prices.Length != 0)
+            {
+                ArrayPool<uint>.Shared.Return(_prices);
+                _prices = Array.Empty<uint>();
             }
         }
 
@@ -493,7 +513,9 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
 
     private Optimal[] _optimum;
     private BinTree _matchFinder;
+    private ReadOnlyMemoryStream _inputAdapter;
     private readonly RangeCoder.Encoder _rangeEncoder = new();
+    internal long FinalRangeFlushBytes => _rangeEncoder.FinalRangeFlushBytes;
 
     private readonly BitEncoder[] _isMatch = new BitEncoder[
         Base.K_NUM_STATES << Base.K_NUM_POS_STATES_BITS_MAX
@@ -605,6 +627,11 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
 
     public void Dispose()
     {
+        ReleaseOutStream();
+        _inputAdapter?.Dispose();
+        _inputAdapter = null;
+        _lenEncoder.Dispose();
+        _repMatchLenEncoder.Dispose();
         if (_optimum is not null)
         {
             ArrayPool<Optimal>.Shared.Return(_optimum);
@@ -613,6 +640,32 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         _literalEncoder.Dispose();
         _matchFinder?.Dispose();
         _matchFinder = null;
+    }
+
+    internal InputScope BorrowInput(byte[] buffer, int index, int count)
+    {
+        ThrowHelper.ThrowIfNull(buffer, nameof(buffer));
+        ThrowHelper.ThrowIfNegative(index, nameof(index));
+        ThrowHelper.ThrowIfNegative(count, nameof(count));
+        if (index > buffer.Length - count)
+        {
+            throw new ArgumentException("Offset and length exceed the buffer bounds.");
+        }
+        return BorrowInput(buffer.AsMemory(index, count));
+    }
+
+    internal InputScope BorrowInput(ReadOnlyMemory<byte> memory)
+    {
+        var input = _inputAdapter ??= new ReadOnlyMemoryStream(default);
+        input.Reset(memory);
+        return new InputScope(input);
+    }
+
+    internal readonly struct InputScope(ReadOnlyMemoryStream input) : IDisposable
+    {
+        public Stream Stream => input;
+
+        public void Dispose() => input.Reset(default);
     }
 
     private void SetWriteEndMarkerMode(bool writeEndMarker) => _writeEndMark = writeEndMarker;
@@ -1701,6 +1754,7 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<(long inSize, long outSize, bool finished)> CodeOneBlockAsync(
         CancellationToken cancellationToken = default
     )
@@ -2081,6 +2135,7 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<long> CodeAsync(
         Stream inStream,
         bool final,
@@ -2097,6 +2152,10 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
                     .ConfigureAwait(false);
                 if (finished)
                 {
+                    // Publish emitted bytes before the caller can switch to synchronous writes.
+                    await _rangeEncoder
+                        .FlushBufferedOutputAsync(cancellationToken)
+                        .ConfigureAwait(false);
                     return processedInSize;
                 }
             }

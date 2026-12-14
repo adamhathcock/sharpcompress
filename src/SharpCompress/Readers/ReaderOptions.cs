@@ -83,7 +83,8 @@ public sealed record ReaderOptions : IReaderOptions
     public int BufferSize { get; set; } = Constants.BufferSize;
 
     /// <summary>
-    /// Provide a hint for the extension of the archive being read, can speed up finding the correct decoder.  Should be without the leading period in the form like: tar.gz or zip
+    /// Provide an archive extension hint without the leading period, such as tar.gz or zip.
+    /// A 7z hint makes seekable archive detection try the 7z signature first.
     /// </summary>
     public string? ExtensionHint { get; set; }
 

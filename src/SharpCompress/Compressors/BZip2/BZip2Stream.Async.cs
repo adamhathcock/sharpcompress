@@ -58,7 +58,7 @@ public sealed partial class BZip2Stream : IAsyncDisposable
                     decompressConcatenated,
                     leaveOpen,
                     tolerateTruncatedStream,
-                    cancellationToken
+                    cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
         }

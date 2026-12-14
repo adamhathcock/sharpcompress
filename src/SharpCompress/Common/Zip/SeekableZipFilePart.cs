@@ -22,8 +22,7 @@ internal partial class SeekableZipFilePart : ZipFilePart
         _directoryEntryHeader = header;
     }
 
-    internal bool HasDeferredSizes =>
-        FlagUtility.HasFlag(_directoryEntryHeader.Flags, HeaderFlags.UsePostDataDescriptor);
+    internal bool HasDeferredSizes => _directoryEntryHeader.UsesDataDescriptor;
 
     protected override Stream CreateBaseStream()
     {

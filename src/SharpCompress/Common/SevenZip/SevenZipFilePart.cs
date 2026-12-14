@@ -16,7 +16,6 @@ internal class SevenZipFilePart : FilePart
         Stream stream,
         ArchiveDatabase database,
         int index,
-        CFileItem fileEntry,
         IArchiveEncoding archiveEncoding,
         bool enableParallelism = false
     )
@@ -26,14 +25,13 @@ internal class SevenZipFilePart : FilePart
         _database = database;
         _enableParallelism = enableParallelism;
         Index = index;
-        Header = fileEntry;
         if (Header.HasStream)
         {
             Folder = database._folders[database._fileIndexToFolderIndexMap[index]];
         }
     }
 
-    internal CFileItem Header { get; }
+    internal ref CFileItem Header => ref _database._files[Index];
     internal CFolder? Folder { get; }
 
     internal override string FilePartName => Header.Name;

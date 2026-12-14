@@ -1,30 +1,43 @@
+using System;
+using System.Buffers.Binary;
 using System.IO;
-using System.Linq;
 
 namespace SharpCompress.Common.Zip.Headers;
 
 internal partial class LocalEntryHeader : ZipFileEntry
 {
+    private const int FixedHeaderSize = 26; // Excludes the signature already read by the factory.
+
     public LocalEntryHeader(IArchiveEncoding archiveEncoding)
         : base(ZipHeaderType.LocalEntry, archiveEncoding) { }
 
     internal override void Read(BinaryReader reader)
     {
-        Version = reader.ReadUInt16();
-        Flags = (HeaderFlags)reader.ReadUInt16();
-        CompressionMethod = (ZipCompressionMethod)reader.ReadUInt16();
-        OriginalLastModifiedTime = reader.ReadUInt16();
-        OriginalLastModifiedDate = reader.ReadUInt16();
-        Crc = reader.ReadUInt32();
-        IsCrcAvailable = !Flags.HasFlag(HeaderFlags.UsePostDataDescriptor);
-        CompressedSize = reader.ReadUInt32();
-        UncompressedSize = reader.ReadUInt32();
-        var nameLength = reader.ReadUInt16();
-        var extraLength = reader.ReadUInt16();
+        Span<byte> header = stackalloc byte[FixedHeaderSize];
+        ReadFixedHeader(reader, header);
+        var (nameLength, extraLength) = ParseFixedHeader(header);
         var name = reader.ReadBytes(nameLength);
         var extra = reader.ReadBytes(extraLength);
 
         ProcessReadData(name, extra);
+    }
+
+    private (ushort NameLength, ushort ExtraLength) ParseFixedHeader(ReadOnlySpan<byte> header)
+    {
+        Version = BinaryPrimitives.ReadUInt16LittleEndian(header);
+        Flags = (HeaderFlags)BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(2));
+        CompressionMethod = (ZipCompressionMethod)
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(4));
+        OriginalLastModifiedTime = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(6));
+        OriginalLastModifiedDate = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(8));
+        Crc = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(10));
+        IsCrcAvailable = !UsesDataDescriptor;
+        CompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(14));
+        UncompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(18));
+        return (
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(22)),
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(24))
+        );
     }
 
     private void ProcessReadData(byte[] name, byte[] extra)
@@ -36,7 +49,7 @@ internal partial class LocalEntryHeader : ZipFileEntry
         //         the filename and comment fields for this file
         //         MUST be encoded using UTF-8. (see APPENDIX D)
 
-        if (Flags.HasFlag(HeaderFlags.Efs))
+        if ((Flags & HeaderFlags.Efs) != 0)
         {
             Name = ArchiveEncoding.Decode(name, EncodingType.UTF8);
         }
@@ -45,19 +58,15 @@ internal partial class LocalEntryHeader : ZipFileEntry
             Name = ArchiveEncoding.Decode(name);
         }
 
-        LoadExtra(extra);
-
-        var unicodePathExtra = Extra.OfType<ExtraUnicodePathExtraField>().FirstOrDefault();
+        var (unicodePathExtra, zip64ExtraData) = LoadExtra(extra);
         if (
-            unicodePathExtra != null
-            && ArchiveEncoding.Forced == null
+            unicodePathExtra is not null
+            && ArchiveEncoding.Forced is null
             && unicodePathExtra.TryGetUnicodeName(name, out var unicodeName)
         )
         {
             Name = unicodeName;
         }
-
-        var zip64ExtraData = Extra.OfType<Zip64ExtendedInformationExtraField>().FirstOrDefault();
 
         // Remember ZIP64 before the extra field replaces size sentinels with values
         // that may be small (or zero placeholders). Descriptor width must not depend
@@ -67,7 +76,7 @@ internal partial class LocalEntryHeader : ZipFileEntry
             || UncompressedSize == uint.MaxValue
             || zip64ExtraData is not null;
 
-        if (zip64ExtraData != null)
+        if (zip64ExtraData is not null)
         {
             zip64ExtraData.Process(UncompressedSize, CompressedSize, 0, 0);
 

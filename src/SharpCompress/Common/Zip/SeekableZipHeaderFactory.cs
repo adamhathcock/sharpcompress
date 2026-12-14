@@ -1,8 +1,5 @@
-using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
-using System.Threading.Tasks;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.IO;
 
@@ -17,7 +14,7 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
     private const int MAX_SEARCH_LENGTH_FOR_EOCD = 65557;
     private bool _zip64;
 
-    private static readonly byte[] needle = { 0x06, 0x05, 0x4b, 0x50 };
+    private static readonly byte[] DirectoryEndSignature = { 0x50, 0x4b, 0x05, 0x06 };
 
     internal SeekableZipHeaderFactory(string? password, IArchiveEncoding archiveEncoding)
         : base(StreamingMode.Seekable, password, archiveEncoding) { }
@@ -95,61 +92,6 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
         }
     }
 
-    private static bool IsMatch(Span<byte> haystack, int position, byte[] needle)
-    {
-        for (var i = 0; i < needle.Length; i++)
-        {
-            if (haystack[position + i] != needle[i])
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static void SeekBackToHeader(Stream stream)
-    {
-        // Minimum EOCD length
-        if (stream.Length < MINIMUM_EOCD_LENGTH)
-        {
-            throw new ArchiveException(
-                "Could not find Zip file Directory at the end of the file. File may be corrupted."
-            );
-        }
-
-        var len =
-            stream.Length < MAX_SEARCH_LENGTH_FOR_EOCD
-                ? (int)stream.Length
-                : MAX_SEARCH_LENGTH_FOR_EOCD;
-        stream.Seek(-len, SeekOrigin.End);
-
-        var seek = ArrayPool<byte>.Shared.Rent(len);
-        try
-        {
-            stream.ReadExact(seek, 0, len);
-            // Only reverse and search the bytes read, not the unused tail of a pooled array.
-            var span = seek.AsSpan(0, len);
-            span.Reverse();
-
-            // Include the minimum EOCD region so empty ZIP archives can be found.
-            for (var pos_from_end = 0; pos_from_end <= len - needle.Length; ++pos_from_end)
-            {
-                if (IsMatch(span, pos_from_end, needle))
-                {
-                    stream.Seek(-pos_from_end, SeekOrigin.End);
-                    return;
-                }
-            }
-
-            throw new ArchiveException("Failed to locate the Zip Header");
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(seek);
-        }
-    }
-
     internal LocalEntryHeader GetLocalHeader(
         Stream stream,
         DirectoryEntryHeader directoryEntryHeader
@@ -197,7 +139,7 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
         localEntryHeader.ExternalFileAttributes = directoryEntryHeader.ExternalFileAttributes;
         localEntryHeader.Comment = directoryEntryHeader.Comment;
 
-        if (FlagUtility.HasFlag(localEntryHeader.Flags, HeaderFlags.UsePostDataDescriptor))
+        if (localEntryHeader.UsesDataDescriptor)
         {
             localEntryHeader.Crc = directoryEntryHeader.Crc;
             localEntryHeader.IsCrcAvailable = true;

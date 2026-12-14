@@ -1,38 +1,53 @@
+using System;
+using System.Buffers.Binary;
 using System.IO;
-using System.Linq;
 
 namespace SharpCompress.Common.Zip.Headers;
 
 internal partial class DirectoryEntryHeader : ZipFileEntry
 {
+    private const int FixedHeaderSize = 42; // Excludes the signature already read by the factory.
+
     public DirectoryEntryHeader(IArchiveEncoding archiveEncoding)
         : base(ZipHeaderType.DirectoryEntry, archiveEncoding) { }
 
     internal override void Read(BinaryReader reader)
     {
-        Version = reader.ReadUInt16();
-        VersionNeededToExtract = reader.ReadUInt16();
-        Flags = (HeaderFlags)reader.ReadUInt16();
-        CompressionMethod = (ZipCompressionMethod)reader.ReadUInt16();
-        OriginalLastModifiedTime = reader.ReadUInt16();
-        OriginalLastModifiedDate = reader.ReadUInt16();
-        Crc = reader.ReadUInt32();
-        IsCrcAvailable = true;
-        CompressedSize = reader.ReadUInt32();
-        UncompressedSize = reader.ReadUInt32();
-        var nameLength = reader.ReadUInt16();
-        var extraLength = reader.ReadUInt16();
-        var commentLength = reader.ReadUInt16();
-        DiskNumberStart = reader.ReadUInt16();
-        InternalFileAttributes = reader.ReadUInt16();
-        ExternalFileAttributes = reader.ReadUInt32();
-        RelativeOffsetOfEntryHeader = reader.ReadUInt32();
+        Span<byte> header = stackalloc byte[FixedHeaderSize];
+        ReadFixedHeader(reader, header);
+        var (nameLength, extraLength, commentLength) = ParseFixedHeader(header);
 
         var name = reader.ReadBytes(nameLength);
         var extra = reader.ReadBytes(extraLength);
         var comment = reader.ReadBytes(commentLength);
 
         ProcessReadData(name, extra, comment);
+    }
+
+    private (ushort NameLength, ushort ExtraLength, ushort CommentLength) ParseFixedHeader(
+        ReadOnlySpan<byte> header
+    )
+    {
+        Version = BinaryPrimitives.ReadUInt16LittleEndian(header);
+        VersionNeededToExtract = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(2));
+        Flags = (HeaderFlags)BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(4));
+        CompressionMethod = (ZipCompressionMethod)
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(6));
+        OriginalLastModifiedTime = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(8));
+        OriginalLastModifiedDate = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(10));
+        Crc = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(12));
+        IsCrcAvailable = true;
+        CompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(16));
+        UncompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(20));
+        DiskNumberStart = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(30));
+        InternalFileAttributes = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(32));
+        ExternalFileAttributes = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(34));
+        RelativeOffsetOfEntryHeader = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(38));
+        return (
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(24)),
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(26)),
+            BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(28))
+        );
     }
 
     private void ProcessReadData(byte[] name, byte[] extra, byte[] comment)
@@ -44,7 +59,7 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         //         the filename and comment fields for this file
         //         MUST be encoded using UTF-8. (see APPENDIX D)
 
-        if (Flags.HasFlag(HeaderFlags.Efs))
+        if ((Flags & HeaderFlags.Efs) != 0)
         {
             Name = ArchiveEncoding.Decode(name, EncodingType.UTF8);
             Comment = ArchiveEncoding.Decode(comment, EncodingType.UTF8);
@@ -55,20 +70,17 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
             Comment = ArchiveEncoding.Decode(comment);
         }
 
-        LoadExtra(extra);
-
-        var unicodePathExtra = Extra.OfType<ExtraUnicodePathExtraField>().FirstOrDefault();
+        var (unicodePathExtra, zip64ExtraData) = LoadExtra(extra);
         if (
-            unicodePathExtra != null
-            && ArchiveEncoding.Forced == null
+            unicodePathExtra is not null
+            && ArchiveEncoding.Forced is null
             && unicodePathExtra.TryGetUnicodeName(name, out var unicodeName)
         )
         {
             Name = unicodeName;
         }
 
-        var zip64ExtraData = Extra.OfType<Zip64ExtendedInformationExtraField>().FirstOrDefault();
-        if (zip64ExtraData != null)
+        if (zip64ExtraData is not null)
         {
             zip64ExtraData.Process(
                 UncompressedSize,

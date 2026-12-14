@@ -1,9 +1,13 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Running;
 using BenchmarkDotNet.Toolchains.InProcess.Emit;
+using SharpCompress.Compressors;
+using SharpCompress.Compressors.BZip2;
 
 namespace SharpCompress.Performance;
 
@@ -32,77 +36,175 @@ public class Program
 
     private static async Task RunWithProfiler(string[] args)
     {
-        var profileType = "cpu"; // Default to CPU profiling
+        var profileType = "cpu";
         var outputPath = "./profiler-snapshots";
+        var workload = "rar";
+        string? inputPath = null;
+        int? iterations = null;
+        var useAsync = false;
 
-        // Parse arguments
-        for (int i = 1; i < args.Length; i++)
-        {
-            if (args[i].Equals("--type", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-            {
-                profileType = args[++i].ToLowerInvariant();
-            }
-            else if (
-                args[i].Equals("--output", StringComparison.OrdinalIgnoreCase)
-                && i + 1 < args.Length
-            )
-            {
-                outputPath = args[++i];
-            }
-        }
-
-        Console.WriteLine($"Running with JetBrains Profiler ({profileType} mode)");
-        Console.WriteLine($"Output path: {outputPath}");
-        Console.WriteLine();
-        Console.WriteLine(
-            "Usage: dotnet run --project SharpCompress.Performance.csproj -c Release -- --profile [--type cpu|memory] [--output <path>]"
-        );
-        Console.WriteLine();
-
-        // Run a sample benchmark with profiling
-        await RunSampleBenchmarkWithProfiler(profileType, outputPath);
-    }
-
-    private static async Task RunSampleBenchmarkWithProfiler(string profileType, string outputPath)
-    {
         try
         {
-            IDisposable? profiler = null;
-
-            if (profileType == "cpu")
+            for (var i = 1; i < args.Length; i++)
             {
-                profiler = Test.JetbrainsProfiler.Cpu(outputPath);
-            }
-            else if (profileType == "memory")
-            {
-                profiler = Test.JetbrainsProfiler.Memory(outputPath);
-            }
-
-            using (profiler)
-            {
-                // Run a simple benchmark iteration
-                var zipBenchmark = new Benchmarks.RarBenchmarks();
-                zipBenchmark.Setup();
-
-                Console.WriteLine("Running benchmark iterations...");
-                for (int i = 0; i < 100; i++)
+                switch (args[i].ToLowerInvariant())
                 {
-                    await zipBenchmark.RarExtractArchiveApiAsync();
-                    if (i % 3 == 0)
-                    {
-                        Console.Write(".");
-                    }
+                    case "--type" when i + 1 < args.Length:
+                        profileType = args[++i].ToLowerInvariant();
+                        break;
+                    case "--output" when i + 1 < args.Length:
+                        outputPath = args[++i];
+                        break;
+                    case "--workload" when i + 1 < args.Length:
+                        workload = args[++i].ToLowerInvariant();
+                        break;
+                    case "--input" when i + 1 < args.Length:
+                        inputPath = args[++i];
+                        break;
+                    case "--iterations" when i + 1 < args.Length:
+                        if (!int.TryParse(args[++i], out var count) || count <= 0)
+                        {
+                            throw new ArgumentException("--iterations must be a positive integer.");
+                        }
+                        iterations = count;
+                        break;
+                    case "--async":
+                        useAsync = true;
+                        break;
+                    default:
+                        throw new ArgumentException($"Unknown or incomplete option: {args[i]}");
                 }
-                Console.WriteLine();
-                Console.WriteLine("Benchmark iterations completed.");
             }
 
-            Console.WriteLine($"Profiler snapshot saved to: {outputPath}");
+            switch (workload)
+            {
+                case "rar" when inputPath is null && !useAsync:
+                    var benchmark = new Benchmarks.RarBenchmarks();
+                    benchmark.Setup();
+                    await MeasureProfile(
+                        profileType,
+                        outputPath,
+                        workload,
+                        iterations ?? 100,
+                        benchmark.RarExtractArchiveApiAsync
+                    );
+                    break;
+
+                case "bzip2-compress":
+                case "bzip2-decompress":
+                    if (inputPath is null)
+                    {
+                        throw new ArgumentException("--input is required for BZip2 workloads.");
+                    }
+                    var input = File.ReadAllBytes(inputPath);
+                    var mode =
+                        workload == "bzip2-compress"
+                            ? CompressionMode.Compress
+                            : CompressionMode.Decompress;
+                    await MeasureProfile(profileType, outputPath, workload, iterations ?? 10, () =>
+                        RunBZip2(input, mode, useAsync)
+                    );
+                    break;
+
+                default:
+                    throw new ArgumentException(
+                        $"Unknown workload or unsupported options: {workload}"
+                    );
+            }
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error running profiler: {ex.Message}");
-            Console.WriteLine("Make sure JetBrains profiler tools are installed and accessible.");
+            Console.Error.WriteLine($"Error running profiler: {ex.Message}");
+            Environment.ExitCode = 1;
+        }
+    }
+
+    private static async Task MeasureProfile(
+        string profileType,
+        string outputPath,
+        string workload,
+        int iterations,
+        Func<Task> runIteration
+    )
+    {
+        if (profileType is not ("cpu" or "memory" or "none"))
+        {
+            throw new ArgumentException("--type must be cpu, memory, or none.");
+        }
+
+        Console.WriteLine($"{workload}: {iterations} iterations ({profileType} mode)");
+        await runIteration();
+        var watch = new Stopwatch();
+        long allocatedBytes;
+        using (
+            var profiler = profileType switch
+            {
+                "cpu" => Test.JetbrainsProfiler.Cpu(outputPath),
+                "memory" => Test.JetbrainsProfiler.Memory(outputPath),
+                _ => null,
+            }
+        )
+        {
+            watch.Start();
+            // Include allocations from continuations that run on other threads.
+            var before = GC.GetTotalAllocatedBytes(precise: true);
+            for (var i = 0; i < iterations; i++)
+            {
+                await runIteration();
+            }
+            allocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - before;
+            watch.Stop();
+        }
+
+        Console.WriteLine(
+            $"{(double)allocatedBytes / iterations:N0} allocated B/op; {watch.Elapsed.TotalMilliseconds / iterations:N2} ms/op"
+        );
+        if (profileType == "cpu")
+        {
+            Console.WriteLine($"Profiler snapshot saved to: {outputPath}");
+        }
+    }
+
+    private static async Task RunBZip2(byte[] input, CompressionMode mode, bool useAsync)
+    {
+        if (useAsync)
+        {
+            if (mode == CompressionMode.Compress)
+            {
+                await using var encoder = await BZip2Stream.CreateAsync(
+                    Stream.Null,
+                    mode,
+                    decompressConcatenated: false,
+                    leaveOpen: true
+                );
+                await encoder.WriteAsync(input.AsMemory());
+            }
+            else
+            {
+                using var source = new MemoryStream(input, writable: false);
+                await using var decoder = await BZip2Stream.CreateAsync(
+                    source,
+                    mode,
+                    decompressConcatenated: true
+                );
+                await decoder.CopyToAsync(Stream.Null);
+            }
+        }
+        else if (mode == CompressionMode.Compress)
+        {
+            using var encoder = BZip2Stream.Create(
+                Stream.Null,
+                mode,
+                decompressConcatenated: false,
+                leaveOpen: true
+            );
+            encoder.Write(input, 0, input.Length);
+        }
+        else
+        {
+            using var source = new MemoryStream(input, writable: false);
+            using var decoder = BZip2Stream.Create(source, mode, decompressConcatenated: true);
+            decoder.CopyTo(Stream.Null);
         }
     }
 }

@@ -13,28 +13,36 @@ namespace SharpCompress.Common.Tar.Headers;
 
 internal sealed partial class TarHeader
 {
+    internal ValueTask WriteAsync(Stream output, CancellationToken cancellationToken = default) =>
+        WriteAsync(output, new byte[BLOCK_SIZE], cancellationToken);
+
     internal async ValueTask WriteAsync(
         Stream output,
-        CancellationToken cancellationToken = default
+        byte[] buffer,
+        CancellationToken cancellationToken
     )
     {
         switch (WriteFormat)
         {
             case TarHeaderWriteFormat.GNU_TAR_LONG_LINK:
-                await WriteGnuTarLongLinkAsync(output, cancellationToken).ConfigureAwait(false);
+                await WriteGnuTarLongLinkAsync(output, buffer, cancellationToken)
+                    .ConfigureAwait(false);
                 break;
             case TarHeaderWriteFormat.USTAR:
-                await WriteUstarAsync(output, cancellationToken).ConfigureAwait(false);
+                await WriteUstarAsync(output, buffer, cancellationToken).ConfigureAwait(false);
                 break;
             default:
                 throw new ArchiveOperationException("This should be impossible...");
         }
     }
 
-    private async ValueTask WriteUstarAsync(Stream output, CancellationToken cancellationToken)
+    private async ValueTask WriteUstarAsync(
+        Stream output,
+        byte[] buffer,
+        CancellationToken cancellationToken
+    )
     {
-        var buffer = new byte[BLOCK_SIZE];
-
+        Array.Clear(buffer, 0, buffer.Length);
         WriteMetadata(buffer);
 
         var nameByteCount = ArchiveEncoding
@@ -125,11 +133,11 @@ internal sealed partial class TarHeader
 
     private async ValueTask WriteGnuTarLongLinkAsync(
         Stream output,
+        byte[] buffer,
         CancellationToken cancellationToken
     )
     {
-        var buffer = new byte[BLOCK_SIZE];
-
+        Array.Clear(buffer, 0, buffer.Length);
         WriteMetadata(buffer);
 
         var name = Name.NotNull("Name is null");
@@ -162,7 +170,7 @@ internal sealed partial class TarHeader
                 0,
                 100 - ArchiveEncoding.GetEncoding().GetMaxByteCount(1)
             );
-            await WriteGnuTarLongLinkAsync(output, cancellationToken).ConfigureAwait(false);
+            await WriteGnuTarLongLinkAsync(output, buffer, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -180,7 +188,7 @@ internal sealed partial class TarHeader
         if (paddingLength > 0)
         {
             await output
-                .WriteAsync(new byte[paddingLength], 0, paddingLength, cancellationToken)
+                .WriteAsync(ZeroPadding, 0, paddingLength, cancellationToken)
                 .ConfigureAwait(false);
         }
     }

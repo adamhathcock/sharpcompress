@@ -26,8 +26,21 @@ public class ZipEntry : Entry
 
         // Prefer the higher precision NTFS field independently for each timestamp.
         var extra = filePart.Header.Extra;
-        var ntfs = extra.OfType<NtfsExtraField>().FirstOrDefault();
-        var unix = extra.OfType<UnixTimeExtraField>().FirstOrDefault()?.UnicodeTimes;
+        NtfsExtraField? ntfs = null;
+        UnixTimeExtraField? unixField = null;
+        for (var i = 0; i < extra.Count; i++)
+        {
+            switch (extra[i])
+            {
+                case NtfsExtraField field:
+                    ntfs ??= field;
+                    break;
+                case UnixTimeExtraField field:
+                    unixField ??= field;
+                    break;
+            }
+        }
+        var unix = unixField?.UnicodeTimes;
         var clock = LibraryDefaults.Time;
         LastAccessedTime = clock.ToLocalTime(ntfs?.AccessedUtc ?? unix?.Item2);
         CreatedTime = clock.ToLocalTime(ntfs?.CreatedUtc ?? unix?.Item3);
@@ -154,8 +167,7 @@ public class ZipEntry : Entry
 
     public override DateTime? ArchivedTime => null;
 
-    public override bool IsEncrypted =>
-        FlagUtility.HasFlag(_filePart?.Header.Flags ?? HeaderFlags.None, HeaderFlags.Encrypted);
+    public override bool IsEncrypted => _filePart?.Header.IsEncrypted ?? false;
 
     public override bool IsDirectory => _filePart?.Header.IsDirectory ?? false;
 

@@ -16,6 +16,16 @@ internal class AsyncRarCrcBinaryReader(Stream stream) : AsyncMarkingBinaryReader
 
     protected void UpdateCrc(byte b) => _currentCrc = RarCRC.CheckCrc(_currentCrc, b);
 
+    protected override async ValueTask ReadScalarBytesAsync(
+        byte[] bytes,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
+        await base.ReadScalarBytesAsync(bytes, count, cancellationToken).ConfigureAwait(false);
+        _currentCrc = RarCRC.CheckCrc(_currentCrc, bytes, 0, count);
+    }
+
     protected async ValueTask<byte[]> ReadBytesNoCrcAsync(
         int count,
         CancellationToken cancellationToken = default

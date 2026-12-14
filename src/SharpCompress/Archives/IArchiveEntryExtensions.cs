@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -22,6 +23,7 @@ public static partial class IArchiveEntryExtensions
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <param name="progress">Optional progress reporter for tracking extraction progress.</param>
         [Zomp.SyncMethodGenerator.CreateSyncVersion(PreserveProgress = true)]
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
         public async ValueTask WriteToAsync(
             Stream streamToWriteTo,
             IProgress<ProgressReport>? progress = null,
@@ -44,6 +46,7 @@ public static partial class IArchiveEntryExtensions
         /// <param name="progress">Optional progress reporter for tracking extraction progress.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         [Zomp.SyncMethodGenerator.CreateSyncVersion(PreserveProgress = true)]
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
         public async ValueTask WriteToAsync(
             Stream streamToWriteTo,
             ExtractionOptions options,
@@ -61,6 +64,7 @@ public static partial class IArchiveEntryExtensions
                 .ConfigureAwait(false);
 
         [Zomp.SyncMethodGenerator.CreateSyncVersion(PreserveProgress = true)]
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
         private async ValueTask WriteToAsync(
             Stream streamToWriteTo,
             int? bufferSize,

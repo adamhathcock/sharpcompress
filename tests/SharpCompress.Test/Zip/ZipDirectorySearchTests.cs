@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
 using SharpCompress.Common.Zip;
+using SharpCompress.Common.Zip.Headers;
 using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using Xunit;
@@ -45,6 +46,30 @@ public class ZipDirectorySearchTests
             Assert.Empty(archive.Entries);
         }
         Assert.True(input.CanRead);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Directory_Without_Comment_Uses_Only_The_Fixed_Length_Search(bool async)
+    {
+        const int prefixLength = 128 * 1024;
+        var bytes = new byte[prefixLength + 22];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(prefixLength), 0x06054b50);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(prefixLength + 16), prefixLength);
+        using var input = new FixedFooterStream(bytes);
+        var factory = new SeekableZipHeaderFactory(null, new ArchiveEncoding());
+
+        if (async)
+        {
+            Assert.IsType<DirectoryEndHeader>(
+                await factory.ReadSeekableHeaderAsync(input).FirstAsync()
+            );
+        }
+        else
+        {
+            Assert.IsType<DirectoryEndHeader>(factory.ReadSeekableHeader(input).First());
+        }
     }
 
     [Theory]
@@ -126,5 +151,18 @@ public class ZipDirectorySearchTests
                 )
             );
 #endif
+    }
+
+    private sealed class FixedFooterStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            if (origin == SeekOrigin.End)
+            {
+                Assert.InRange(offset, -22, 0);
+            }
+
+            return base.Seek(offset, origin);
+        }
     }
 }

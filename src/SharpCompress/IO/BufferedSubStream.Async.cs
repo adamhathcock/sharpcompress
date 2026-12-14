@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +9,7 @@ namespace SharpCompress.IO;
 
 internal partial class BufferedSubStream
 {
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask RefillCacheAsync(CancellationToken cancellationToken)
     {
@@ -115,6 +117,7 @@ internal partial class BufferedSubStream
         return ReadSlowAsync(buffer, cancellationToken);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadSlowAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken

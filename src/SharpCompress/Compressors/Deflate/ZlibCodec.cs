@@ -287,6 +287,10 @@ internal sealed class ZlibCodec
                 "You may not call InitializeInflate() after calling InitializeDeflate()."
             );
         }
+        // Reinitializing releases the old buffers, but raw DEFLATE keeps the current checksum.
+        var adler32 = _adler32;
+        istate?.End();
+        _adler32 = adler32;
         istate = new InflateManager(expectRfc1950Header);
         return istate.Initialize(this, windowBits);
     }

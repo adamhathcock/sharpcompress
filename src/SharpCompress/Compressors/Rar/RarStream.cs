@@ -5,10 +5,11 @@ using System.Buffers;
 using System.IO;
 using SharpCompress.Common;
 using SharpCompress.Common.Rar.Headers;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Rar;
 
-internal partial class RarStream : Stream
+internal partial class RarStream : AsyncDisposableStream
 {
     private readonly IRarUnpack unpack;
     private readonly FileHeader fileHeader;
@@ -51,17 +52,19 @@ internal partial class RarStream : Stream
 
     protected override void Dispose(bool disposing)
     {
-        if (!isDisposed)
+        if (disposing && !isDisposed)
         {
-            if (disposing)
-            {
-                ArrayPool<byte>.Shared.Return(this.tmpBuffer);
-                this.tmpBuffer = null;
-                readStream.Dispose();
-            }
-            isDisposed = true;
-            base.Dispose(disposing);
+            ReleaseReadBuffer();
+            readStream.Dispose();
         }
+        base.Dispose(disposing);
+    }
+
+    private void ReleaseReadBuffer()
+    {
+        isDisposed = true;
+        ArrayPool<byte>.Shared.Return(tmpBuffer);
+        tmpBuffer = null;
     }
 
     public override bool CanRead => true;

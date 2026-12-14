@@ -29,7 +29,7 @@ public class DeflateReadAllocationTests
         var depth = 7;
         var offset = 0;
         var codec = new ZlibCodec();
-        var result = new InfTree().inflate_trees_bits(
+        var result = InfTree.inflate_trees_bits(
             lengths,
             ref depth,
             ref offset,
@@ -80,6 +80,36 @@ public class DeflateReadAllocationTests
         Assert.Equal(new byte[] { 1, 2, 3 }, actual.ToArray());
         using var remaining = decoder.InputBuffer;
         Assert.Equal(new byte[] { 99, 98 }, remaining.ToArray());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dynamic_Blocks_Keep_Code_Lengths_Across_Fragmented_Reads(bool useAsync)
+    {
+        // Two different dynamic Huffman blocks separated by a zlib sync flush.
+        var packed = Convert.FromBase64String(
+            "7MmxDQAgCADB3i0RtDV0yPSSuAPVX3siZRZVNVv7fO6ZEXcITdM0TdM0TdN9/QAAAP//"
+                + "7corDsAgFADBy5Zi+LXv/glBEDx61u6s+6Tdm0+l1NpWfYzvjwiWZVmWZVmWZVmWZdkrOwE="
+        );
+        var expected =
+            string.Concat(Enumerable.Repeat("aaaaabbbbcccddefoooooooqqzzxxy\n", 96))
+            + string.Concat(Enumerable.Repeat("aaaadeeeeeeeeefgggggggggggllmmnnnnnoppqrsss\n", 96));
+        using var input = new ShortReadStream(new MemoryStream(packed), seekable: false);
+        using var decoder = new SharpCompress.Compressors.Deflate.DeflateStream(
+            input,
+            CompressionMode.Decompress
+        );
+        using var actual = new MemoryStream();
+        if (useAsync)
+        {
+            await decoder.CopyToAsync(actual, 31, CancellationToken.None);
+        }
+        else
+        {
+            decoder.CopyTo(actual, 31);
+        }
+        Assert.Equal(Encoding.ASCII.GetBytes(expected), actual.ToArray());
     }
 
 #if !LEGACY_DOTNET

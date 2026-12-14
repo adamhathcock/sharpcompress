@@ -1,11 +1,10 @@
 #nullable disable
 
 using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
-#if !LEGACY_DOTNET
-using System.Buffers;
-#endif
+using SharpCompress.Common;
 
 namespace SharpCompress.Compressors.LZMA.RangeCoder;
 
@@ -19,11 +18,19 @@ internal partial class Encoder
     public uint _range;
     private uint _cacheSize;
     private byte _cache;
-    private byte[] _singleByteBuffer = new byte[1];
 
     public void SetStream(Stream stream) => _stream = stream;
 
-    public void ReleaseStream() => _stream = null;
+    public void ReleaseStream()
+    {
+        _stream = null;
+        _asyncOutputCount = 0;
+        if (_asyncOutputBuffer is not null)
+        {
+            ArrayPool<byte>.Shared.Return(_asyncOutputBuffer, clearArray: true);
+            _asyncOutputBuffer = null;
+        }
+    }
 
     public void Init()
     {
@@ -33,14 +40,22 @@ internal partial class Encoder
         _range = 0xFFFFFFFF;
         _cacheSize = 1;
         _cache = 0;
+        _asyncOutputCount = 0;
     }
+
+    internal long FinalRangeFlushBytes { get; private set; }
 
     public void FlushData()
     {
-        for (var i = 0; i < 5; i++)
+        const int shifts = 5;
+        // Each shift adds one pending byte; anything no longer pending was emitted.
+        // The flush can also release a run of previously delayed carry bytes.
+        var pending = (long)_cacheSize + shifts;
+        for (var i = 0; i < shifts; i++)
         {
             ShiftLow();
         }
+        FinalRangeFlushBytes = pending - _cacheSize;
     }
 
     public void FlushStream() => _stream.Flush();
@@ -49,6 +64,12 @@ internal partial class Encoder
 
     public void ShiftLow()
     {
+        if (_asyncOutputCount != 0)
+        {
+            _stream.Write(_asyncOutputBuffer, 0, _asyncOutputCount);
+            _asyncOutputCount = 0;
+        }
+
         if ((uint)_low < 0xFF000000 || (uint)(_low >> 32) == 1)
         {
             var temp = _cache;
@@ -140,19 +161,20 @@ internal partial class Decoder
 #endif
     }
 
-    public void ReleaseStream()
+    public void ReleaseStream(bool keepFastBuffer = false)
     {
 #if !LEGACY_DOTNET
-        ReleaseFastBuffer();
+        if (!keepFastBuffer)
+        {
+            ReleaseFastBuffer();
+        }
 #endif
-        // Stream.ReleaseStream();
         _stream = null;
     }
 
 #if !LEGACY_DOTNET
-    // Buffered input used only by the unsafe fast LZMA decode path (see LzmaDecoder.Fast.cs).
-    // Avoids issuing a virtual Stream.ReadByte() call per consumed byte, which otherwise
-    // dominates decode time (millions of calls for a typical archive).
+    // Shared by the fast decoder and bounded async range reads. Bulk refills avoid a stream
+    // call per compressed byte, while _total tracks bytes consumed rather than bytes prefetched.
     private const int FastBufferSize = 1 << 16;
     private byte[] _fastBuffer;
     private int _fastBufferPos;
@@ -188,6 +210,10 @@ internal partial class Decoder
             _fastBufferLen = 1;
             _fastBuffer[0] = 0xFF;
             return;
+        }
+        if (_stream is null)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
         }
         var requestSize = _fastBuffer.Length;
         if (_fastLimit >= 0)

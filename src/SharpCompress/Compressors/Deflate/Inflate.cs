@@ -73,6 +73,8 @@ namespace SharpCompress.Compressors.Deflate;
 internal sealed class InflateBlocks
 {
     private const int MANY = 1440;
+    private const int MaxLiteralLengthCodes = 286;
+    private const int MaxDistanceCodes = 30;
 
     // Table for deflate from PKZIP's appnote.txt.
     internal static readonly int[] border =
@@ -104,7 +106,7 @@ internal sealed class InflateBlocks
     // mode independent information
     internal int bitb; // bit buffer
     internal int bitk; // bits in bit buffer
-    internal int[] blens; // bit lengths of codes
+    private int[] blens; // bit lengths of codes
     internal uint check; // check on output
     internal object checkfn; // check function
     internal InflateCodes codes = new(); // if CODES, current state
@@ -114,7 +116,6 @@ internal sealed class InflateBlocks
     internal int historyBytes;
     internal int[] hufts; // single malloc for tree space
     internal int index; // index into blens (or border)
-    internal InfTree inftree = new();
     internal int last; // true if this block is the last block
     internal int left; // if STORED, bytes left to copy
     private InflateBlockMode mode; // current inflate_block mode
@@ -398,19 +399,9 @@ internal sealed class InflateBlocks
                         return Flush(r);
                     }
                     t = 258 + (t & 0x1f) + ((t >> 5) & 0x1f);
-                    if (blens is null || blens.Length < t)
-                    {
-                        blens = new int[t];
-                    }
-                    else
-                    {
-                        Array.Clear(blens, 0, t);
-
-                        // for (int i = 0; i < t; i++)
-                        // {
-                        //     blens[i] = 0;
-                        // }
-                    }
+                    // The dynamic header can span multiple reads. Keep its buffer until Free().
+                    blens ??= ArrayPool<int>.Shared.Rent(MaxLiteralLengthCodes + MaxDistanceCodes);
+                    Array.Clear(blens, 0, t);
 
                     b >>= 14;
                     k -= 14;
@@ -456,13 +447,12 @@ internal sealed class InflateBlocks
                     }
 
                     bb = 7;
-                    t = inftree.inflate_trees_bits(blens, ref bb, ref tb, hufts, _codec);
+                    t = InfTree.inflate_trees_bits(blens, ref bb, ref tb, hufts, _codec);
                     if (t != ZlibConstants.Z_OK)
                     {
                         r = t;
                         if (r == ZlibConstants.Z_DATA_ERROR)
                         {
-                            blens = null;
                             mode = InflateBlockMode.BAD;
                         }
 
@@ -565,7 +555,6 @@ internal sealed class InflateBlocks
                             t = table;
                             if (i + j > 258 + (t & 0x1f) + ((t >> 5) & 0x1f) || (c == 16 && i < 1))
                             {
-                                blens = null;
                                 mode = InflateBlockMode.BAD;
                                 _codec.Message = "invalid bit length repeat";
                                 r = ZlibConstants.Z_DATA_ERROR;
@@ -598,7 +587,7 @@ internal sealed class InflateBlocks
                         var td = 0;
 
                         t = table;
-                        t = inftree.inflate_trees_dynamic(
+                        t = InfTree.inflate_trees_dynamic(
                             257 + (t & 0x1f),
                             1 + ((t >> 5) & 0x1f),
                             blens,
@@ -614,7 +603,6 @@ internal sealed class InflateBlocks
                         {
                             if (t == ZlibConstants.Z_DATA_ERROR)
                             {
-                                blens = null;
                                 mode = InflateBlockMode.BAD;
                             }
                             r = t;
@@ -720,6 +708,11 @@ internal sealed class InflateBlocks
         Reset();
         window?.Dispose();
         window = null;
+        if (blens is not null)
+        {
+            ArrayPool<int>.Shared.Return(blens, clearArray: true);
+            blens = null;
+        }
         if (hufts is not null)
         {
             ArrayPool<int>.Shared.Return(hufts, clearArray: true);

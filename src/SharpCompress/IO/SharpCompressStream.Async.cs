@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -119,6 +120,7 @@ public partial class SharpCompressStream
         return ReadAsyncCore(buffer, cancellationToken);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadAsyncCore(
         Memory<byte> buffer,
         CancellationToken cancellationToken
@@ -140,6 +142,7 @@ public partial class SharpCompressStream
     /// <summary>
     /// Async version of ReadWithRingBuffer for Memory&lt;byte&gt;.
     /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadWithRingBufferAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken
@@ -276,18 +279,31 @@ public partial class SharpCompressStream
         CancellationToken cancellationToken
     )
     {
-        byte[] buffer = new byte[bufferSize];
-        int bytesRead;
-        while (
-            (
-                bytesRead = await ReadAsync(buffer, 0, buffer.Length, cancellationToken)
-                    .ConfigureAwait(false)
-            ) != 0
-        )
+        if (bufferSize < 0)
         {
-            await destination
-                .WriteAsync(buffer, 0, bytesRead, cancellationToken)
-                .ConfigureAwait(false);
+            // Preserve the exception from allocating an array with a negative size.
+            throw new OverflowException();
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
+        {
+            int bytesRead;
+            while (
+                (
+                    bytesRead = await ReadAsync(buffer, 0, bufferSize, cancellationToken)
+                        .ConfigureAwait(false)
+                ) != 0
+            )
+            {
+                await destination
+                    .WriteAsync(buffer, 0, bytesRead, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

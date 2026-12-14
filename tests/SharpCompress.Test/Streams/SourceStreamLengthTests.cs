@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using SharpCompress.IO;
@@ -57,6 +58,38 @@ public class SourceStreamLengthTests
 
         read.Should().Equal(Data);
         part.LengthReads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReadAsyncMemory_ResumesAcrossPartsAndStopsAtSubstreamBoundary()
+    {
+        using var first = new SuspendedReadStream(Data.Take(400).ToArray());
+        using var second = new SuspendedReadStream(Data.Skip(400).ToArray());
+        using var source = new SourceStream(
+            first,
+            i => i == 1 ? second : null,
+            ReaderOptions.ForExternalStream
+        );
+        using var limited = new ReadOnlySubStream(source, 450);
+
+        var read = await ReadAllAsync(limited, useMemory: true);
+
+        read.Should().Equal(Data.Take(450));
+        limited.Position.Should().Be(450);
+        source.ReadByte().Should().Be(Data[450]);
+    }
+
+    private sealed class SuspendedReadStream(byte[] data) : MemoryStream(data, writable: false)
+    {
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Read(buffer.Span);
+        }
     }
 #endif
 

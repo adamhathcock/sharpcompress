@@ -42,17 +42,14 @@ internal abstract partial class ZipFilePart
         CancellationToken cancellationToken = default
     )
     {
-        var isFileEncrypted = FlagUtility.HasFlag(Header.Flags, HeaderFlags.Encrypted);
+        var isFileEncrypted = Header.IsEncrypted;
 
         if (Header.CompressedSize == 0 && isFileEncrypted)
         {
             throw new NotSupportedException("Cannot encrypt file with unknown size at start.");
         }
 
-        if (
-            Header.CompressedSize == 0
-            && FlagUtility.HasFlag(Header.Flags, HeaderFlags.UsePostDataDescriptor)
-        )
+        if (Header.CompressedSize == 0 && Header.UsesDataDescriptor)
         {
             plainStream = SharpCompressStream.CreateNonDisposing(plainStream); //make sure AES doesn't close
         }
@@ -146,7 +143,7 @@ internal abstract partial class ZipFilePart
         {
             case ZipCompressionMethod.LZMA:
             {
-                if (FlagUtility.HasFlag(Header.Flags, HeaderFlags.Encrypted))
+                if (Header.IsEncrypted)
                 {
                     throw new NotSupportedException("LZMA with pkware encryption.");
                 }

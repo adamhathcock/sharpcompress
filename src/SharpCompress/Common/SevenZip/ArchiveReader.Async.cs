@@ -104,19 +104,20 @@ internal sealed partial class ArchiveReader
 
         _stream.Seek(nextHeaderOffset, SeekOrigin.Current);
 
-        var header = new byte[nextHeaderSize];
-        await _stream
-            .ReadExactAsync(header, 0, header.Length, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, header.Length)) != nextHeaderCrc)
+        var headerLength = (int)nextHeaderSize;
+        var header = decoderBufferPool.Rent(headerLength);
+        try
         {
-            throw new ArchiveOperationException();
-        }
+            await _stream
+                .ReadExactAsync(header, 0, headerLength, cancellationToken)
+                .ConfigureAwait(false);
+            if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, headerLength)) != nextHeaderCrc)
+            {
+                throw new ArchiveOperationException();
+            }
 
-        using (var streamSwitch = new CStreamSwitch())
-        {
-            streamSwitch.Set(this, header);
+            using var streamSwitch = new CStreamSwitch();
+            streamSwitch.Set(this, header, headerLength);
 
             var type = ReadId();
             if (type is not BlockType.Header and not BlockType.EncodedHeader)
@@ -156,6 +157,10 @@ internal sealed partial class ArchiveReader
             }
 
             await ReadHeaderAsync(db, db.PasswordProvider, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            decoderBufferPool.Return(header);
         }
         db.Fill();
         return db;
@@ -329,7 +334,7 @@ internal sealed partial class ArchiveReader
                 }
             }
 
-            db._files.Clear();
+            db._files = [];
 
             if (type == BlockType.End)
             {
@@ -347,11 +352,7 @@ internal sealed partial class ArchiveReader
                 unpackSizes.Count,
                 db._majorVersion > 0 || db._minorVersion > 2
             );
-            db._files = new List<CFileItem>(numFiles);
-            for (var i = 0; i < numFiles; i++)
-            {
-                db._files.Add(new CFileItem());
-            }
+            db._files = new CFileItem[numFiles];
 
             var emptyStreamVector = new BitVector(numFiles);
             BitVector emptyFileVector = null!;
@@ -374,7 +375,7 @@ internal sealed partial class ArchiveReader
                         using (var streamSwitch = new CStreamSwitch())
                         {
                             streamSwitch.Set(this, dataVector);
-                            for (var i = 0; i < db._files.Count; i++)
+                            for (var i = 0; i < db._files.Length; i++)
                             {
                                 db._files[i].Name = _currentReader.ReadString();
                             }
@@ -482,7 +483,7 @@ internal sealed partial class ArchiveReader
             var sizeIndex = 0;
             for (var i = 0; i < numFiles; i++)
             {
-                var file = db._files[i];
+                ref var file = ref db._files[i];
                 file.HasStream = !emptyStreamVector[i];
                 if (file.HasStream)
                 {

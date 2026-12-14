@@ -39,8 +39,7 @@ internal abstract partial class ZipFilePart : FilePart
 
     protected abstract Stream CreateBaseStream();
 
-    protected bool LeaveStreamOpen =>
-        FlagUtility.HasFlag(Header.Flags, HeaderFlags.UsePostDataDescriptor) || Header.IsZip64;
+    protected bool LeaveStreamOpen => Header.UsesDataDescriptor || Header.IsZip64;
 
     /// <summary>
     /// Gets the compression provider registry, falling back to default if not set.
@@ -106,7 +105,7 @@ internal abstract partial class ZipFilePart : FilePart
         {
             case ZipCompressionMethod.LZMA:
             {
-                if (FlagUtility.HasFlag(Header.Flags, HeaderFlags.Encrypted))
+                if (Header.IsEncrypted)
                 {
                     throw new NotSupportedException("LZMA with pkware encryption.");
                 }

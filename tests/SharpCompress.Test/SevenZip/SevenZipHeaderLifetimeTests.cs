@@ -15,6 +15,58 @@ namespace SharpCompress.Test.SevenZip;
 public class SevenZipHeaderLifetimeTests : TestBase
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task NextHeader_Uses_Declared_Length_And_Returns_Rental(
+        bool asyncRead,
+        bool truncated
+    )
+    {
+        // kHeader followed by kEnd. A truncated header must not read a zero
+        // from the unused part of its rental as the missing kEnd.
+        byte[] header = truncated ? [1] : [1, 0];
+        using var input = new MemoryStream();
+        SevenZipSignatureHeaderWriter.WriteFinal(
+            input,
+            0,
+            (ulong)header.Length,
+            Crc32Stream.Compute(header)
+        );
+        input.Write(header, 0, header.Length);
+        input.Position = 0;
+
+        var pool = new TrackingPool { ExtraCapacity = 8 };
+        var reader = new ArchiveReader(pool);
+        if (asyncRead)
+        {
+            await reader.OpenAsync(input, false, CancellationToken.None);
+        }
+        else
+        {
+            reader.Open(input, false);
+        }
+
+        if (truncated)
+        {
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () => await ReadAsync());
+        }
+        else
+        {
+            Assert.Empty((await ReadAsync())._files);
+        }
+
+        Assert.Equal(1, pool.Rents);
+        Assert.Equal(pool.Rents, pool.Returns);
+
+        async ValueTask<ArchiveDatabase> ReadAsync() =>
+            asyncRead
+                ? await reader.ReadDatabaseAsync(new NoPassword(), CancellationToken.None)
+                : reader.ReadDatabase(new NoPassword());
+    }
+
+    [Theory]
     [InlineData("7Zip.LZMA.7z", false)]
     [InlineData("7Zip.LZMA.7z", true)]
     [InlineData("7Zip.LZMA2.7z", false)]
@@ -42,7 +94,7 @@ public class SevenZipHeaderLifetimeTests : TestBase
         }
 
         Assert.NotEmpty(database._files);
-        Assert.True(pool.Rents > 0, "The fixture must contain an encoded header.");
+        Assert.Equal(1, pool.ScratchRents);
         Assert.Equal(pool.Rents, pool.Returns);
         Assert.True(input.CanRead);
         // The parsed metadata must remain usable after the temporary decoder is disposed.
@@ -160,8 +212,8 @@ public class SevenZipHeaderLifetimeTests : TestBase
                 failure == 3
                     ? count =>
                     {
-                        // Scratch and packed-input buffers are rented before metadata storage.
-                        if (count == 3)
+                        // The next header, scratch and packed-input buffers are rented first.
+                        if (count == 4)
                         {
                             cancellation.Cancel();
                         }
@@ -222,6 +274,7 @@ public class SevenZipHeaderLifetimeTests : TestBase
         public int Returns { get; private set; }
         public int ScratchRents { get; private set; }
         public long AllocatedBytes { get; private set; }
+        public int ExtraCapacity { get; set; }
         public Action<int>? OnRent { get; set; }
 
         public override byte[] Rent(int minimumLength)
@@ -231,9 +284,10 @@ public class SevenZipHeaderLifetimeTests : TestBase
             {
                 ScratchRents++;
             }
-            AllocatedBytes += minimumLength;
+            var length = minimumLength + ExtraCapacity;
+            AllocatedBytes += length;
             OnRent?.Invoke(Rents);
-            return new byte[minimumLength];
+            return new byte[length];
         }
 
         public override void Return(byte[] array, bool clearArray = false)

@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Buffers;
+using System.Threading;
 
 namespace SharpCompress.Compressors.Deflate64;
 
@@ -13,7 +15,7 @@ namespace SharpCompress.Compressors.Deflate64;
 /// we need to look back in the output window and copy bytes from there.
 /// We use a byte array of WindowSize circularly.
 /// </summary>
-internal sealed class OutputWindow
+internal sealed class OutputWindow : IDisposable
 {
     // With Deflate64 we can have up to a 65536 length as well as up to a 65538 distance. This means we need a Window that is at
     // least 131074 bytes long so we have space to retrieve up to a full 64kb in lookback and place it in our buffer without
@@ -21,9 +23,25 @@ internal sealed class OutputWindow
     private const int WINDOW_SIZE = 262144;
     private const int WINDOW_MASK = 262143;
 
-    private readonly byte[] _window = new byte[WINDOW_SIZE]; // The window is 2^18 bytes
+    private byte[] _window;
     private int _end; // this is the position to where we should write next byte
     private int _bytesUsed; // The number of bytes in the output window which is not consumed.
+
+    public OutputWindow()
+    {
+        _window = ArrayPool<byte>.Shared.Rent(WINDOW_SIZE);
+        // Preserve the zero-initialized history of the old array.
+        _window.AsSpan(0, WINDOW_SIZE).Clear();
+    }
+
+    public void Dispose()
+    {
+        var window = Interlocked.Exchange(ref _window, Array.Empty<byte>());
+        if (window.Length != 0)
+        {
+            ArrayPool<byte>.Shared.Return(window, clearArray: true);
+        }
+    }
 
     /// <summary>Add a byte to output window.</summary>
     public void Write(byte b)

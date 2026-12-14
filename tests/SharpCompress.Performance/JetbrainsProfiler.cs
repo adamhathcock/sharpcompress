@@ -1,4 +1,5 @@
 using System;
+using JetBrains.Profiler.Api;
 using JetBrains.Profiler.SelfApi;
 
 namespace SharpCompress.Test;
@@ -26,20 +27,64 @@ public static class JetbrainsProfiler
 
     private sealed class MemoryClass : IDisposable
     {
+        private readonly bool _startedUnderProfiler;
+
         public MemoryClass(string snapshotPath)
         {
+            var features = MemoryProfiler.GetFeatures();
+            _startedUnderProfiler = (features & MemoryFeatures.Ready) != 0;
+            if (_startedUnderProfiler)
+            {
+                if ((features & MemoryFeatures.CollectAllocations) == 0)
+                {
+                    throw new InvalidOperationException("Start dotMemory with --use-api.");
+                }
+
+                MemoryProfiler.GetSnapshot("Before");
+                MemoryProfiler.CollectAllocations(true);
+                return;
+            }
+
             DotMemory.Init();
             var config = new DotMemory.Config();
             config.UseLogLevelVerbose();
             config.SaveToDir(snapshotPath);
             DotMemory.Attach(config);
-            DotMemory.GetSnapshot("Before");
+            try
+            {
+                DotMemory.GetSnapshot("Before");
+            }
+            catch
+            {
+                DotMemory.Detach();
+                throw;
+            }
         }
 
         public void Dispose()
         {
-            DotMemory.GetSnapshot("After");
-            DotMemory.Detach();
+            if (_startedUnderProfiler)
+            {
+                try
+                {
+                    MemoryProfiler.GetSnapshot("After");
+                }
+                finally
+                {
+                    MemoryProfiler.CollectAllocations(false);
+                }
+
+                return;
+            }
+
+            try
+            {
+                DotMemory.GetSnapshot("After");
+            }
+            finally
+            {
+                Console.WriteLine($"dotMemory workspace: {DotMemory.Detach()}");
+            }
         }
     }
 

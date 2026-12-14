@@ -34,7 +34,7 @@ using SharpCompress.Compressors.Deflate;
 
 namespace SharpCompress.Compressors.Deflate64;
 
-internal sealed class InflaterManaged
+internal sealed class InflaterManaged : IDisposable
 {
     // const tables used in decoding:
 
@@ -225,7 +225,6 @@ internal sealed class InflaterManaged
         bool deflate64
     )
     {
-        _output = new OutputWindow();
         _input = new InputBuffer();
 
         _codeList = new byte[
@@ -239,6 +238,7 @@ internal sealed class InflaterManaged
         //    _hasFormatReader = true;
         //}
         Reset();
+        _output = new OutputWindow();
     }
 
     private void Reset() =>
@@ -873,5 +873,5 @@ internal sealed class InflaterManaged
         return true;
     }
 
-    public void Dispose() { }
+    public void Dispose() => _output.Dispose();
 }

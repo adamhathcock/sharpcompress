@@ -194,12 +194,30 @@ public partial class Decoder
             var p = (distance < Pos ? Pos : Pos + WindowSize) - distance - 1;
             var targetSize =
                 (Pos < WindowSize && Total < Limit) ? (int)Math.Min(rem, Limit - Total) : 0;
-            var sizeUntilWindowEnd = Math.Min(WindowSize - Pos, WindowSize - p);
-            var sizeUntilOverlap = Math.Abs(p - Pos);
-            var fastSize = Math.Min(Math.Min(sizeUntilWindowEnd, sizeUntilOverlap), targetSize);
-            if (fastSize >= 2)
+            int fastSize;
+            if (distance == 0 && targetSize >= 16)
             {
-                Buffer.MemoryCopy(Dic + p, Dic + Pos, fastSize, fastSize);
+                // A distance of one byte repeats the previous byte. Fill the run
+                // in bulk while respecting the caller's output and dictionary limits.
+                fastSize = Math.Min(WindowSize - Pos, targetSize);
+                new Span<byte>(Dic + Pos, fastSize).Fill(Dic[p]);
+            }
+            else
+            {
+                var sizeUntilWindowEnd = Math.Min(WindowSize - Pos, WindowSize - p);
+                var sizeUntilOverlap = Math.Abs(p - Pos);
+                fastSize = Math.Min(Math.Min(sizeUntilWindowEnd, sizeUntilOverlap), targetSize);
+                if (fastSize >= 2)
+                {
+                    Buffer.MemoryCopy(Dic + p, Dic + Pos, fastSize, fastSize);
+                }
+                else
+                {
+                    fastSize = 0;
+                }
+            }
+            if (fastSize != 0)
+            {
                 Pos += fastSize;
                 p += fastSize;
                 Total += fastSize;

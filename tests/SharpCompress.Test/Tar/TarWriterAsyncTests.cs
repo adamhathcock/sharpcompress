@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -15,6 +16,33 @@ public class TarWriterAsyncTests : WriterTests
 {
     public TarWriterAsyncTests()
         : base(ArchiveType.Tar) => UseExtensionInsteadOfNameToVerify = true;
+
+    [Theory]
+    [InlineData(TarHeaderWriteFormat.USTAR)]
+    [InlineData(TarHeaderWriteFormat.GNU_TAR_LONG_LINK)]
+    public async Task Tar_Reused_Header_And_Padding_Do_Not_Leak_Previous_Bytes(
+        TarHeaderWriteFormat format
+    )
+    {
+        using var output = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None)
+        {
+            HeaderFormat = format,
+            LeaveStreamOpen = true,
+        };
+        await using (var writer = new TarWriter(output, options))
+        {
+            writer.WriteDirectory("a-much-longer-directory", null);
+            using var payload = new MemoryStream(new byte[] { 0xFF });
+            await writer.WriteAsync("x", payload, null);
+        }
+
+        var bytes = output.ToArray();
+        Assert.Equal((byte)'x', bytes[512]);
+        Assert.All(bytes.Skip(513).Take(99), padding => Assert.Equal(0, padding));
+        Assert.Equal(0xFF, bytes[1024]);
+        Assert.All(bytes.Skip(1025), padding => Assert.Equal(0, padding));
+    }
 
     [Fact]
     public async ValueTask Tar_Writer_Async() =>

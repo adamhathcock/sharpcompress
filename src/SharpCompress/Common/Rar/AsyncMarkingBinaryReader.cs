@@ -14,6 +14,7 @@ internal class AsyncMarkingBinaryReader : IDisposable
 #endif
 {
     private readonly AsyncBinaryReader _reader;
+    private byte[]? _scalarBuffer;
 
     public AsyncMarkingBinaryReader(Stream stream)
     {
@@ -43,8 +44,24 @@ internal class AsyncMarkingBinaryReader : IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        CurrentReadByteCount += count;
         var bytes = new byte[count];
+        await ReadRawBytesAsync(bytes, count, cancellationToken).ConfigureAwait(false);
+        return bytes;
+    }
+
+    protected virtual ValueTask ReadScalarBytesAsync(
+        byte[] bytes,
+        int count,
+        CancellationToken cancellationToken
+    ) => ReadRawBytesAsync(bytes, count, cancellationToken);
+
+    private async ValueTask ReadRawBytesAsync(
+        byte[] bytes,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
+        CurrentReadByteCount += count;
         try
         {
             await _reader.ReadBytesAsync(bytes, 0, count, cancellationToken).ConfigureAwait(false);
@@ -60,18 +77,24 @@ internal class AsyncMarkingBinaryReader : IDisposable
                 ex
             );
         }
-        return bytes;
+    }
+
+    private async ValueTask<byte[]> ReadScalarAsync(int count, CancellationToken cancellationToken)
+    {
+        var buffer = _scalarBuffer ??= new byte[8];
+        await ReadScalarBytesAsync(buffer, count, cancellationToken).ConfigureAwait(false);
+        return buffer;
     }
 
     public async ValueTask<ushort> ReadUInt16Async(CancellationToken cancellationToken = default)
     {
-        var bytes = await ReadBytesAsync(2, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadScalarAsync(2, cancellationToken).ConfigureAwait(false);
         return BinaryPrimitives.ReadUInt16LittleEndian(bytes);
     }
 
     public async ValueTask<uint> ReadUInt32Async(CancellationToken cancellationToken = default)
     {
-        var bytes = await ReadBytesAsync(4, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadScalarAsync(4, cancellationToken).ConfigureAwait(false);
         return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
     }
 
@@ -79,7 +102,7 @@ internal class AsyncMarkingBinaryReader : IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        var bytes = await ReadBytesAsync(8, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadScalarAsync(8, cancellationToken).ConfigureAwait(false);
         return BinaryPrimitives.ReadUInt64LittleEndian(bytes);
     }
 
@@ -87,7 +110,7 @@ internal class AsyncMarkingBinaryReader : IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        var bytes = await ReadBytesAsync(2, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadScalarAsync(2, cancellationToken).ConfigureAwait(false);
         return BinaryPrimitives.ReadInt16LittleEndian(bytes);
     }
 
@@ -95,7 +118,7 @@ internal class AsyncMarkingBinaryReader : IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        var bytes = await ReadBytesAsync(4, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadScalarAsync(4, cancellationToken).ConfigureAwait(false);
         return BinaryPrimitives.ReadInt32LittleEndian(bytes);
     }
 
@@ -103,7 +126,7 @@ internal class AsyncMarkingBinaryReader : IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        var bytes = await ReadBytesAsync(8, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadScalarAsync(8, cancellationToken).ConfigureAwait(false);
         return BinaryPrimitives.ReadInt64LittleEndian(bytes);
     }
 

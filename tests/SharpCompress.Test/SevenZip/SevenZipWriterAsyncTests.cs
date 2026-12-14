@@ -17,6 +17,36 @@ namespace SharpCompress.Test.SevenZip;
 
 public class SevenZipWriterAsyncTests : TestBase
 {
+    [Fact]
+    public async Task SevenZip_Entry_Solid_Flags_Preserve_Empty_File_Grouping()
+    {
+        using var output = new MemoryStream();
+        using var data = new MemoryStream(new byte[] { 1 });
+        using (var writer = new SevenZipWriter(output, new SevenZipWriterOptions()))
+        {
+            writer.Write("empty-first", Stream.Null, null);
+            writer.Write("first.bin", data, null);
+            writer.WriteDirectory("dir", null);
+            writer.Write("empty-second", Stream.Null, null);
+            data.Position = 0;
+            writer.Write("second.bin", data, null);
+        }
+
+        output.Position = 0;
+        using (var archive = SevenZipArchive.OpenArchive(output))
+        {
+            Assert.Equal(
+                new[] { "empty-second" },
+                archive.Entries.Where(e => e.IsSolid).Select(e => e.Key)
+            );
+        }
+
+        output.Position = 0;
+        await using var asyncArchive = await SevenZipArchive.OpenAsyncArchive(output);
+        var entries = await asyncArchive.EntriesAsync.ToListAsync();
+        Assert.Equal(new[] { "empty-second" }, entries.Where(e => e.IsSolid).Select(e => e.Key));
+    }
+
     [Theory]
     [InlineData(false, 1)]
     [InlineData(true, 1)]

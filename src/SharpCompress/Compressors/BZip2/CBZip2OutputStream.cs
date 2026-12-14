@@ -294,10 +294,9 @@ internal sealed partial class CBZip2OutputStream : Stream
     private readonly char[] selector = new char[BZip2Constants.MAX_SELECTORS];
     private readonly char[] selectorMtf = new char[BZip2Constants.MAX_SELECTORS];
 
-    private char[] block;
+    private byte[] block = Array.Empty<byte>();
     private int[] quadrant;
     private int[] zptr;
-    private short[] szptr;
     private int[] ftab;
 
     private int nMTF;
@@ -325,7 +324,6 @@ internal sealed partial class CBZip2OutputStream : Stream
     public CBZip2OutputStream(Stream inStream, int inBlockSize, bool leaveOpen = false)
     {
         this.leaveOpen = leaveOpen;
-        block = null;
         quadrant = null;
         zptr = null;
         ftab = null;
@@ -342,7 +340,6 @@ internal sealed partial class CBZip2OutputStream : Stream
             inBlockSize = 1;
         }
         blockSize100k = inBlockSize;
-        AllocateCompressStructures();
         // Defer Initialize() and InitBlock() to EnsureStreamHeaderWritten/Async:
         // they write to the underlying stream which may be async-only.
     }
@@ -405,51 +402,61 @@ internal sealed partial class CBZip2OutputStream : Stream
     {
         if (last < allowableBlockSize)
         {
-            inUse[currentChar] = true;
-            for (var i = 0; i < runLength; i++)
-            {
-                mCrc.UpdateCRC((char)currentChar);
-            }
-            switch (runLength)
-            {
-                case 1:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                case 2:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                case 3:
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    break;
-                default:
-                    inUse[runLength - 4] = true;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)currentChar;
-                    last++;
-                    block[last + 1] = (char)(runLength - 4);
-                    break;
-            }
+            WriteRunToBlock();
         }
         else
         {
             EndBlock();
             InitBlock();
             WriteRun();
+        }
+    }
+
+    // MainSort uses one byte of leading padding and an overshoot area after the run data.
+    private const int BlockPadding = 1 + BZip2Constants.NUM_OVERSHOOT_BYTES;
+
+    private void WriteRunToBlock()
+    {
+        // Reserve space for the actual run near a capacity boundary so a small
+        // final run can fill the existing buffer without growing it.
+        var available = block.Length - (last + 1 + BlockPadding);
+        if (available < 5 && available < (runLength < 4 ? runLength : 5))
+        {
+            var capacity = Math.Max(4096, (block.Length - BlockPadding) * 4);
+            var maxCapacity = BZip2Constants.baseBlockSize * blockSize100k;
+            Array.Resize(ref block, Math.Min(capacity, maxCapacity) + BlockPadding);
+        }
+
+        inUse[currentChar] = true;
+        for (var i = 0; i < runLength; i++)
+        {
+            mCrc.UpdateCRC((char)currentChar);
+        }
+
+        var symbol = (byte)currentChar;
+        switch (runLength)
+        {
+            case 1:
+                block[++last + 1] = symbol;
+                break;
+            case 2:
+                block[++last + 1] = symbol;
+                block[++last + 1] = symbol;
+                break;
+            case 3:
+                block[++last + 1] = symbol;
+                block[++last + 1] = symbol;
+                block[++last + 1] = symbol;
+                break;
+            default:
+                var runCount = (byte)(runLength - 4);
+                inUse[runCount] = true;
+                block[++last + 1] = symbol;
+                block[++last + 1] = symbol;
+                block[++last + 1] = symbol;
+                block[++last + 1] = symbol;
+                block[++last + 1] = runCount;
+                break;
         }
     }
 
@@ -679,6 +686,7 @@ internal sealed partial class CBZip2OutputStream : Stream
 
     private void SendMTFValues()
     {
+        var mtfValues = quadrant;
         var len = CBZip2InputStream.InitCharArray(
             BZip2Constants.N_GROUPS,
             BZip2Constants.MAX_ALPHA_SIZE
@@ -842,7 +850,7 @@ internal sealed partial class CBZip2OutputStream : Stream
                     cost0 = cost1 = cost2 = cost3 = cost4 = cost5 = 0;
                     for (i = gs; i <= ge; i++)
                     {
-                        var icv = szptr[i];
+                        var icv = mtfValues[i];
                         cost0 += (short)len[0][icv];
                         cost1 += (short)len[1][icv];
                         cost2 += (short)len[2][icv];
@@ -861,7 +869,7 @@ internal sealed partial class CBZip2OutputStream : Stream
                 {
                     for (i = gs; i <= ge; i++)
                     {
-                        var icv = szptr[i];
+                        var icv = mtfValues[i];
                         for (t = 0; t < nGroups; t++)
                         {
                             cost[t] += (short)len[t][icv];
@@ -894,7 +902,7 @@ internal sealed partial class CBZip2OutputStream : Stream
                 */
                 for (i = gs; i <= ge; i++)
                 {
-                    rfreq[bt][szptr[i]]++;
+                    rfreq[bt][mtfValues[i]]++;
                 }
 
                 gs = ge + 1;
@@ -1081,7 +1089,7 @@ internal sealed partial class CBZip2OutputStream : Stream
             }
             for (i = gs; i <= ge; i++)
             {
-                BsW(len[selector[selCtr]][szptr[i]], code[selector[selCtr]][szptr[i]]);
+                BsW(len[selector[selCtr]][mtfValues[i]], code[selector[selCtr]][mtfValues[i]]);
             }
 
             gs = ge + 1;
@@ -1210,9 +1218,9 @@ internal sealed partial class CBZip2OutputStream : Stream
         }
     }
 
-    private char Med3(char a, char b, char c)
+    private byte Med3(byte a, byte b, byte c)
     {
-        char t;
+        byte t;
         if (a > b)
         {
             t = a;
@@ -1433,6 +1441,7 @@ internal sealed partial class CBZip2OutputStream : Stream
         }
         else
         {
+            var ftab = this.ftab ??= new int[65537];
             numQSorted = 0;
             for (i = 0; i <= 255; i++)
             {
@@ -1639,10 +1648,7 @@ internal sealed partial class CBZip2OutputStream : Stream
                 }
             }
             rNToGo--;
-            block[i + 1] ^= (char)((rNToGo == 1) ? 1 : 0);
-
-            // handle 16 bit signed numbers
-            block[i + 1] &= (char)0xFF;
+            block[i + 1] ^= (byte)((rNToGo == 1) ? 1 : 0);
 
             inUse[block[i + 1]] = true;
         }
@@ -1690,7 +1696,7 @@ internal sealed partial class CBZip2OutputStream : Stream
     private bool FullGtU(int i1, int i2)
     {
         int k;
-        char c1,
+        byte c1,
             c2;
         int s1,
             s2;
@@ -1858,14 +1864,7 @@ internal sealed partial class CBZip2OutputStream : Stream
         2391484,
     };
 
-    private void AllocateCompressStructures()
-    {
-        var n = BZip2Constants.baseBlockSize * blockSize100k;
-        block = new char[(n + 1 + BZip2Constants.NUM_OVERSHOOT_BYTES)];
-        ftab = new int[65537];
-    }
-
-    // The sort and MTF arrays are sized to the block actually being compressed, so
+    // The sort arrays are sized to the block actually being compressed, so
     // a small input does not pay for a full-size block. They only grow, and are reused.
     private void EnsureSortStructures()
     {
@@ -1876,24 +1875,13 @@ internal sealed partial class CBZip2OutputStream : Stream
         }
         quadrant = new int[(n + BZip2Constants.NUM_OVERSHOOT_BYTES)];
         zptr = new int[n];
-
-        /*
-        The back end needs a place to store the MTF values
-        whilst it calculates the coding tables.  We could
-        put them in the zptr array.  However, these values
-        will fit in a short, so we overlay szptr at the
-        start of zptr, in the hope of reducing the number
-        of cache misses induced by the multiple traversals
-        of the MTF values when calculating coding tables.
-        Seems to improve compression speed by about 1%.
-        */
-        //    szptr = zptr;
-
-        szptr = new short[2 * n];
     }
 
     private void GenerateMTFValues()
     {
+        // Sorting is done. Reuse its quadrant buffer for at most one symbol per
+        // block byte plus the end-of-block symbol. MainSort resets it for the next block.
+        var mtfValues = quadrant;
         var yy = new char[256];
         int i,
             j;
@@ -1950,12 +1938,12 @@ internal sealed partial class CBZip2OutputStream : Stream
                         switch (zPend % 2)
                         {
                             case 0:
-                                szptr[wr] = BZip2Constants.RUNA;
+                                mtfValues[wr] = BZip2Constants.RUNA;
                                 wr++;
                                 mtfFreq[BZip2Constants.RUNA]++;
                                 break;
                             case 1:
-                                szptr[wr] = BZip2Constants.RUNB;
+                                mtfValues[wr] = BZip2Constants.RUNB;
                                 wr++;
                                 mtfFreq[BZip2Constants.RUNB]++;
                                 break;
@@ -1970,7 +1958,7 @@ internal sealed partial class CBZip2OutputStream : Stream
                     ;
                     zPend = 0;
                 }
-                szptr[wr] = (short)(j + 1);
+                mtfValues[wr] = j + 1;
                 wr++;
                 mtfFreq[j + 1]++;
             }
@@ -1984,12 +1972,12 @@ internal sealed partial class CBZip2OutputStream : Stream
                 switch (zPend % 2)
                 {
                     case 0:
-                        szptr[wr] = BZip2Constants.RUNA;
+                        mtfValues[wr] = BZip2Constants.RUNA;
                         wr++;
                         mtfFreq[BZip2Constants.RUNA]++;
                         break;
                     case 1:
-                        szptr[wr] = BZip2Constants.RUNB;
+                        mtfValues[wr] = BZip2Constants.RUNB;
                         wr++;
                         mtfFreq[BZip2Constants.RUNB]++;
                         break;
@@ -2002,7 +1990,7 @@ internal sealed partial class CBZip2OutputStream : Stream
             }
         }
 
-        szptr[wr] = (short)EOB;
+        mtfValues[wr] = EOB;
         wr++;
         mtfFreq[EOB]++;
 
