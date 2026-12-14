@@ -18,6 +18,7 @@ public class ArcHeaderReadTests : TestBase
     [InlineData(true)]
     public async Task Arc_Reader_Preserves_Local_Dos_Time_Per_Entry(bool useAsync)
     {
+        using var scope = TestTime.Freeze(-480);
         var path = Path.Combine(TEST_ARCHIVES_PATH, "Arc.uncompressed.arc");
         IEntry first;
         IEntry second;

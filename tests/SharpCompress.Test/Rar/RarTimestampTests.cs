@@ -19,6 +19,7 @@ public class RarTimestampTests : TestBase
     [InlineData(true)]
     public async Task Rar4_Extended_Time_Preserves_Even_And_Odd_Seconds(bool useAsync)
     {
+        using var scope = TestTime.Freeze(330);
         // The first two files have extended time modes 0xB and 0xF respectively.
         await CheckModificationTimes(
             "Rar.none.rar",
@@ -33,11 +34,27 @@ public class RarTimestampTests : TestBase
     [InlineData(true)]
     public async Task Rar5_Unix_Modification_Time_Preserves_Fractions(bool useAsync)
     {
+        using var scope = TestTime.Freeze(-480);
         await CheckModificationTimes(
             "Rar5.comment.rar",
             useAsync,
             new DateTime(2002, 5, 19, 12, 43, 42, DateTimeKind.Utc).AddTicks(3_278_080),
             new DateTime(2011, 7, 5, 21, 0, 17, DateTimeKind.Utc).AddTicks(884_179)
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rar5_Windows_File_Time_Uses_The_Local_Zone(bool useAsync)
+    {
+        using var scope = TestTime.Freeze(330);
+        // Same instants as Rar5.comment.rar, stored as Windows FILETIME instead of Unix time.
+        await CheckModificationTimes(
+            "Rar5.none.rar",
+            useAsync,
+            new DateTime(2002, 5, 19, 18, 13, 42, DateTimeKind.Local).AddTicks(3_278_080),
+            new DateTime(2011, 7, 6, 2, 30, 17, DateTimeKind.Local).AddTicks(884_179)
         );
     }
 

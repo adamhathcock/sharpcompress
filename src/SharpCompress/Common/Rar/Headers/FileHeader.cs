@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common.Rar;
 using SharpCompress.IO;
+using SharpCompress.Services;
 using size_t = System.UInt32;
 
 namespace SharpCompress.Common.Rar.Headers;
@@ -211,7 +212,7 @@ internal partial class FileHeader : RarHeader
             {
                 var fileTime = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(offset));
                 offset += 8;
-                return DateTime.FromFileTime(fileTime);
+                return LibraryDefaults.Time.ToLocalTime(DateTime.FromFileTimeUtc(fileTime));
             }
 
             var seconds = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));

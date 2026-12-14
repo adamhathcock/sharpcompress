@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading.Tasks;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.Tar.Headers;
 
@@ -626,7 +627,7 @@ internal sealed partial class TarHeader
 
         try
         {
-            return EPOCH.AddSeconds(seconds).ToLocalTime();
+            return LibraryDefaults.Time.ToLocalTime(EPOCH.AddSeconds(seconds));
         }
         catch (ArgumentOutOfRangeException ex)
         {
@@ -801,7 +802,8 @@ internal sealed partial class TarHeader
 
     private void WriteModificationTime(byte[] buffer)
     {
-        var time = (long)(LastModifiedTime.ToUniversalTime() - EPOCH).TotalSeconds;
+        var modifiedUtc = LibraryDefaults.Time.ToUniversalTime(LastModifiedTime);
+        var time = (long)(modifiedUtc - EPOCH).TotalSeconds;
         if (time is >= 0 and <= MAX_OCTAL_FIELD_VALUE)
         {
             WriteOctalBytes(time, buffer, 136, 12);
@@ -813,7 +815,7 @@ internal sealed partial class TarHeader
         if (WriteFormat == TarHeaderWriteFormat.USTAR)
         {
             throw new InvalidFormatException(
-                $"TAR modification time {LastModifiedTime.ToUniversalTime():u} does not fit USTAR's eleven octal digits. Try using GNU Tar format instead."
+                $"TAR modification time {modifiedUtc:u} does not fit USTAR's eleven octal digits. Try using GNU Tar format instead."
             );
         }
 
@@ -857,7 +859,7 @@ internal sealed partial class TarHeader
 
         try
         {
-            return EPOCH.AddSeconds(seconds).ToLocalTime();
+            return LibraryDefaults.Time.ToLocalTime(EPOCH.AddSeconds(seconds));
         }
         catch (ArgumentOutOfRangeException ex)
         {
