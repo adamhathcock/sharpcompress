@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 
 namespace SharpCompress.Common.Zip;
@@ -11,32 +12,32 @@ internal enum CryptoMode
 
 internal partial class PkwareTraditionalCryptoStream : Stream
 {
+    private const int WriteBufferSize = 8192;
     private readonly PkwareTraditionalEncryptionData _encryptor;
     private readonly CryptoMode _mode;
     private readonly Stream _stream;
-    private readonly byte[]? _writeBuffer;
+    private readonly ArrayPool<byte> _pool;
+    private byte[]? _writeBuffer;
     private bool _isDisposed;
 
     public PkwareTraditionalCryptoStream(
         Stream stream,
         PkwareTraditionalEncryptionData encryptor,
-        CryptoMode mode
+        CryptoMode mode,
+        ArrayPool<byte>? pool = null
     )
     {
         _encryptor = encryptor;
         _stream = stream;
         _mode = mode;
-        if (mode == CryptoMode.Encrypt)
-        {
-            _writeBuffer = new byte[8192];
-        }
+        _pool = pool ?? ArrayPool<byte>.Shared;
     }
 
-    public override bool CanRead => (_mode == CryptoMode.Decrypt);
+    public override bool CanRead => !_isDisposed && _mode == CryptoMode.Decrypt;
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => (_mode == CryptoMode.Encrypt);
+    public override bool CanWrite => !_isDisposed && _mode == CryptoMode.Encrypt;
 
     public override long Length => throw new NotSupportedException();
 
@@ -58,14 +59,26 @@ internal partial class PkwareTraditionalCryptoStream : Stream
 
     public override void SetLength(long value) => throw new NotSupportedException();
 
-    protected override void Dispose(bool disposing)
+    private void ThrowIfDisposed()
     {
         if (_isDisposed)
         {
-            return;
+            throw new ObjectDisposedException(nameof(PkwareTraditionalCryptoStream));
         }
-        _isDisposed = true;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_isDisposed)
+        {
+            _isDisposed = true;
+            if (_writeBuffer is not null)
+            {
+                _pool.Return(_writeBuffer, clearArray: true);
+                _writeBuffer = null;
+            }
+            _stream.Dispose();
+        }
         base.Dispose(disposing);
-        _stream.Dispose();
     }
 }

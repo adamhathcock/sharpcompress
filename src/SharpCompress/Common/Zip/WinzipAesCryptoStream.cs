@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
@@ -15,15 +16,17 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
 
     // Counter blocks are encrypted in batches: one native call per 4 KB instead of per 16 bytes.
     private const int KEYSTREAM_BLOCKS = 256;
+    private const int BatchSize = BLOCK_SIZE_IN_BYTES * KEYSTREAM_BLOCKS;
     private readonly Aes _cipher;
-    private readonly byte[] _counterBlocks = new byte[BLOCK_SIZE_IN_BYTES * KEYSTREAM_BLOCKS];
-    private readonly byte[] _keystream = new byte[BLOCK_SIZE_IN_BYTES * KEYSTREAM_BLOCKS];
+    private readonly ArrayPool<byte> _pool;
+    private readonly bool _writing;
+    private byte[]? _ctrBuffer;
+    private byte[]? _ioBuffer;
     private int _keystreamOffset;
     private int _keystreamLength;
     private readonly Stream _stream;
     private readonly ICryptoTransform _transform;
     private readonly HMACSHA1 _authentication;
-    private readonly byte[]? _writeBuffer;
     private bool _authRead;
 
     // Retain tag progress across canceled reads, including a subsequent synchronous disposal.
@@ -34,19 +37,25 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
     private long _totalBytesLeftToRead;
     private bool _isDisposed;
 
-    internal WinzipAesCryptoStream(Stream stream, WinzipAesEncryptionData encryptionData)
-        : this(stream, encryptionData, 0)
+    internal WinzipAesCryptoStream(
+        Stream stream,
+        WinzipAesEncryptionData encryptionData,
+        ArrayPool<byte>? pool = null
+    )
+        : this(stream, encryptionData, 0, pool)
     {
-        _writeBuffer = new byte[KEYSTREAM_BLOCKS * BLOCK_SIZE_IN_BYTES];
+        _writing = true;
     }
 
     internal WinzipAesCryptoStream(
         Stream stream,
         WinzipAesEncryptionData winzipAesEncryptionData,
-        long length
+        long length,
+        ArrayPool<byte>? pool = null
     )
     {
         _stream = stream;
+        _pool = pool ?? ArrayPool<byte>.Shared;
         _totalBytesLeftToRead = length;
         if (length < 0)
         {
@@ -74,11 +83,11 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         return cipher;
     }
 
-    public override bool CanRead => _writeBuffer is null;
+    public override bool CanRead => !_isDisposed && !_writing;
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => _writeBuffer is not null;
+    public override bool CanWrite => !_isDisposed && _writing;
 
     public override long Length => throw new NotSupportedException();
 
@@ -100,7 +109,7 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         {
             try
             {
-                if (CanWrite)
+                if (_writing)
                 {
                     _stream.Write(FinishAuthentication(), 0, _authenticationTag.Length);
                 }
@@ -114,24 +123,39 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
 #pragma warning restore CA2012
 #pragma warning restore VSTHRD002 // Avoid problematic synchronous waits
 #else
-                    var buffer = new byte[4096];
-                    while (_totalBytesLeftToRead > 0)
-                    {
-                        Read(buffer, 0, buffer.Length);
-                    }
-                    VerifyAuthentication();
+                    DrainAndVerify();
 #endif
                 }
             }
             finally
             {
-                _authentication.Dispose();
-                _transform.Dispose();
-                _cipher.Dispose();
+                ReleaseResources();
                 _stream.Dispose();
             }
         }
         base.Dispose(disposing);
+    }
+
+    private void ReleaseResources()
+    {
+        if (_ioBuffer is not null)
+        {
+            _pool.Return(_ioBuffer, clearArray: true);
+            _ioBuffer = null;
+        }
+        ReleaseKeystream();
+        _authentication.Dispose();
+        _transform.Dispose();
+        _cipher.Dispose();
+    }
+
+    private void ReleaseKeystream()
+    {
+        if (_ctrBuffer is not null)
+        {
+            _pool.Return(_ctrBuffer, clearArray: true);
+            _ctrBuffer = null;
+        }
     }
 
     private void VerifyAuthentication()
@@ -201,7 +225,7 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         }
     }
 
-    private void FillKeystream(int bytesNeeded)
+    private void FillKeystream(byte[] ctrBuffer, int bytesNeeded)
     {
         // A partial last block carries over across calls, regardless of I/O boundaries.
         var blocks = Math.Min(
@@ -212,13 +236,13 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         {
             // WinZip AES counter: little-endian block number in the first bytes, the rest stays zero
             BinaryPrimitives.WriteUInt64LittleEndian(
-                _counterBlocks.AsSpan(i * BLOCK_SIZE_IN_BYTES),
+                ctrBuffer.AsSpan(i * BLOCK_SIZE_IN_BYTES),
                 _nonce++
             );
         }
 
         var length = blocks * BLOCK_SIZE_IN_BYTES;
-        _transform.TransformBlock(_counterBlocks, 0, length, _keystream, 0);
+        _transform.TransformBlock(ctrBuffer, 0, length, ctrBuffer, BatchSize);
         _keystreamOffset = 0;
         _keystreamLength = length;
     }
@@ -245,17 +269,24 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
 
     private void TransformBlocks(byte[] buffer, int offset, int count)
     {
+        if (_ctrBuffer is null)
+        {
+            // Keep counters and keystream in private, non-overlapping halves. Rented
+            // memory may be dirty, but the high half of each counter must be zero.
+            _ctrBuffer = _pool.Rent(2 * BatchSize);
+            Array.Clear(_ctrBuffer, 0, BatchSize);
+        }
         while (count > 0)
         {
             if (_keystreamOffset == _keystreamLength)
             {
-                FillKeystream(count);
+                FillKeystream(_ctrBuffer, count);
             }
 
             var bytesToXor = Math.Min(count, _keystreamLength - _keystreamOffset);
             XorInPlace(
                 buffer.AsSpan(offset, bytesToXor),
-                _keystream.AsSpan(_keystreamOffset, bytesToXor)
+                _ctrBuffer.AsSpan(BatchSize + _keystreamOffset, bytesToXor)
             );
             _keystreamOffset += bytesToXor;
             offset += bytesToXor;

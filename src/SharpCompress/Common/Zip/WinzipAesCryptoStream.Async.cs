@@ -20,7 +20,7 @@ internal partial class WinzipAesCryptoStream
         _isDisposed = true;
         try
         {
-            if (CanWrite)
+            if (_writing)
             {
                 await _stream
                     .WriteAsync(FinishAuthentication(), 0, _authenticationTag.Length)
@@ -33,9 +33,7 @@ internal partial class WinzipAesCryptoStream
         }
         finally
         {
-            _authentication.Dispose();
-            _transform.Dispose();
-            _cipher.Dispose();
+            ReleaseResources();
             await _stream.DisposeAsyncCompat().ConfigureAwait(false);
         }
         await base.DisposeAsync().ConfigureAwait(false);
@@ -84,14 +82,17 @@ internal partial class WinzipAesCryptoStream
         }
     }
 
-    private async ValueTask DrainAndVerifyAsync()
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask DrainAndVerifyAsync(CancellationToken cancellationToken = default)
     {
-        var buffer = new byte[4096];
+        // Only authentication is needed for discarded ciphertext, not decryption.
         while (_totalBytesLeftToRead > 0)
         {
-            await ReadAsync(buffer, 0, buffer.Length, CancellationToken.None).ConfigureAwait(false);
+            _ioBuffer ??= _pool.Rent(BatchSize);
+            await ReadCiphertextAsync(_ioBuffer, 0, BatchSize, cancellationToken)
+                .ConfigureAwait(false);
         }
-        await VerifyAuthenticationAsync(CancellationToken.None).ConfigureAwait(false);
+        await VerifyAuthenticationAsync(cancellationToken).ConfigureAwait(false);
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
@@ -102,7 +103,11 @@ internal partial class WinzipAesCryptoStream
         CancellationToken cancellationToken
     )
     {
-        if (_writeBuffer is null)
+        if (_isDisposed)
+        {
+            throw new ObjectDisposedException(nameof(WinzipAesCryptoStream));
+        }
+        if (!_writing)
         {
             throw new NotSupportedException();
         }
@@ -110,13 +115,12 @@ internal partial class WinzipAesCryptoStream
         while (count > 0)
         {
             // The caller owns the plaintext. Transform a bounded copy and authenticate ciphertext.
-            var length = Math.Min(count, _writeBuffer.Length);
-            Buffer.BlockCopy(buffer, offset, _writeBuffer, 0, length);
-            TransformBlocks(_writeBuffer, 0, length);
-            _authentication.TransformBlock(_writeBuffer, 0, length, null, 0);
-            await _stream
-                .WriteAsync(_writeBuffer, 0, length, cancellationToken)
-                .ConfigureAwait(false);
+            _ioBuffer ??= _pool.Rent(BatchSize);
+            var length = Math.Min(count, BatchSize);
+            Buffer.BlockCopy(buffer, offset, _ioBuffer, 0, length);
+            TransformBlocks(_ioBuffer, 0, length);
+            _authentication.TransformBlock(_ioBuffer, 0, length, null, 0);
+            await _stream.WriteAsync(_ioBuffer, 0, length, cancellationToken).ConfigureAwait(false);
             offset += length;
             count -= length;
         }
@@ -133,7 +137,11 @@ internal partial class WinzipAesCryptoStream
         CancellationToken cancellationToken
     )
     {
-        if (!CanRead)
+        if (_isDisposed)
+        {
+            throw new ObjectDisposedException(nameof(WinzipAesCryptoStream));
+        }
+        if (_writing)
         {
             throw new NotSupportedException();
         }
@@ -148,6 +156,30 @@ internal partial class WinzipAesCryptoStream
             await VerifyAuthenticationAsync(cancellationToken).ConfigureAwait(false);
             return 0;
         }
+        var read = await ReadCiphertextAsync(buffer, offset, count, cancellationToken)
+            .ConfigureAwait(false);
+        if (_totalBytesLeftToRead == 0)
+        {
+            await VerifyAuthenticationAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        TransformBlocks(buffer, offset, read);
+        // ZIP64 and descriptor readers can keep the underlying stream open after EOF.
+        if (_totalBytesLeftToRead == 0)
+        {
+            ReleaseKeystream();
+        }
+        return read;
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<int> ReadCiphertextAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
         var bytesToRead = count;
         if (count > _totalBytesLeftToRead)
         {
@@ -163,13 +195,6 @@ internal partial class WinzipAesCryptoStream
         }
         _authentication.TransformBlock(buffer, offset, read, null, 0);
         _totalBytesLeftToRead -= read;
-        if (_totalBytesLeftToRead == 0)
-        {
-            await VerifyAuthenticationAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        TransformBlocks(buffer, offset, read);
-
         return read;
     }
 

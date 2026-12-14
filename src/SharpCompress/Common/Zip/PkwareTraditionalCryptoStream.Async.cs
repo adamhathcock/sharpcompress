@@ -1,6 +1,4 @@
 using System;
-using System.Buffers;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,6 +14,7 @@ internal partial class PkwareTraditionalCryptoStream
         CancellationToken cancellationToken
     )
     {
+        ThrowIfDisposed();
         if (_mode == CryptoMode.Encrypt)
         {
             throw new NotSupportedException("This stream does not encrypt via Read()");
@@ -23,12 +22,10 @@ internal partial class PkwareTraditionalCryptoStream
 
         ThrowHelper.ThrowIfNull(buffer);
 
-        var temp = new byte[count];
         var readBytes = await _stream
-            .ReadAsync(temp, 0, count, cancellationToken)
+            .ReadAsync(buffer, offset, count, cancellationToken)
             .ConfigureAwait(false);
-        var decrypted = _encryptor.Decrypt(temp, readBytes);
-        Buffer.BlockCopy(decrypted, 0, buffer, offset, readBytes);
+        _encryptor.Decrypt(buffer.AsSpan(offset, readBytes));
         return readBytes;
     }
 
@@ -38,25 +35,15 @@ internal partial class PkwareTraditionalCryptoStream
         CancellationToken cancellationToken = default
     )
     {
+        ThrowIfDisposed();
         if (_mode == CryptoMode.Encrypt)
         {
             throw new NotSupportedException("This stream does not encrypt via Read()");
         }
 
-        byte[] temp = ArrayPool<byte>.Shared.Rent(buffer.Length);
-        try
-        {
-            int readBytes = await _stream
-                .ReadAsync(temp.AsMemory(0, buffer.Length), cancellationToken)
-                .ConfigureAwait(false);
-            var decrypted = _encryptor.Decrypt(temp, readBytes);
-            decrypted.AsMemory(0, readBytes).CopyTo(buffer);
-            return readBytes;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(temp);
-        }
+        var readBytes = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        _encryptor.Decrypt(buffer.Span.Slice(0, readBytes));
+        return readBytes;
     }
 #endif
 
@@ -68,14 +55,16 @@ internal partial class PkwareTraditionalCryptoStream
         CancellationToken cancellationToken
     )
     {
-        if (_writeBuffer is null)
+        ThrowIfDisposed();
+        if (_mode != CryptoMode.Encrypt)
         {
             throw new NotSupportedException();
         }
         cancellationToken.ThrowIfCancellationRequested();
         while (count > 0)
         {
-            var length = Math.Min(count, _writeBuffer.Length);
+            _writeBuffer ??= _pool.Rent(WriteBufferSize);
+            var length = Math.Min(count, WriteBufferSize);
             _encryptor.Encrypt(buffer.AsSpan(offset, length), _writeBuffer);
             await _stream
                 .WriteAsync(_writeBuffer, 0, length, cancellationToken)

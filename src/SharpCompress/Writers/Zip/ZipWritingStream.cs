@@ -2,7 +2,6 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -448,18 +447,7 @@ public partial class ZipWriter
             CheckWriteLimits(buffer.Length);
 
             decompressed += (uint)buffer.Length;
-            if (crc is not null)
-            {
-                if (MemoryMarshal.TryGetArray(buffer, out var segment))
-                {
-                    crc.SlurpBlock(segment.Array!, segment.Offset, segment.Count);
-                }
-                else
-                {
-                    var array = buffer.ToArray();
-                    crc.SlurpBlock(array, 0, array.Length);
-                }
-            }
+            crc?.SlurpBlock(buffer.Span);
             await writeStream.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
 
             CheckPostWriteLimits();

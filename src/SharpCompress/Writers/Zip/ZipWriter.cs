@@ -218,9 +218,10 @@ public partial class ZipWriter : AbstractWriter
 
         if (useZip64)
         {
-            var extra = new byte[zip64Length];
+            Span<byte> extra = stackalloc byte[zip64Length];
+            extra.Clear();
             BinaryPrimitives.WriteUInt16LittleEndian(extra, 0x0001);
-            BinaryPrimitives.WriteUInt16LittleEndian(extra.AsSpan(2), 16);
+            BinaryPrimitives.WriteUInt16LittleEndian(extra.Slice(2), 16);
             if (patchSizes)
             {
                 // Seekable entries fill the reserved extra field when their data is complete.
@@ -228,7 +229,7 @@ public partial class ZipWriter : AbstractWriter
                     6 + 2 + 2 + 4 + 12 + 2 + 2 + encodedFilename.Length
                 );
             }
-            stream.Write(extra, 0, extra.Length);
+            stream.Write(extra);
         }
         entry.WriteAesExtra(stream);
 

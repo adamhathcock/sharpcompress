@@ -186,14 +186,20 @@ public class CRC32
             throw new ZlibException("The data buffer must not be null.");
         }
 
+        SlurpBlock(block.AsSpan(offset, count));
+    }
+
+    internal void SlurpBlock(ReadOnlySpan<byte> block)
+    {
         var crc = runningCrc32Result;
-        var remaining = count;
+        var offset = 0;
+        var remaining = block.Length;
         // Explicit little-endian reads work on every supported platform without
         // unsafe access or the incompatible CRC32C polynomial of x86 SSE4.2.
         while (remaining >= 8)
         {
-            var first = crc ^ BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(offset, 4));
-            var second = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(offset + 4, 4));
+            var first = crc ^ BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(offset, 4));
+            var second = BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(offset + 4, 4));
             crc =
                 crc32Table[0x700 + (first & 0xFF)]
                 ^ crc32Table[0x600 + ((first >> 8) & 0xFF)]
@@ -211,7 +217,7 @@ public class CRC32
             crc = (crc >> 8) ^ crc32Table[(block[offset++] ^ crc) & 0xFF];
         }
         runningCrc32Result = crc;
-        TotalBytesRead += count;
+        TotalBytesRead += block.Length;
     }
 
     // pre-initialize the crc table for speed of lookup.

@@ -33,14 +33,14 @@ internal class PkwareTraditionalEncryptionData
     )
     {
         var encryptor = new PkwareTraditionalEncryptionData(password, header.ArchiveEncoding);
-        var plainTextHeader = encryptor.Decrypt(encryptionHeader, encryptionHeader.Length);
-        if (plainTextHeader[11] != (byte)((header.Crc >> 24) & 0xff))
+        encryptor.Decrypt(encryptionHeader);
+        if (encryptionHeader[11] != (byte)((header.Crc >> 24) & 0xff))
         {
             if (!FlagUtility.HasFlag(header.Flags, HeaderFlags.UsePostDataDescriptor))
             {
                 throw new CryptographicException("The password did not match.");
             }
-            if (plainTextHeader[11] != (byte)((header.OriginalLastModifiedTime >> 8) & 0xff))
+            if (encryptionHeader[11] != (byte)((header.OriginalLastModifiedTime >> 8) & 0xff))
             {
                 throw new CryptographicException("The password did not match.");
             }
@@ -65,24 +65,14 @@ internal class PkwareTraditionalEncryptionData
         return encryptor;
     }
 
-    public byte[] Decrypt(byte[] cipherText, int length)
+    internal void Decrypt(Span<byte> data)
     {
-        if (length > cipherText.Length)
+        for (var i = 0; i < data.Length; i++)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(length),
-                "Bad length during Decryption: the length parameter must be smaller than or equal to the size of the destination array."
-            );
-        }
-
-        var plainText = new byte[length];
-        for (var i = 0; i < length; i++)
-        {
-            var c = (byte)(cipherText[i] ^ MagicByte);
+            var c = (byte)(data[i] ^ MagicByte);
             UpdateKeys(c);
-            plainText[i] = c;
+            data[i] = c;
         }
-        return plainText;
     }
 
     internal void Encrypt(ReadOnlySpan<byte> plainText, Span<byte> cipherText)
