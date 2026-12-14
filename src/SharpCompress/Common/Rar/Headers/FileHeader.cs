@@ -94,10 +94,16 @@ internal partial class FileHeader : RarHeader
         // const ushort FHEXTRA_UOWNER = 0x06;
         // const ushort FHEXTRA_SUBDATA = 0x07;
 
-        while (RemainingHeaderBytes(reader) > 0)
+        while (RemainingHeaderBytes(reader) >= 2)
         {
             var size = reader.ReadRarVIntUInt16();
             var n = RemainingHeaderBytes(reader);
+            // Same as unrar's ProcessExtra50: a record needs at least a size and a type,
+            // and its size must not go past the end of the header.
+            if (size == 0 || size > n)
+            {
+                break;
+            }
             var type = reader.ReadRarVIntUInt16();
             switch (type)
             {

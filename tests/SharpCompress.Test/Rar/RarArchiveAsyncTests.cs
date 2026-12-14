@@ -832,4 +832,25 @@ public class RarArchiveAsyncTests : ArchiveTests
         }
         VerifyFiles();
     }
+
+    /// <summary>
+    /// RAR5 service header ("RR" recovery record from older WinRAR) whose extra
+    /// area is shorter than the extra record size claims. The extra-area loop must
+    /// stop at the end of the header instead of reading into the next header.
+    /// </summary>
+    [Fact]
+    public async ValueTask Rar5_Short_Extra_Record_Archive_Async()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.short_extra_record.rar")
+        );
+        await using var archive = await RarArchive.OpenAsyncArchive(new AsyncOnlyStream(stream));
+
+        var entries = await archive.EntriesAsync.ToListAsync();
+        var entry = Assert.Single(entries);
+        Assert.Equal("a.txt", entry.Key);
+        using var output = new MemoryStream();
+        await entry.WriteToAsync(output);
+        Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+    }
 }

@@ -477,4 +477,27 @@ public class RarReaderTests : ReaderTests
         // Each entry has been extracted or skipped, so the reader has read every last part.
         Assert.Equal(expected, entries.Select(entry => (entry.Key, entry.Crc)).ToList());
     }
+
+    /// <summary>
+    /// RAR5 service header ("RR" recovery record from older WinRAR) whose extra
+    /// area is shorter than the extra record size claims. The extra-area loop must
+    /// stop at the end of the header instead of reading into the next header.
+    /// </summary>
+    [Fact]
+    public void Rar5_Short_Extra_Record_Reader()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.short_extra_record.rar")
+        );
+        using var reader = ReaderFactory.OpenReader(stream);
+
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            reader.WriteEntryTo(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(reader.MoveToNextEntry());
+    }
 }
