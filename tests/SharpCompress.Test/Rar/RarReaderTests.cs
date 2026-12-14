@@ -479,9 +479,9 @@ public class RarReaderTests : ReaderTests
     }
 
     /// <summary>
-    /// RAR5 service header ("RR" recovery record from older WinRAR) whose extra
-    /// area is shorter than the extra record size claims. The extra-area loop must
-    /// stop at the end of the header instead of reading into the next header.
+    /// Older WinRAR versions declared the extra record in the RAR5 recovery
+    /// service header ("RR") one byte too short. The parser must not treat
+    /// the trailing byte as the start of another record.
     /// </summary>
     [Fact]
     public void Rar5_Short_Extra_Record_Reader()
