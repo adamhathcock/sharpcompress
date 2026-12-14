@@ -34,6 +34,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
+using SharpCompress.Services;
 
 namespace SharpCompress.Compressors.Deflate;
 
@@ -373,12 +374,13 @@ public partial class GZipStream : Stream
         header[i++] = flag;
 
         // mtime
-        LastModified ??= DateTime.UtcNow;
+        var clock = LibraryDefaults.Time;
+        LastModified ??= clock.GetUtcNow().UtcDateTime;
         // MTIME is an unsigned 32-bit count of seconds since the Unix epoch in UTC;
         // 0 means no time stamp is available. Local times are converted to UTC first.
         var modified =
             LastModified.Value.Kind == DateTimeKind.Local
-                ? LastModified.Value.ToUniversalTime()
+                ? clock.ToUniversalTime(LastModified.Value)
                 : LastModified.Value;
         var seconds = (modified - UNIX_EPOCH).Ticks / TimeSpan.TicksPerSecond;
         var timet = seconds is >= 0 and <= uint.MaxValue ? (uint)seconds : 0u;

@@ -57,28 +57,30 @@ public class GZipModificationTimeTests
         Assert.Equal(expected, BinaryPrimitives.ReadUInt32LittleEndian(output.ToArray().AsSpan(4)));
     }
 
-    [Fact]
-    public void GZipStream_Write_Local_Mtime_Is_Stored_As_Utc()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(480)]
+    [InlineData(-480)]
+    [InlineData(330)]
+    public void GZipStream_Write_Mtime_Uses_Utc_Seconds(int offsetMinutes)
     {
-        var local = UnixEpoch.AddSeconds(1700000000).ToLocalTime();
+        using var scope = TestTime.Freeze(offsetMinutes);
+        var utc = TestTime.Instant.UtcDateTime;
+        var local = DateTime.SpecifyKind(utc.AddMinutes(offsetMinutes), DateTimeKind.Local);
 
-        Assert.Equal(1700000000u, WriteStreamMtime(local));
-    }
-
-    [Fact]
-    public void GZipStream_Write_Default_Mtime_Is_Current_Utc_Time()
-    {
-        var before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var mtime = WriteStreamMtime(null);
-        var after = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-        Assert.InRange((long)mtime, before, after);
+        Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(null));
+        Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(local));
+        Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(utc));
+        Assert.Equal(
+            TestTime.UnixSeconds,
+            WriteStreamMtime(DateTime.SpecifyKind(utc, DateTimeKind.Unspecified))
+        );
     }
 
     [Fact]
     public void GZipWriter_Write_Local_Mtime_Is_Stored_As_Utc()
     {
-        var local = UnixEpoch.AddSeconds(1700000000).ToLocalTime();
+        var local = TestTime.Instant.LocalDateTime;
         using var output = new MemoryStream();
         using (
             var writer = new GZipWriter(output, new GZipWriterOptions { LeaveStreamOpen = true })
@@ -88,7 +90,7 @@ public class GZipModificationTimeTests
         }
 
         Assert.Equal(
-            1700000000u,
+            TestTime.UnixSeconds,
             BinaryPrimitives.ReadUInt32LittleEndian(output.ToArray().AsSpan(4))
         );
     }

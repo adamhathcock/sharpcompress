@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.IO;
+using SharpCompress.Services;
 
 namespace SharpCompress;
 
@@ -122,7 +123,7 @@ internal static partial class Utility
             return 0;
         }
 
-        var localDateTime = dateTime.Value.ToLocalTime();
+        var localDateTime = LibraryDefaults.Time.ToLocalTime(dateTime.Value);
 
         // The 7-bit year field only covers 1980 to 2107. Clamp other times to
         // that range instead of letting the year wrap around.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SharpCompress.Common.Options;
 using SharpCompress.Common.Zip.Headers;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.Zip;
 
@@ -30,8 +31,9 @@ public class ZipEntry : Entry
         LastAccessedTime = times?.Item2;
         CreatedTime = times?.Item3;
 
-        LastModifiedTime = times?.Item1?.ToLocalTime()
-            ?? Utility.DosDateToDateTime(
+        LastModifiedTime = times?.Item1 is { } modified
+            ? LibraryDefaults.Time.ToLocalTime(modified)
+            : Utility.DosDateToDateTime(
                 filePart.Header.OriginalLastModifiedDate,
                 filePart.Header.OriginalLastModifiedTime
             );

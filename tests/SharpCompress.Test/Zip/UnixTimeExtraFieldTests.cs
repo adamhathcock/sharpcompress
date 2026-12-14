@@ -57,10 +57,15 @@ public class UnixTimeExtraFieldTests
     }
 
     [Theory]
-    [InlineData(ModifiedSeconds)] // Odd second, which a DOS timestamp cannot represent.
-    [InlineData(0)] // 1970-01-01 UTC, before the DOS timestamp range.
-    public async Task Zip_Archive_And_Reader_Preserve_Unix_Modification_Time(int unixSeconds)
+    [InlineData(ModifiedSeconds, 0)] // Odd second, which a DOS timestamp cannot represent.
+    [InlineData(ModifiedSeconds, 330)]
+    [InlineData(0, -480)] // 1970-01-01 UTC, before the DOS timestamp range.
+    public async Task Zip_Archive_And_Reader_Preserve_Unix_Modification_Time(
+        int unixSeconds,
+        int offsetMinutes
+    )
     {
+        using var scope = TestTime.Freeze(offsetMinutes);
         var cancellationToken = TestContext.Current.CancellationToken;
         var archiveBytes = (byte[])InfoZipArchive.Clone();
         var modified = new byte[4];
@@ -76,7 +81,9 @@ public class UnixTimeExtraFieldTests
         }
         Assert.Equal(2, replaced);
 
-        var expected = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime;
+        var expected = DateTimeOffset
+            .FromUnixTimeSeconds(unixSeconds)
+            .UtcDateTime.AddMinutes(offsetMinutes);
 
         using (var archive = ZipArchive.OpenArchive(new MemoryStream(archiveBytes)))
         {

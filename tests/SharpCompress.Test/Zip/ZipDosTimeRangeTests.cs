@@ -1,8 +1,10 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
+using SharpCompress.Readers;
 using SharpCompress.Writers.Zip;
 using Xunit;
 
@@ -10,6 +12,55 @@ namespace SharpCompress.Test.Zip;
 
 public class ZipDosTimeRangeTests
 {
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 480)]
+    [InlineData(true, -480)]
+    [InlineData(true, 330)]
+    public async Task ZipWriter_Uses_Local_Time_For_Both_Headers(bool useAsync, int offsetMinutes)
+    {
+        using var scope = TestTime.Freeze(offsetMinutes);
+        using var output = new MemoryStream();
+        using var source = new MemoryStream([1]);
+        var options = new ZipWriterOptions(CompressionType.None) { LeaveStreamOpen = true };
+        if (useAsync)
+        {
+            var token = TestContext.Current.CancellationToken;
+            await using var writer = new ZipWriter(output, options);
+            await writer.WriteDirectoryAsync("dir", null, token);
+            await writer.WriteAsync("dir/default", source, modificationTime: null, token);
+            await writer.WriteAsync(
+                "dir/explicit",
+                Stream.Null,
+                TestTime.Instant.UtcDateTime.AddHours(1),
+                token
+            );
+        }
+        else
+        {
+            using var writer = new ZipWriter(output, options);
+            writer.WriteDirectory("dir", null);
+            writer.Write("dir/default", source, modificationTime: null);
+            writer.Write("dir/explicit", Stream.Null, TestTime.Instant.UtcDateTime.AddHours(1));
+        }
+
+        var local = TestTime.Instant.UtcDateTime.AddMinutes(offsetMinutes);
+        DateTime?[] expected = [local, local, local.AddHours(1)];
+        output.Position = 0;
+        using (var archive = ZipArchive.OpenArchive(output, ReaderOptions.ForExternalStream))
+        {
+            Assert.Equal(expected, archive.Entries.Select(entry => entry.LastModifiedTime));
+        }
+        output.Position = 0;
+        using var reader = ReaderFactory.OpenReader(output);
+        foreach (var time in expected)
+        {
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Equal(time, reader.Entry.LastModifiedTime);
+            Assert.Equal(DateTimeKind.Local, reader.Entry.LastModifiedTime?.Kind);
+        }
+    }
+
     public static TheoryData<DateTime, DateTime> OutOfRangeTimes =>
         new()
         {
