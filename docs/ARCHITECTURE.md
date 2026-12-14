@@ -179,7 +179,8 @@ to `TimeProvider.System` (provided by `Microsoft.Bcl.TimeProvider` before .NET 8
 `GetUtcNow().UtcDateTime` for UTC defaults and `GetLocalDateTime()` for local defaults.
 Keep each format's handling of missing and `DateTimeKind.Unspecified` values explicit.
 
-In tests, `using var scope = TestTime.Freeze(330);` fixes the current instant at Unix second
+For tests that need a sample timestamp, use `TestTime.Utc` or `TestTime.Local`.
+For clock-dependent tests, `using var scope = TestTime.Freeze(330);` fixes the current instant at Unix second
 `1_700_000_000` with a UTC+05:30 offset. `TestTime.LocalAt(330)` gives the expected local
 `DateTime`. For daylight saving rules or a moving clock, pass Microsoft's `FakeTimeProvider`
 to `LibraryDefaults.UseTimeProvider(clock)` in a `using` block. Overrides flow across `await`

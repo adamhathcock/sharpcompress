@@ -38,6 +38,8 @@ public class TarHeaderNumberRangeTests
         DateTime modified
     )
     {
+        using var scope = TestTime.Freeze(330);
+        var expected = TestTime.LocalAt(330, new DateTimeOffset(modified).ToUnixTimeSeconds());
         var content = Encoding.ASCII.GetBytes("hello");
         using var saved = new MemoryStream();
         var options = new TarWriterOptions(CompressionType.None, true);
@@ -65,7 +67,7 @@ public class TarHeaderNumberRangeTests
             var entry = (TarEntry)Assert.Single(archive.Entries);
             Assert.Equal("old.txt", entry.Key);
             Assert.Equal(content.Length, entry.Size);
-            Assert.Equal(modified, entry.LastModifiedTime!.Value.ToUniversalTime());
+            Assert.Equal(expected, entry.LastModifiedTime);
         }
 
         saved.Position = 0;
@@ -77,14 +79,14 @@ public class TarHeaderNumberRangeTests
                 CancellationToken.None
             );
             Assert.True(await reader.MoveToNextEntryAsync(CancellationToken.None));
-            Assert.Equal(modified, reader.Entry.LastModifiedTime!.Value.ToUniversalTime());
+            Assert.Equal(expected, reader.Entry.LastModifiedTime);
             Assert.Equal(content.Length, reader.Entry.Size);
         }
         else
         {
             using var reader = TarReader.OpenReader(saved, ReaderOptions.ForExternalStream);
             Assert.True(reader.MoveToNextEntry());
-            Assert.Equal(modified, reader.Entry.LastModifiedTime!.Value.ToUniversalTime());
+            Assert.Equal(expected, reader.Entry.LastModifiedTime);
             Assert.Equal(content.Length, reader.Entry.Size);
         }
     }

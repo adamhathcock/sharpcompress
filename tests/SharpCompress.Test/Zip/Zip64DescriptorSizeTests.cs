@@ -159,7 +159,7 @@ public class Zip64DescriptorSizeTests
                 }
             }
             using var second = new MemoryStream([43]);
-            writer.Write("second", second, DateTime.Now);
+            writer.Write("second", second, TestTime.Local);
         }
 
         var zip = output.ToArray();
@@ -330,9 +330,9 @@ public class Zip64DescriptorSizeTests
         )
         {
             using var first = new MemoryStream([42]);
-            writer.Write("first", first, DateTime.Now);
+            writer.Write("first", first, TestTime.Local);
             using var second = new MemoryStream([43]);
-            writer.Write("second", second, DateTime.Now);
+            writer.Write("second", second, TestTime.Local);
         }
         return output.ToArray();
     }

@@ -65,7 +65,7 @@ public class GZipModificationTimeTests
     public void GZipStream_Write_Mtime_Uses_Utc_Seconds(int offsetMinutes)
     {
         using var scope = TestTime.Freeze(offsetMinutes);
-        var utc = TestTime.Instant.UtcDateTime;
+        var utc = TestTime.Utc;
         var local = TestTime.LocalAt(offsetMinutes);
 
         Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(null));
@@ -80,7 +80,7 @@ public class GZipModificationTimeTests
     [Fact]
     public void GZipWriter_Write_Local_Mtime_Is_Stored_As_Utc()
     {
-        var local = TestTime.Instant.LocalDateTime;
+        var local = TestTime.Local;
         using var output = new MemoryStream();
         using (
             var writer = new GZipWriter(output, new GZipWriterOptions { LeaveStreamOpen = true })

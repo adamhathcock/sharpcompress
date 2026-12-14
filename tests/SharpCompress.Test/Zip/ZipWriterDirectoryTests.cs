@@ -18,7 +18,7 @@ public class ZipWriterDirectoryTests : TestBase
             var writer = new ZipWriter(memoryStream, new ZipWriterOptions(CompressionType.Deflate))
         )
         {
-            writer.WriteDirectory("test-dir", DateTime.Now);
+            writer.WriteDirectory("test-dir", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -38,7 +38,7 @@ public class ZipWriterDirectoryTests : TestBase
             var writer = new ZipWriter(memoryStream, new ZipWriterOptions(CompressionType.Deflate))
         )
         {
-            writer.WriteDirectory("test-dir/", DateTime.Now);
+            writer.WriteDirectory("test-dir/", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -58,7 +58,7 @@ public class ZipWriterDirectoryTests : TestBase
             var writer = new ZipWriter(memoryStream, new ZipWriterOptions(CompressionType.Deflate))
         )
         {
-            writer.WriteDirectory("test-dir\\subdir", DateTime.Now);
+            writer.WriteDirectory("test-dir\\subdir", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -78,7 +78,7 @@ public class ZipWriterDirectoryTests : TestBase
             var writer = new ZipWriter(memoryStream, new ZipWriterOptions(CompressionType.Deflate))
         )
         {
-            writer.WriteDirectory("", DateTime.Now);
+            writer.WriteDirectory("", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -95,9 +95,9 @@ public class ZipWriterDirectoryTests : TestBase
             var writer = new ZipWriter(memoryStream, new ZipWriterOptions(CompressionType.Deflate))
         )
         {
-            writer.WriteDirectory("dir1", DateTime.Now);
-            writer.WriteDirectory("dir2", DateTime.Now);
-            writer.WriteDirectory("dir1/subdir", DateTime.Now);
+            writer.WriteDirectory("dir1", TestTime.Local);
+            writer.WriteDirectory("dir2", TestTime.Local);
+            writer.WriteDirectory("dir1/subdir", TestTime.Local);
         }
 
         memoryStream.Position = 0;
@@ -121,14 +121,14 @@ public class ZipWriterDirectoryTests : TestBase
             var writer = new ZipWriter(memoryStream, new ZipWriterOptions(CompressionType.Deflate))
         )
         {
-            writer.WriteDirectory("dir1", DateTime.Now);
+            writer.WriteDirectory("dir1", TestTime.Local);
 
             using var contentStream = new MemoryStream(
                 System.Text.Encoding.UTF8.GetBytes("test content")
             );
-            writer.Write("dir1/file.txt", contentStream, DateTime.Now);
+            writer.Write("dir1/file.txt", contentStream, TestTime.Local);
 
-            writer.WriteDirectory("dir2", DateTime.Now);
+            writer.WriteDirectory("dir2", TestTime.Local);
         }
 
         memoryStream.Position = 0;

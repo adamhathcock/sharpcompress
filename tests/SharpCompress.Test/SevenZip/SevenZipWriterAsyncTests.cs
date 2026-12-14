@@ -82,7 +82,7 @@ public class SevenZipWriterAsyncTests : TestBase
             )
         )
         {
-            await writer.WriteAsync("test.txt", new MemoryStream(content), DateTime.UtcNow);
+            await writer.WriteAsync("test.txt", new MemoryStream(content), TestTime.Utc);
         }
 
         archiveStream.Position = 0;
@@ -113,16 +113,16 @@ public class SevenZipWriterAsyncTests : TestBase
             )
         )
         {
-            await writer.WriteDirectoryAsync("mydir", DateTime.UtcNow);
+            await writer.WriteDirectoryAsync("mydir", TestTime.Utc);
             await writer.WriteAsync(
                 "mydir/file1.txt",
                 new MemoryStream(Encoding.UTF8.GetBytes("file one")),
-                DateTime.UtcNow
+                TestTime.Utc
             );
             await writer.WriteAsync(
                 "mydir/file2.txt",
                 new MemoryStream(Encoding.UTF8.GetBytes("file two")),
-                DateTime.UtcNow
+                TestTime.Utc
             );
         }
 
@@ -151,7 +151,7 @@ public class SevenZipWriterAsyncTests : TestBase
             )
         )
         {
-            await writer.WriteAsync("factory.txt", new MemoryStream(content), DateTime.UtcNow);
+            await writer.WriteAsync("factory.txt", new MemoryStream(content), TestTime.Utc);
         }
 
         archiveStream.Position = 0;
@@ -178,7 +178,7 @@ public class SevenZipWriterAsyncTests : TestBase
         await using (var writer = new SevenZipWriter(archiveStream, new SevenZipWriterOptions()))
         {
             using var source = new AsyncOnlyStream(new MemoryStream(content));
-            await writer.WriteAsync("async-source.txt", source, DateTime.UtcNow);
+            await writer.WriteAsync("async-source.txt", source, TestTime.Utc);
         }
 
         archiveStream.Position = 0;
@@ -206,7 +206,7 @@ public class SevenZipWriterAsyncTests : TestBase
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            writer.WriteAsync("cancel.txt", source, DateTime.UtcNow, cts.Token).AsTask()
+            writer.WriteAsync("cancel.txt", source, TestTime.Utc, cts.Token).AsTask()
         );
     }
 }

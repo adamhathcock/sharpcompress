@@ -29,19 +29,14 @@ public class ZipDosTimeRangeTests
             await using var writer = new ZipWriter(output, options);
             await writer.WriteDirectoryAsync("dir", null, token);
             await writer.WriteAsync("dir/default", source, modificationTime: null, token);
-            await writer.WriteAsync(
-                "dir/explicit",
-                Stream.Null,
-                TestTime.Instant.UtcDateTime.AddHours(1),
-                token
-            );
+            await writer.WriteAsync("dir/explicit", Stream.Null, TestTime.Utc.AddHours(1), token);
         }
         else
         {
             using var writer = new ZipWriter(output, options);
             writer.WriteDirectory("dir", null);
             writer.Write("dir/default", source, modificationTime: null);
-            writer.Write("dir/explicit", Stream.Null, TestTime.Instant.UtcDateTime.AddHours(1));
+            writer.Write("dir/explicit", Stream.Null, TestTime.Utc.AddHours(1));
         }
 
         var local = TestTime.LocalAt(offsetMinutes);

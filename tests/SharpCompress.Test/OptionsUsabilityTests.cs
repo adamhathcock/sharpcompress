@@ -203,7 +203,7 @@ public class OptionsUsabilityTests : TestBase
             new ZipWriterOptions(CompressionType.None) { BufferSize = 17 }
         );
 
-        writer.Write("buffer-size.txt", source, DateTime.Now);
+        writer.Write("buffer-size.txt", source, TestTime.Local);
 
         Assert.Equal(17, source.CopyBufferSize);
     }
@@ -215,7 +215,7 @@ public class OptionsUsabilityTests : TestBase
         using var destination = new MemoryStream();
         using var writer = new GZipWriter(destination, new GZipWriterOptions { BufferSize = 19 });
 
-        writer.Write("buffer-size.txt", source, DateTime.Now);
+        writer.Write("buffer-size.txt", source, TestTime.Local);
 
         Assert.Equal(19, source.CopyBufferSize);
     }
@@ -230,7 +230,7 @@ public class OptionsUsabilityTests : TestBase
             new GZipWriterOptions { BufferSize = 23 }
         );
 
-        await writer.WriteAsync("buffer-size.txt", source, DateTime.Now);
+        await writer.WriteAsync("buffer-size.txt", source, TestTime.Local);
 
         Assert.Equal(23, source.CopyBufferSize);
     }
@@ -245,7 +245,7 @@ public class OptionsUsabilityTests : TestBase
             new ZipWriterOptions(CompressionType.None) { BufferSize = 29 }
         );
 
-        await writer.WriteAsync("buffer-size.txt", source, DateTime.Now);
+        await writer.WriteAsync("buffer-size.txt", source, TestTime.Local);
 
         Assert.Equal(29, source.CopyBufferSize);
     }
@@ -261,7 +261,7 @@ public class OptionsUsabilityTests : TestBase
         );
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            writer.Write("buffer-size.txt", source, DateTime.Now)
+            writer.Write("buffer-size.txt", source, TestTime.Local)
         );
     }
 

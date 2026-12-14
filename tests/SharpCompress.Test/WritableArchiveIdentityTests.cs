@@ -316,7 +316,7 @@ public class WritableArchiveIdentityTests
             for (var i = 0; i < names.Length; i++)
             {
                 using var source = new MemoryStream(new[] { (byte)(i + 1) });
-                writer.Write(names[i], source, DateTime.UtcNow);
+                writer.Write(names[i], source, TestTime.Utc);
             }
         }
         input.Position = 0;

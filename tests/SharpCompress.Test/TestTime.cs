@@ -11,6 +11,10 @@ internal static class TestTime
         UnixSeconds
     );
 
+    // Stable entry metadata for tests that don't need to advance the clock.
+    internal static DateTime Utc => Instant.UtcDateTime;
+    internal static DateTime Local => LibraryDefaults.Time.ToLocalTime(Utc);
+
     // Compute expected wall times from the fixture's offset, independently of the active clock.
     internal static DateTime LocalAt(int offsetMinutes, long unixSeconds = UnixSeconds) =>
         DateTime.SpecifyKind(
