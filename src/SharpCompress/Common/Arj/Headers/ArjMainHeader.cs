@@ -119,7 +119,7 @@ public partial class ArjMainHeader : ArjHeader
 
         offset++; // skip reserved
 
-        CreationDateTime = new DosDateTime((int)ReadInt32());
+        CreationDateTime = new DosDateTime(ReadInt32(), HostOs);
         CompressedSize = ReadInt32();
         ArchiveSize = ReadInt32();
 

@@ -146,8 +146,8 @@ internal static partial class Utility
         );
     }
 
-    public static DateTime DosDateToDateTime(uint iTime) =>
-        DosDateToDateTime((ushort)(iTime / 65536), (ushort)(iTime % 65536));
+    public static DateTime DosDateToDateTime(uint iTime, bool useFallback = true) =>
+        DosDateToDateTime((ushort)(iTime / 65536), (ushort)(iTime % 65536), useFallback);
 
     /// <summary>
     /// Convert Unix time value to a DateTime object.
