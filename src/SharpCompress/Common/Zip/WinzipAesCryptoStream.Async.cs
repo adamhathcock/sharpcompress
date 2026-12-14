@@ -20,7 +20,13 @@ internal partial class WinzipAesCryptoStream
         _isDisposed = true;
         try
         {
-            if (!_authRead)
+            if (CanWrite)
+            {
+                await _stream
+                    .WriteAsync(FinishAuthentication(), 0, _authenticationTag.Length)
+                    .ConfigureAwait(false);
+            }
+            else if (!_authRead)
             {
                 await DrainAndVerifyAsync().ConfigureAwait(false);
             }
@@ -89,6 +95,37 @@ internal partial class WinzipAesCryptoStream
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    public override async Task WriteAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
+        if (_writeBuffer is null)
+        {
+            throw new NotSupportedException();
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        while (count > 0)
+        {
+            // The caller owns the plaintext. Transform a bounded copy and authenticate ciphertext.
+            var length = Math.Min(count, _writeBuffer.Length);
+            Buffer.BlockCopy(buffer, offset, _writeBuffer, 0, length);
+            TransformBlocks(_writeBuffer, 0, length);
+            _authentication.TransformBlock(_writeBuffer, 0, length, null, 0);
+            await _stream
+                .WriteAsync(_writeBuffer, 0, length, cancellationToken)
+                .ConfigureAwait(false);
+            offset += length;
+            count -= length;
+        }
+    }
+
+    public override Task FlushAsync(CancellationToken cancellationToken) =>
+        CanWrite ? _stream.FlushAsync(cancellationToken) : Task.CompletedTask;
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async Task<int> ReadAsync(
         byte[] buffer,
         int offset,
@@ -96,6 +133,10 @@ internal partial class WinzipAesCryptoStream
         CancellationToken cancellationToken
     )
     {
+        if (!CanRead)
+        {
+            throw new NotSupportedException();
+        }
         cancellationToken.ThrowIfCancellationRequested();
         _authenticationFailure?.Throw();
         if (count == 0)
@@ -127,7 +168,7 @@ internal partial class WinzipAesCryptoStream
             await VerifyAuthenticationAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        ReadTransformBlocks(buffer, offset, read);
+        TransformBlocks(buffer, offset, read);
 
         return read;
     }

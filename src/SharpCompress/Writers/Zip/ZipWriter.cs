@@ -2,20 +2,10 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.Zip;
-using SharpCompress.Common.Zip.Headers;
-using SharpCompress.Compressors;
-using SharpCompress.Compressors.BZip2;
-using SharpCompress.Compressors.Deflate;
-using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.PPMd;
-using SharpCompress.Compressors.ZStandard;
 using SharpCompress.IO;
-using SharpCompress.Providers;
 using SharpCompress.Services;
 
 namespace SharpCompress.Writers.Zip;
@@ -29,6 +19,8 @@ public partial class ZipWriter : AbstractWriter
     private long streamPosition;
     private PpmdProperties? ppmdProps;
     private readonly bool isZip64;
+    private readonly string? password;
+    private readonly ZipEncryptionType encryptionType;
 
     public ZipWriter(Stream destination, ZipWriterOptions zipWriterOptions)
         : base(ArchiveType.Zip, zipWriterOptions)
@@ -42,6 +34,29 @@ public partial class ZipWriter : AbstractWriter
 
         compressionType = zipWriterOptions.CompressionType;
         compressionLevel = zipWriterOptions.CompressionLevel;
+        password = zipWriterOptions.Password;
+        if (password is { Length: 0 })
+        {
+            throw new ArgumentException("ZIP passwords cannot be empty.", nameof(zipWriterOptions));
+        }
+        encryptionType = zipWriterOptions.EncryptionType switch
+        {
+            ZipEncryptionType.None => password is null
+                ? ZipEncryptionType.None
+                : ZipEncryptionType.Aes256,
+            ZipEncryptionType.Aes128
+            or ZipEncryptionType.Aes256
+            or ZipEncryptionType.PkwareTraditional => password is not null
+                ? zipWriterOptions.EncryptionType
+                : throw new ArgumentException(
+                    "ZIP encryption requires a password.",
+                    nameof(zipWriterOptions)
+                ),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(zipWriterOptions),
+                "Unknown ZIP encryption method."
+            ),
+        };
 
         if (WriterOptions.LeaveStreamOpen)
         {
@@ -66,12 +81,14 @@ public partial class ZipWriter : AbstractWriter
         base.Dispose(isDisposing);
     }
 
-    private static ZipCompressionMethod ToZipCompressionMethod(CompressionType compressionType) =>
+    private ZipCompressionMethod ToZipCompressionMethod(CompressionType compressionType) =>
         compressionType switch
         {
             CompressionType.None => ZipCompressionMethod.None,
             CompressionType.Deflate => ZipCompressionMethod.Deflate,
             CompressionType.BZip2 => ZipCompressionMethod.BZip2,
+            CompressionType.LZMA when encryptionType != ZipEncryptionType.None =>
+                throw new NotSupportedException("Encrypted ZIP entries do not support LZMA."),
             CompressionType.LZMA => ZipCompressionMethod.LZMA,
             CompressionType.PPMd => ZipCompressionMethod.PPMd,
             CompressionType.ZStandard => ZipCompressionMethod.ZStandard,
@@ -95,6 +112,7 @@ public partial class ZipWriter : AbstractWriter
         {
             Comment = options.EntryComment,
             ModificationTime = options.ModificationDateTime,
+            EncryptionType = encryptionType,
         };
 
         // Use the archive default setting for zip64 and allow overrides
@@ -105,8 +123,6 @@ public partial class ZipWriter : AbstractWriter
         }
 
         var headersize = (uint)WriteHeader(
-            entryPath,
-            options,
             entry,
             useZip64,
             usesDataDescriptor: !OutputStream.NotNull().CanSeek
@@ -149,126 +165,72 @@ public partial class ZipWriter : AbstractWriter
         return directoryName;
     }
 
-    private int WriteHeader(
-        string filename,
-        ZipWriterEntryOptions zipWriterEntryOptions,
-        ZipCentralDirectoryEntry entry,
-        bool useZip64,
-        bool usesDataDescriptor
-    )
+    private int WriteHeader(ZipCentralDirectoryEntry entry, bool useZip64, bool usesDataDescriptor)
     {
         var outputStream = OutputStream.NotNull();
-        return WriteHeader(
-            outputStream,
-            filename,
-            zipWriterEntryOptions,
-            entry,
-            useZip64,
-            outputStream.CanSeek,
-            usesDataDescriptor
-        );
+        return WriteHeader(outputStream, entry, useZip64, usesDataDescriptor);
     }
 
     private int WriteHeader(
         Stream stream,
-        string filename,
-        ZipWriterEntryOptions zipWriterEntryOptions,
         ZipCentralDirectoryEntry entry,
         bool useZip64,
-        bool outputCanSeek,
         bool usesDataDescriptor
     )
     {
-        entry.UsesDataDescriptor = usesDataDescriptor;
+        // ZipCrypto needs a check byte before the CRC is known. Bit 3 selects the
+        // DOS time check byte and requires a descriptor even for seekable output.
+        entry.UsesDataDescriptor =
+            usesDataDescriptor || entry.EncryptionType == ZipEncryptionType.PkwareTraditional;
         entry.UsesZip64 = useZip64;
 
-        var explicitZipCompressionInfo = ToZipCompressionMethod(
-            zipWriterEntryOptions.CompressionType ?? compressionType
-        );
-        var encodedFilename = WriterOptions.ArchiveEncoding.Encode(filename);
+        var encodedFilename = entry.EncodeFilename();
 
         Span<byte> intBuf = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(intBuf, ZipHeaderFactory.ENTRY_HEADER_BYTES);
         stream.Write(intBuf);
-        if (
-            explicitZipCompressionInfo == ZipCompressionMethod.Deflate
-            || explicitZipCompressionInfo == ZipCompressionMethod.None
-        )
-        {
-            if (useZip64)
-            {
-                stream.Write(stackalloc byte[] { 45, 0 }); //smallest allowed version for zip64
-            }
-            else
-            {
-                stream.Write(stackalloc byte[] { 20, 0 }); //older version which is more compatible
-            }
-        }
-        else
-        {
-            stream.Write(stackalloc byte[] { 63, 0 }); //version says we used PPMd or LZMA
-        }
-        // Compare code pages: Encoding.Default on .NET Core is a UTF-8 encoding without a BOM,
-        // which isn't Equal to Encoding.UTF8.
-        var flags =
-            WriterOptions.ArchiveEncoding.GetEncoding().CodePage == Encoding.UTF8.CodePage
-                ? HeaderFlags.Efs
-                : 0;
-        if (usesDataDescriptor)
-        {
-            flags |= HeaderFlags.UsePostDataDescriptor;
-
-            if (explicitZipCompressionInfo == ZipCompressionMethod.LZMA)
-            {
-                flags |= HeaderFlags.Bit1; // eos marker
-            }
-        }
-
-        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)flags);
+        stream.Write(stackalloc byte[] { entry.VersionNeeded, 0 });
+        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)entry.Flags);
         stream.Write(intBuf.Slice(0, 2));
-        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)explicitZipCompressionInfo);
+        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)entry.HeaderMethod);
         stream.Write(intBuf.Slice(0, 2)); // zipping method
         BinaryPrimitives.WriteUInt32LittleEndian(
             intBuf,
-            zipWriterEntryOptions.ModificationDateTime.DateTimeToDosTime()
+            entry.ModificationTime.DateTimeToDosTime()
         );
         stream.Write(intBuf);
 
-        // Non-seekable ZIP64 headers must identify the 64-bit sizes before data is written.
-        // The extra field starts with zero sizes; the descriptor supplies their final values.
-        var sizePlaceholder = useZip64 && !outputCanSeek ? uint.MaxValue : 0;
+        // Use the destination's seekability, not the async header buffer's. Directories
+        // on forward-only output also need ZIP64 placeholders but have no descriptor.
+        var patchSizes = OutputStream.NotNull().CanSeek && !entry.UsesDataDescriptor;
+        var sizePlaceholder = useZip64 && !patchSizes ? uint.MaxValue : 0;
         WriteFooter(stream, 0, sizePlaceholder, sizePlaceholder);
 
         BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)encodedFilename.Length);
         stream.Write(intBuf.Slice(0, 2)); // filename length
 
-        var extralength = 0;
-        if (useZip64)
-        {
-            extralength = 2 + 2 + 8 + 8;
-        }
+        var zip64Length = useZip64 ? 2 + 2 + 8 + 8 : 0;
+        var extralength = zip64Length + entry.AesExtraLength;
 
         BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)extralength);
         stream.Write(intBuf.Slice(0, 2)); // extra length
         stream.Write(encodedFilename, 0, encodedFilename.Length);
 
-        if (extralength != 0)
+        if (useZip64)
         {
-            var extra = new byte[extralength];
-            if (outputCanSeek)
+            var extra = new byte[zip64Length];
+            BinaryPrimitives.WriteUInt16LittleEndian(extra, 0x0001);
+            BinaryPrimitives.WriteUInt16LittleEndian(extra.AsSpan(2), 16);
+            if (patchSizes)
             {
                 // Seekable entries fill the reserved extra field when their data is complete.
                 entry.Zip64HeaderOffset = (ushort)(
                     6 + 2 + 2 + 4 + 12 + 2 + 2 + encodedFilename.Length
                 );
             }
-            else
-            {
-                BinaryPrimitives.WriteUInt16LittleEndian(extra, 0x0001);
-                BinaryPrimitives.WriteUInt16LittleEndian(extra.AsSpan(2), 16);
-            }
             stream.Write(extra, 0, extra.Length);
         }
+        entry.WriteAesExtra(stream);
 
         return 6 + 2 + 2 + 4 + 12 + 2 + 2 + encodedFilename.Length + extralength;
     }

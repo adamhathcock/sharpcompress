@@ -71,6 +71,12 @@ archive and reader extraction methods that accept `ExtractionOptions`. Both
 default to `null` (unlimited). Exceeding a limit throws `ExtractionException`
 and can leave partial output.
 
+### ZIP encryption
+
+`ZipWriterOptions.Password` enables WinZip AES-256 encryption of file contents.
+`ZipWriterOptions.EncryptionType` also supports AES-128 and traditional PKWARE
+encryption. File names remain visible.
+
 ### 7z encryption
 
 `SevenZipWriterOptions.Password` enables AES encryption of file data. Empty

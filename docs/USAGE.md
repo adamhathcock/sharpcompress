@@ -364,6 +364,28 @@ writer.Write("entry.txt", source, new ZipWriterEntryOptions
 });
 ```
 
+### Write a password-protected ZIP
+
+Set `Password` to encrypt each file with WinZip AES-256. File names, directory
+entries and comments remain visible. Use the same password in `ReaderOptions`
+when extracting.
+
+```C#
+using Stream output = File.Create("protected.zip");
+using var writer = WriterFactory.OpenWriter(
+    output,
+    ArchiveType.Zip,
+    new ZipWriterOptions(CompressionType.Deflate) { Password = password });
+
+using Stream source = File.OpenRead("report.csv");
+writer.Write("report.csv", source, DateTime.Now);
+```
+
+The same options work with `OpenAsyncWriter` and `ZipArchive.SaveTo`. To select
+AES-128, set `EncryptionType = ZipEncryptionType.Aes128` from `SharpCompress.Common.Zip`.
+Use `ZipEncryptionType.PkwareTraditional` only for compatibility with tools that
+cannot read AES; it offers weak protection.
+
 ### Write ZIP64 to a non-seekable stream
 
 Pass `ZipWriterOptions` directly to the general writer factory. Enable ZIP64 before

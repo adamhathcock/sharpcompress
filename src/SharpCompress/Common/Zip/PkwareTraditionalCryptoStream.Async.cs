@@ -68,64 +68,23 @@ internal partial class PkwareTraditionalCryptoStream
         CancellationToken cancellationToken
     )
     {
-        if (_mode == CryptoMode.Decrypt)
+        if (_writeBuffer is null)
         {
-            throw new NotSupportedException("This stream does not Decrypt via Write()");
+            throw new NotSupportedException();
         }
-
-        if (count == 0)
+        cancellationToken.ThrowIfCancellationRequested();
+        while (count > 0)
         {
-            return;
+            var length = Math.Min(count, _writeBuffer.Length);
+            _encryptor.Encrypt(buffer.AsSpan(offset, length), _writeBuffer);
+            await _stream
+                .WriteAsync(_writeBuffer, 0, length, cancellationToken)
+                .ConfigureAwait(false);
+            offset += length;
+            count -= length;
         }
-
-        byte[] plaintext;
-        if (offset != 0)
-        {
-            plaintext = new byte[count];
-            Buffer.BlockCopy(buffer, offset, plaintext, 0, count);
-        }
-        else
-        {
-            plaintext = buffer;
-        }
-
-        var encrypted = _encryptor.Encrypt(plaintext, count);
-        await _stream
-            .WriteAsync(encrypted, 0, encrypted.Length, cancellationToken)
-            .ConfigureAwait(false);
     }
 
-#if !LEGACY_DOTNET
-    public override async ValueTask WriteAsync(
-        ReadOnlyMemory<byte> buffer,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (_mode == CryptoMode.Decrypt)
-        {
-            throw new NotSupportedException("This stream does not Decrypt via Write()");
-        }
-
-        if (buffer.Length == 0)
-        {
-            return;
-        }
-
-        byte[] plaintext;
-        if (buffer.Span.Overlaps(buffer.Span))
-        {
-            plaintext = buffer.ToArray();
-        }
-        else
-        {
-            plaintext = new byte[buffer.Length];
-            buffer.CopyTo(plaintext);
-        }
-
-        var encrypted = _encryptor.Encrypt(plaintext, buffer.Length);
-        await _stream
-            .WriteAsync(encrypted.AsMemory(0, encrypted.Length), cancellationToken)
-            .ConfigureAwait(false);
-    }
-#endif
+    public override Task FlushAsync(CancellationToken cancellationToken) =>
+        CanWrite ? _stream.FlushAsync(cancellationToken) : Task.CompletedTask;
 }

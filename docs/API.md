@@ -532,6 +532,19 @@ through `IWriterOptions`. `UseZip64` supports both seekable and non-seekable out
 non-seekable entries use 64-bit data descriptors, even when their final sizes are small.
 Enable it before writing an entry whose compressed or uncompressed size may reach 4 GiB.
 
+`ZipWriterOptions.Password` encrypts file contents for `ZipWriter`, the writer factories,
+and `ZipArchive.SaveTo` / `SaveToAsync`. The default is `null` (unencrypted).
+`EncryptionType` uses `SharpCompress.Common.Zip.ZipEncryptionType`:
+
+| Value | Behavior |
+| --- | --- |
+| `None` (default) | Unencrypted without a password; selects `Aes256` with a password |
+| `Aes256` / `Aes128` | WinZip AES (AE-2) with the selected key size |
+| `PkwareTraditional` | Legacy ZipCrypto for compatibility with older tools |
+
+Empty passwords and explicit encryption methods without a password are rejected.
+Encrypted LZMA entries are unsupported. See [writing a password-protected ZIP](USAGE.md#write-a-password-protected-zip).
+
 ```csharp
 // ZIP archive-level options
 var zipWriterOptions = new ZipWriterOptions(CompressionType.Deflate)

@@ -33,18 +33,39 @@ internal class WinzipAesEncryptionData
         byte[] derivedKey,
         byte[] passwordVerifyValue
     )
+        : this(keySize, derivedKey)
     {
-        _keySize = keySize;
-        KeyBytes = derivedKey.AsSpan(0, KeySizeInBytes).ToArray();
-        IvBytes = derivedKey.AsSpan(KeySizeInBytes, KeySizeInBytes).ToArray();
-        var generatedVerifyValue = derivedKey.AsSpan(KeySizeInBytes * 2, 2).ToArray();
-
         var verify = BinaryPrimitives.ReadInt16LittleEndian(passwordVerifyValue);
-        var generated = BinaryPrimitives.ReadInt16LittleEndian(generatedVerifyValue);
+        var generated = BinaryPrimitives.ReadInt16LittleEndian(
+            derivedKey.AsSpan(KeySizeInBytes * 2)
+        );
         if (verify != generated)
         {
             throw new InvalidFormatException("bad password");
         }
+    }
+
+    private WinzipAesEncryptionData(WinzipAesKeySize keySize, byte[] derivedKey)
+    {
+        _keySize = keySize;
+        KeyBytes = derivedKey.AsSpan(0, KeySizeInBytes).ToArray();
+        IvBytes = derivedKey.AsSpan(KeySizeInBytes, KeySizeInBytes).ToArray();
+    }
+
+    internal static WinzipAesEncryptionData ForWrite(
+        WinzipAesKeySize keySize,
+        string password,
+        out byte[] header
+    )
+    {
+        var salt = new byte[KeyLengthInBytes(keySize) / 2];
+        using var random = RandomNumberGenerator.Create();
+        random.GetBytes(salt);
+        var derived = DeriveKey(keySize, salt, password);
+        header = new byte[salt.Length + 2];
+        salt.CopyTo(header, 0);
+        derived.AsSpan(derived.Length - 2).CopyTo(header.AsSpan(salt.Length));
+        return new WinzipAesEncryptionData(keySize, derived);
     }
 
     /// <summary>
@@ -56,7 +77,7 @@ internal class WinzipAesEncryptionData
         var keyLength = KeyLengthInBytes(keySize);
 
 #if LEGACY_DOTNET
-        var rfc2898 = new Rfc2898DeriveBytes(password, salt, RFC2898_ITERATIONS);
+        using var rfc2898 = new Rfc2898DeriveBytes(password, salt, RFC2898_ITERATIONS);
         return rfc2898.GetBytes((keyLength * 2) + 2);
 #elif NET10_0_OR_GREATER
         return Rfc2898DeriveBytes.Pbkdf2(

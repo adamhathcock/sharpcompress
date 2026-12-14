@@ -1,4 +1,5 @@
 using System;
+using System.Security.Cryptography;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.Compressors.Deflate;
 
@@ -47,6 +48,23 @@ internal class PkwareTraditionalEncryptionData
         return encryptor;
     }
 
+    internal static PkwareTraditionalEncryptionData ForWrite(
+        string password,
+        IArchiveEncoding archiveEncoding,
+        uint dosTime,
+        out byte[] header
+    )
+    {
+        var encryptor = new PkwareTraditionalEncryptionData(password, archiveEncoding);
+        header = new byte[12];
+        using var random = RandomNumberGenerator.Create();
+        random.GetBytes(header);
+        // With a data descriptor, the verifier is the high byte of the DOS time.
+        header[11] = (byte)(dosTime >> 8);
+        encryptor.Encrypt(header, header);
+        return encryptor;
+    }
+
     public byte[] Decrypt(byte[] cipherText, int length)
     {
         if (length > cipherText.Length)
@@ -67,32 +85,20 @@ internal class PkwareTraditionalEncryptionData
         return plainText;
     }
 
-    public byte[] Encrypt(byte[] plainText, int length)
+    internal void Encrypt(ReadOnlySpan<byte> plainText, Span<byte> cipherText)
     {
-        ThrowHelper.ThrowIfNull(plainText);
-
-        if (length > plainText.Length)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(length),
-                "Bad length during Encryption: The length parameter must be smaller than or equal to the size of the destination array."
-            );
-        }
-
-        var cipherText = new byte[length];
-        for (var i = 0; i < length; i++)
+        for (var i = 0; i < plainText.Length; i++)
         {
             var c = plainText[i];
-            cipherText[i] = (byte)(plainText[i] ^ MagicByte);
+            cipherText[i] = (byte)(c ^ MagicByte);
             UpdateKeys(c);
         }
-        return cipherText;
     }
 
     private void Initialize(string password)
     {
         var p = StringToByteArray(password);
-        for (var i = 0; i < password.Length; i++)
+        for (var i = 0; i < p.Length; i++)
         {
             UpdateKeys(p[i]);
         }

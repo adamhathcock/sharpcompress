@@ -18,7 +18,7 @@ public partial class ZipWriter
 {
     internal partial class ZipWritingStream : Stream
     {
-        private readonly CRC32 crc = new();
+        private readonly CRC32? crc;
         private readonly ZipCentralDirectoryEntry entry;
         private readonly Stream originalStream;
         private Stream writeStream;
@@ -28,6 +28,7 @@ public partial class ZipWriter
         private ICompressionProviderHooks? compressionProviderHooks;
         private CompressionContext? compressionContext;
         private CountingStream? counting;
+        private Stream? encryptionStream;
         private ulong decompressed;
 
         // Flag to prevent throwing exceptions on Dispose
@@ -58,6 +59,8 @@ public partial class ZipWriter
             this.writer = writer;
             this.originalStream = originalStream;
             this.entry = entry;
+            // WinZip AE-2 requires a zero CRC in both headers and in the descriptor.
+            crc = entry.AesKeySize.HasValue ? null : new CRC32();
             this.zipCompressionMethod = zipCompressionMethod;
             this.compressionLevel = compressionLevel;
             writeStream = Stream.Null;
@@ -106,8 +109,69 @@ public partial class ZipWriter
         )
         {
             counting = new CountingStream(SharpCompressStream.CreateNonDisposing(writeStream));
-            Stream output = counting;
+            if (writer.password is null)
+            {
+                return await GetCompressionStreamAsync(counting, cancellationToken)
+                    .ConfigureAwait(false);
+            }
 
+            // Count the complete encrypted payload: header, compressed bytes and authentication tag.
+            if (entry.AesKeySize is { } keySize)
+            {
+                var data = WinzipAesEncryptionData.ForWrite(
+                    keySize,
+                    writer.password,
+                    out var header
+                );
+                await counting
+                    .WriteAsync(header, 0, header.Length, cancellationToken)
+                    .ConfigureAwait(false);
+                encryptionStream = new WinzipAesCryptoStream(counting, data);
+            }
+            else
+            {
+                var data = PkwareTraditionalEncryptionData.ForWrite(
+                    writer.password,
+                    writer.WriterOptions.ArchiveEncoding,
+                    entry.ModificationTime.DateTimeToDosTime(),
+                    out var header
+                );
+                await counting
+                    .WriteAsync(header, 0, header.Length, cancellationToken)
+                    .ConfigureAwait(false);
+                encryptionStream = new PkwareTraditionalCryptoStream(
+                    counting,
+                    data,
+                    CryptoMode.Encrypt
+                );
+            }
+
+            try
+            {
+                // The compressor may close its output. Keep encryption open until after provider trailers.
+                return await GetCompressionStreamAsync(
+                        SharpCompressStream.CreateNonDisposing(encryptionStream),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+#if SYNC_ONLY
+                encryptionStream.Dispose();
+#else
+                await encryptionStream.DisposeAsyncCompat().ConfigureAwait(false);
+#endif
+                throw;
+            }
+        }
+
+        [Zomp.SyncMethodGenerator.CreateSyncVersion]
+        private async ValueTask<Stream> GetCompressionStreamAsync(
+            Stream output,
+            CancellationToken cancellationToken
+        )
+        {
             var providers = writer.WriterOptions.Providers;
 
             switch (zipCompressionMethod)
@@ -121,7 +185,7 @@ public partial class ZipWriter
                     return await providers
                         .CreateCompressStreamAsync(
                             CompressionType.Deflate,
-                            counting,
+                            output,
                             compressionLevel,
                             cancellationToken
                         )
@@ -132,7 +196,7 @@ public partial class ZipWriter
                     return await providers
                         .CreateCompressStreamAsync(
                             CompressionType.BZip2,
-                            counting,
+                            output,
                             compressionLevel,
                             cancellationToken
                         )
@@ -155,14 +219,14 @@ public partial class ZipWriter
                     var preData = compressingProvider.GetPreCompressionData(context);
                     if (preData is not null)
                     {
-                        await counting
+                        await output
                             .WriteAsync(preData, 0, preData.Length, cancellationToken)
                             .ConfigureAwait(false);
                     }
 
                     var lzmaStream = await compressingProvider
                         .CreateCompressStreamAsync(
-                            counting,
+                            output,
                             compressionLevel,
                             context,
                             cancellationToken
@@ -172,7 +236,7 @@ public partial class ZipWriter
                     var props = compressingProvider.GetCompressionProperties(lzmaStream, context);
                     if (props is not null)
                     {
-                        await counting
+                        await output
                             .WriteAsync(props, 0, props.Length, cancellationToken)
                             .ConfigureAwait(false);
                     }
@@ -200,14 +264,14 @@ public partial class ZipWriter
                     var preData = compressingProvider.GetPreCompressionData(context);
                     if (preData is not null)
                     {
-                        await counting
+                        await output
                             .WriteAsync(preData, 0, preData.Length, cancellationToken)
                             .ConfigureAwait(false);
                     }
 
                     return await compressingProvider
                         .CreateCompressStreamAsync(
-                            counting,
+                            output,
                             compressionLevel,
                             context,
                             cancellationToken
@@ -219,7 +283,7 @@ public partial class ZipWriter
                     return await providers
                         .CreateCompressStreamAsync(
                             CompressionType.ZStandard,
-                            counting,
+                            output,
                             compressionLevel,
                             cancellationToken
                         )
@@ -244,7 +308,14 @@ public partial class ZipWriter
             base.Dispose(disposing);
             if (disposing)
             {
-                writeStream.Dispose();
+                using (encryptionStream)
+                {
+                    writeStream.Dispose();
+                    if (!limitsExceeded)
+                    {
+                        WritePostCompressionData();
+                    }
+                }
 
                 if (limitsExceeded)
                 {
@@ -255,10 +326,8 @@ public partial class ZipWriter
                     return;
                 }
 
-                WritePostCompressionData();
-
                 var countingCount = counting?.BytesWritten ?? 0;
-                entry.Crc = (uint)crc.Crc32Result;
+                entry.Crc = (uint)(crc?.Crc32Result ?? 0);
                 entry.Compressed = (ulong)countingCount;
                 entry.Decompressed = decompressed;
 
@@ -269,9 +338,6 @@ public partial class ZipWriter
 
                 if (!entry.UsesDataDescriptor)
                 {
-                    originalStream.Position = (long)(entry.HeaderOffset + 6);
-                    originalStream.WriteByte(0);
-
                     if (countingCount == 0 && entry.Decompressed == 0)
                     {
                         // set compression to STORED for zero byte files (no compression data)
@@ -349,7 +415,7 @@ public partial class ZipWriter
             CheckWriteLimits(count);
 
             decompressed += (uint)count;
-            crc.SlurpBlock(buffer, offset, count);
+            crc?.SlurpBlock(buffer, offset, count);
 #if SYNC_ONLY
             writeStream.Write(buffer, offset, count);
 #else
@@ -382,14 +448,17 @@ public partial class ZipWriter
             CheckWriteLimits(buffer.Length);
 
             decompressed += (uint)buffer.Length;
-            if (MemoryMarshal.TryGetArray(buffer, out var segment))
+            if (crc is not null)
             {
-                crc.SlurpBlock(segment.Array!, segment.Offset, segment.Count);
-            }
-            else
-            {
-                var array = buffer.ToArray();
-                crc.SlurpBlock(array, 0, array.Length);
+                if (MemoryMarshal.TryGetArray(buffer, out var segment))
+                {
+                    crc.SlurpBlock(segment.Array!, segment.Offset, segment.Count);
+                }
+                else
+                {
+                    var array = buffer.ToArray();
+                    crc.SlurpBlock(array, 0, array.Length);
+                }
             }
             await writeStream.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
 
@@ -461,7 +530,7 @@ public partial class ZipWriter
                 return;
             }
 
-            await counting
+            await (encryptionStream ?? counting)
                 .WriteAsync(postData, 0, postData.Length, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -479,13 +548,21 @@ public partial class ZipWriter
 
             isDisposed = true;
 
-            if (writeStream is IAsyncDisposable asyncDisposableWriteStream)
+            try
             {
-                await asyncDisposableWriteStream.DisposeAsync().ConfigureAwait(false);
+                await writeStream.DisposeAsyncCompat().ConfigureAwait(false);
+                if (!limitsExceeded)
+                {
+                    await WritePostCompressionDataAsync(CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
             }
-            else
+            finally
             {
-                writeStream.Dispose();
+                if (encryptionStream is not null)
+                {
+                    await encryptionStream.DisposeAsyncCompat().ConfigureAwait(false);
+                }
             }
 
             if (limitsExceeded)
@@ -502,10 +579,8 @@ public partial class ZipWriter
                 return;
             }
 
-            await WritePostCompressionDataAsync(CancellationToken.None).ConfigureAwait(false);
-
             var countingCount = counting?.BytesWritten ?? 0;
-            entry.Crc = (uint)crc.Crc32Result;
+            entry.Crc = (uint)(crc?.Crc32Result ?? 0);
             entry.Compressed = (ulong)countingCount;
             entry.Decompressed = decompressed;
 
@@ -515,9 +590,6 @@ public partial class ZipWriter
 
             if (!entry.UsesDataDescriptor)
             {
-                originalStream.Position = (long)(entry.HeaderOffset + 6);
-                await originalStream.WriteAsync(new byte[] { 0 }, 0, 1).ConfigureAwait(false);
-
                 if (countingCount == 0 && entry.Decompressed == 0)
                 {
                     // set compression to STORED for zero byte files

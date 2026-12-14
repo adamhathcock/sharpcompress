@@ -1,6 +1,7 @@
 using System;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
+using SharpCompress.Common.Zip;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.Providers;
@@ -15,7 +16,7 @@ namespace SharpCompress.Writers.Zip;
 /// <remarks>
 /// Configure zip writing with constructors, property setters, or the <c>with</c> expression:
 /// <code>
-/// var options = new ZipWriterOptions(CompressionType.Zip);
+/// var options = new ZipWriterOptions(CompressionType.Deflate);
 /// options = options with { UseZip64 = true };
 /// </code>
 /// </remarks>
@@ -83,6 +84,22 @@ public sealed record ZipWriterOptions : IWriterOptions
     /// Optional comment for the archive.
     /// </summary>
     public string? ArchiveComment { get; set; }
+
+    /// <summary>
+    /// Encrypt file contents with this password. Null leaves entries unencrypted;
+    /// empty passwords are rejected. Names and other metadata remain visible.
+    /// </summary>
+    public string? Password { get; set; }
+
+    /// <summary>
+    /// Encryption method. Supplying only a password selects WinZip AES-256.
+    /// Explicit encryption methods require a password.
+    /// </summary>
+    public ZipEncryptionType EncryptionType { get; set; }
+
+    // The record's generated ToString would include the plaintext password.
+    public override string ToString() =>
+        $"ZipWriterOptions {{ CompressionType = {CompressionType}, CompressionLevel = {CompressionLevel}, UseZip64 = {UseZip64}, EncryptionType = {EncryptionType} }}";
 
     /// <summary>
     /// Sets a value indicating if zip64 support is enabled.
@@ -156,6 +173,13 @@ public sealed record ZipWriterOptions : IWriterOptions
         Progress = options.Progress;
         BufferSize = options.BufferSize;
         Providers = options.Providers;
+        if (options is ZipWriterOptions zip)
+        {
+            UseZip64 = zip.UseZip64;
+            ArchiveComment = zip.ArchiveComment;
+            Password = zip.Password;
+            EncryptionType = zip.EncryptionType;
+        }
     }
 
     /// <summary>

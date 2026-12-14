@@ -73,6 +73,7 @@ internal abstract partial class ZipFilePart
                 case ZipCompressionMethod.BZip2:
                 case ZipCompressionMethod.LZMA:
                 case ZipCompressionMethod.PPMd:
+                case ZipCompressionMethod.ZStandard:
                 {
                     return new PkwareTraditionalCryptoStream(
                         plainStream,

@@ -24,7 +24,7 @@ If you need to swap out SharpCompress’s built-in codecs, the `Providers` prope
 
 In general, I recommend GZip (Deflate)/BZip2 (BZip)/LZip (LZMA) as the simplicity of the formats lend to better long term archival as well as the streamability. Tar is often used in conjunction for multiple files in a single archive (e.g. `.tar.gz`)
 
-Zip is okay, but it's a very hap-hazard format and the variation in headers and implementations makes it hard to get correct. Uses Deflate by default but supports a lot of compression methods.
+Zip uses Deflate by default and supports a variety of compression methods. You can [write password-protected ZIP files](docs/USAGE.md#write-a-password-protected-zip) with WinZip AES or legacy ZipCrypto.
 
 RAR is not recommended as it's a proprietary format and the compression is closed source. Use Tar/LZip for LZMA
 

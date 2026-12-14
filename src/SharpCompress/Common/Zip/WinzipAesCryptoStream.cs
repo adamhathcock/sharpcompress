@@ -23,15 +23,22 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
     private readonly Stream _stream;
     private readonly ICryptoTransform _transform;
     private readonly HMACSHA1 _authentication;
+    private readonly byte[]? _writeBuffer;
     private bool _authRead;
 
     // Retain tag progress across canceled reads, including a subsequent synchronous disposal.
     private readonly byte[] _authenticationTag = new byte[10];
     private int _authenticationTagBytesRead;
     private ExceptionDispatchInfo? _authenticationFailure;
-    private int _nonce = 1;
+    private ulong _nonce = 1;
     private long _totalBytesLeftToRead;
     private bool _isDisposed;
+
+    internal WinzipAesCryptoStream(Stream stream, WinzipAesEncryptionData encryptionData)
+        : this(stream, encryptionData, 0)
+    {
+        _writeBuffer = new byte[KEYSTREAM_BLOCKS * BLOCK_SIZE_IN_BYTES];
+    }
 
     internal WinzipAesCryptoStream(
         Stream stream,
@@ -61,16 +68,17 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         var cipher = Aes.Create();
         cipher.BlockSize = BLOCK_SIZE_IN_BYTES * 8;
         cipher.KeySize = winzipAesEncryptionData.KeyBytes.Length * 8;
+        // ECB is only the AES block primitive for CTR; it encrypts counters, never file data.
         cipher.Mode = CipherMode.ECB;
         cipher.Padding = PaddingMode.None;
         return cipher;
     }
 
-    public override bool CanRead => true;
+    public override bool CanRead => _writeBuffer is null;
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => false;
+    public override bool CanWrite => _writeBuffer is not null;
 
     public override long Length => throw new NotSupportedException();
 
@@ -92,7 +100,11 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         {
             try
             {
-                if (!_authRead)
+                if (CanWrite)
+                {
+                    _stream.Write(FinishAuthentication(), 0, _authenticationTag.Length);
+                }
+                else if (!_authRead)
                 {
 #if !STREAM_DISPOSEASYNC
                     // Legacy Stream lacks DisposeAsync, including for async-only inputs.
@@ -161,10 +173,15 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         }
     }
 
-    private void ValidateAuthentication(byte[] tag)
+    private byte[] FinishAuthentication()
     {
         _authentication.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        var expected = _authentication.Hash!;
+        return _authentication.Hash!;
+    }
+
+    private void ValidateAuthentication(byte[] tag)
+    {
+        var expected = FinishAuthentication();
         var difference = 0;
         for (var i = 0; i < tag.Length; i++)
         {
@@ -176,11 +193,17 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         }
     }
 
-    public override void Flush() { }
+    public override void Flush()
+    {
+        if (CanWrite)
+        {
+            _stream.Flush();
+        }
+    }
 
     private void FillKeystream(int bytesNeeded)
     {
-        // Only as many blocks as the read needs; a partial last block carries over to the next read.
+        // A partial last block carries over across calls, regardless of I/O boundaries.
         var blocks = Math.Min(
             KEYSTREAM_BLOCKS,
             (bytesNeeded + BLOCK_SIZE_IN_BYTES - 1) / BLOCK_SIZE_IN_BYTES
@@ -188,7 +211,7 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         for (var i = 0; i < blocks; i++)
         {
             // WinZip AES counter: little-endian block number in the first bytes, the rest stays zero
-            BinaryPrimitives.WriteInt32LittleEndian(
+            BinaryPrimitives.WriteUInt64LittleEndian(
                 _counterBlocks.AsSpan(i * BLOCK_SIZE_IN_BYTES),
                 _nonce++
             );
@@ -220,7 +243,7 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         }
     }
 
-    private void ReadTransformBlocks(byte[] buffer, int offset, int count)
+    private void TransformBlocks(byte[] buffer, int offset, int count)
     {
         while (count > 0)
         {
@@ -243,7 +266,4 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     public override void SetLength(long value) => throw new NotSupportedException();
-
-    public override void Write(byte[] buffer, int offset, int count) =>
-        throw new NotSupportedException();
 }
