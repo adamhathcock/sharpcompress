@@ -13,6 +13,9 @@ internal static class TimeProviderExtensions
             : DateTime.SpecifyKind(now.DateTime, DateTimeKind.Local);
     }
 
+    internal static DateTime? ToLocalTime(this TimeProvider provider, DateTime? value) =>
+        value is { } time ? provider.ToLocalTime(time) : null;
+
     internal static DateTime ToLocalTime(this TimeProvider provider, DateTime value)
     {
         // Native conversions preserve the hidden DST flag on ambiguous local DateTimes.

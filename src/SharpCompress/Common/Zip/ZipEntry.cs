@@ -28,15 +28,19 @@ public class ZipEntry : Entry
             .Header.Extra.OfType<UnixTimeExtraField>()
             .FirstOrDefault()
             ?.UnicodeTimes;
-        LastAccessedTime = times?.Item2;
-        CreatedTime = times?.Item3;
-
-        LastModifiedTime = times?.Item1 is { } modified
-            ? LibraryDefaults.Time.ToLocalTime(modified)
-            : Utility.DosDateToDateTime(
+        var clock = LibraryDefaults.Time;
+        LastAccessedTime = clock.ToLocalTime(times?.Item2);
+        CreatedTime = clock.ToLocalTime(times?.Item3);
+        LastModifiedTime = clock.ToLocalTime(times?.Item1);
+        if (LastModifiedTime is null)
+        {
+            var dosTime = Utility.DosDateToDateTime(
                 filePart.Header.OriginalLastModifiedDate,
-                filePart.Header.OriginalLastModifiedTime
+                filePart.Header.OriginalLastModifiedTime,
+                useFallback: false
             );
+            LastModifiedTime = dosTime == DateTime.MinValue ? null : dosTime;
+        }
     }
 
     public override CompressionType CompressionType
@@ -144,16 +148,8 @@ public class ZipEntry : Entry
 
     public override DateTime? LastModifiedTime { get; }
 
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The returned time is UTC, not local.
-    /// </remarks>
     public override DateTime? CreatedTime { get; }
 
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The returned time is UTC, not local.
-    /// </remarks>
     public override DateTime? LastAccessedTime { get; }
 
     public override DateTime? ArchivedTime => null;
