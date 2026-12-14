@@ -59,7 +59,8 @@ public class AceEntry : Entry
 
     public override long Size => _filePart?.Header.OriginalSize ?? 0;
 
-    public override DateTime? LastModifiedTime => _filePart.Header.DateTime;
+    public override DateTime? LastModifiedTime =>
+        _filePart.Header.DateTime == DateTime.MinValue ? null : _filePart.Header.DateTime;
 
     public override DateTime? CreatedTime => null;
 
