@@ -44,7 +44,7 @@ public class ZipDosTimeRangeTests
             writer.Write("dir/explicit", Stream.Null, TestTime.Instant.UtcDateTime.AddHours(1));
         }
 
-        var local = TestTime.Instant.UtcDateTime.AddMinutes(offsetMinutes);
+        var local = TestTime.LocalAt(offsetMinutes);
         DateTime?[] expected = [local, local, local.AddHours(1)];
         output.Position = 0;
         using (var archive = ZipArchive.OpenArchive(output, ReaderOptions.ForExternalStream))

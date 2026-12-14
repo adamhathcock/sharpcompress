@@ -11,6 +11,16 @@ internal static class TestTime
         UnixSeconds
     );
 
+    // Compute expected wall times from the fixture's offset, independently of the active clock.
+    internal static DateTime LocalAt(int offsetMinutes, long unixSeconds = UnixSeconds) =>
+        DateTime.SpecifyKind(
+            DateTimeOffset
+                .FromUnixTimeSeconds(unixSeconds)
+                .ToOffset(TimeSpan.FromMinutes(offsetMinutes))
+                .DateTime,
+            DateTimeKind.Local
+        );
+
     internal static IDisposable Freeze(int offsetMinutes = 0)
     {
         var clock = new FakeTimeProvider(Instant);

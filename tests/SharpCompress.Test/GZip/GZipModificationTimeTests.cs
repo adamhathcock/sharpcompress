@@ -66,7 +66,7 @@ public class GZipModificationTimeTests
     {
         using var scope = TestTime.Freeze(offsetMinutes);
         var utc = TestTime.Instant.UtcDateTime;
-        var local = DateTime.SpecifyKind(utc.AddMinutes(offsetMinutes), DateTimeKind.Local);
+        var local = TestTime.LocalAt(offsetMinutes);
 
         Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(null));
         Assert.Equal(TestTime.UnixSeconds, WriteStreamMtime(local));

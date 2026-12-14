@@ -81,9 +81,7 @@ public class UnixTimeExtraFieldTests
         }
         Assert.Equal(2, replaced);
 
-        var expected = DateTimeOffset
-            .FromUnixTimeSeconds(unixSeconds)
-            .UtcDateTime.AddMinutes(offsetMinutes);
+        var expected = TestTime.LocalAt(offsetMinutes, unixSeconds);
 
         using (var archive = ZipArchive.OpenArchive(new MemoryStream(archiveBytes)))
         {
