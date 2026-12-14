@@ -17,6 +17,17 @@ public class GZipModificationTimeTests
     private static readonly DateTime UnixEpoch = new(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GZip_Zero_Mtime_Is_Missing(bool useAsync)
+    {
+        var bytes = CreateGZip(0);
+        Assert.Null(await ReadStreamMtime(bytes, useAsync));
+        Assert.Null(await ReadReaderMtime(bytes, useAsync));
+        Assert.Null(await ReadArchiveMtime(bytes, useAsync));
+    }
+
+    [Theory]
     [InlineData(0x7FFFFFFFu, false)]
     [InlineData(0x7FFFFFFFu, true)]
     [InlineData(0x80000000u, false)]
@@ -25,12 +36,21 @@ public class GZipModificationTimeTests
     [InlineData(0xFFFFFFFFu, true)]
     public async Task GZip_Read_Mtime_Is_Unsigned(uint mtime, bool useAsync)
     {
-        var expected = UnixEpoch.AddSeconds(mtime);
+        using var scope = TestTime.Freeze(330);
+        var expected = TestTime.LocalAt(330, mtime);
         var bytes = CreateGZip(mtime);
 
-        Assert.Equal(expected, await ReadStreamMtime(bytes, useAsync));
-        Assert.Equal(expected, await ReadReaderMtime(bytes, useAsync));
-        Assert.Equal(expected, await ReadArchiveMtime(bytes, useAsync));
+        DateTime?[] times =
+        [
+            await ReadStreamMtime(bytes, useAsync),
+            await ReadReaderMtime(bytes, useAsync),
+            await ReadArchiveMtime(bytes, useAsync),
+        ];
+        Assert.All(times, time =>
+        {
+            Assert.Equal(expected, time);
+            Assert.Equal(DateTimeKind.Local, time?.Kind);
+        });
     }
 
     [Theory]

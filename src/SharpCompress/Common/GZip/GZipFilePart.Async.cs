@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.Common.Tar.Headers;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.Providers;
@@ -83,7 +82,7 @@ internal sealed partial class GZipFilePart
         }
 
         var timet = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan().Slice(4));
-        DateModified = TarHeader.EPOCH.AddSeconds(timet);
+        DateModified = GZipStream.DecodeMtime(timet);
         if ((header[3] & 0x04) == 0x04)
         {
             // read and discard extra field

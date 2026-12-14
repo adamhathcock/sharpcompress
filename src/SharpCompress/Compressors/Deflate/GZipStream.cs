@@ -45,6 +45,10 @@ public partial class GZipStream : Stream
 {
     internal static readonly DateTime UNIX_EPOCH = new(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
+    // RFC 1952 reserves zero for an unavailable modification time.
+    internal static DateTime? DecodeMtime(uint seconds) =>
+        seconds == 0 ? null : LibraryDefaults.Time.ToLocalTime(UNIX_EPOCH.AddSeconds(seconds));
+
     private string? _comment;
     private string? _fileName;
     private DateTime? _lastModified;
@@ -288,6 +292,9 @@ public partial class GZipStream : Stream
         }
     }
 
+    /// <summary>
+    /// On decompression, the local modification time or null if MTIME is zero.
+    /// </summary>
     public DateTime? LastModified
     {
         get => _lastModified;
