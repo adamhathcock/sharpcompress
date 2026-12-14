@@ -73,7 +73,7 @@ internal static partial class Utility
         yield return item;
     }
 
-    public static DateTime DosDateToDateTime(ushort iDate, ushort iTime)
+    public static DateTime DosDateToDateTime(ushort iDate, ushort iTime, bool useFallback = true)
     {
         var year = (iDate / 512) + 1980;
         var month = iDate % 512 / 32;
@@ -82,7 +82,13 @@ internal static partial class Utility
         var minute = iTime % 2048 / 32;
         var second = iTime % 2048 % 32 * 2;
 
-        if (iDate == ushort.MaxValue || month == 0 || day == 0)
+        var invalidDate = iDate == ushort.MaxValue || month == 0 || day == 0;
+        if (!useFallback && (invalidDate || iTime == ushort.MaxValue))
+        {
+            return DateTime.MinValue;
+        }
+
+        if (invalidDate)
         {
             year = 1980;
             month = 1;

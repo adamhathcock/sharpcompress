@@ -278,6 +278,9 @@ modification time in its [extended timestamp (`UT`) field](https://libzip.org/sp
 SharpCompress preserves its one-second precision and dates outside the DOS timestamp
 range. Otherwise, it uses the DOS modification time from the ZIP header.
 
+ARC reader entries expose the DOS modification time as a local `LastModifiedTime`
+with two-second precision. Missing or invalid timestamps return `null`.
+
 ### Creating Archives
 
 ```csharp
