@@ -1,7 +1,12 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Threading.Tasks;
 using SharpCompress.Archives.Rar;
+using SharpCompress.Common;
+using SharpCompress.Common.Rar;
+using SharpCompress.Common.Rar.Headers;
+using SharpCompress.Compressors.Rar;
 using SharpCompress.Readers;
 using Xunit;
 
@@ -21,6 +26,61 @@ public class RarTimestampTests : TestBase
             new DateTime(2002, 5, 19, 8, 43, 42, DateTimeKind.Local).AddTicks(3_278_080),
             new DateTime(2011, 7, 5, 17, 0, 17, DateTimeKind.Local).AddTicks(884_179)
         );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rar5_Unix_Modification_Time_Preserves_Fractions(bool useAsync)
+    {
+        await CheckModificationTimes(
+            "Rar5.comment.rar",
+            useAsync,
+            new DateTime(2002, 5, 19, 12, 43, 42, DateTimeKind.Utc).AddTicks(3_278_080),
+            new DateTime(2011, 7, 5, 21, 0, 17, DateTimeKind.Utc).AddTicks(884_179)
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rar5_Unix_Fractions_Must_Fit_In_The_Time_Record(bool truncated)
+    {
+        // File header with an HTIME record: three seconds fields, then three nanoseconds fields.
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(new byte[] { 0, 0, 0, 0, 37, 2, 1, 27, 0, 0, 0, 0, 1, 1, (byte)'a' });
+        writer.Write((byte)(truncated ? 22 : 26));
+        writer.Write(new byte[] { 3, 0x1f });
+        writer.Write(1u);
+        writer.Write(2u);
+        writer.Write(3u);
+        writer.Write(199u);
+        writer.Write(200u | 0x80000000u);
+        writer.Write(1_000_000_000u);
+        var data = stream.GetBuffer();
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            data,
+            ~RarCRC.CheckCrc(uint.MaxValue, data, 4, (int)stream.Length - 4)
+        );
+        stream.Position = 0;
+        using var reader = new RarCrcBinaryReader(stream);
+        var header = RarHeader.TryReadBase(reader, true, new ArchiveEncoding());
+        Assert.NotNull(header);
+        if (truncated)
+        {
+            Assert.Throws<InvalidFormatException>(() =>
+                FileHeader.Create(header, reader, HeaderType.File)
+            );
+            return;
+        }
+        var file = FileHeader.Create(header, reader, HeaderType.File);
+
+        var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        // Truncate sub-tick precision, mask reserved bits and ignore invalid fractions (>= 1 s).
+        Assert.Equal(epoch.AddSeconds(1).AddTicks(1), file.FileLastModifiedTime);
+        Assert.Equal(epoch.AddSeconds(2).AddTicks(2), file.FileCreatedTime);
+        Assert.Equal(epoch.AddSeconds(3), file.FileLastAccessedTime);
     }
 
     private static async Task CheckModificationTimes(

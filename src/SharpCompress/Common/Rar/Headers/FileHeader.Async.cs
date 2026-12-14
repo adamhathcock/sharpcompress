@@ -105,7 +105,7 @@ internal partial class FileHeader
             var size = await reader
                 .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
-            var n = HeaderSize - reader.CurrentReadByteCount;
+            var n = RemainingHeaderBytesAsync(reader);
             var type = await reader
                 .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
@@ -143,34 +143,16 @@ internal partial class FileHeader
                         var flags = await reader
                             .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
                             .ConfigureAwait(false);
-                        var isWindowsTime = (flags & 1) == 0;
-                        if ((flags & 0x2) == 0x2)
-                        {
-                            FileLastModifiedTime = await ReadExtendedTimeV5Async(
-                                    reader,
-                                    isWindowsTime,
-                                    cancellationToken
-                                )
-                                .ConfigureAwait(false);
-                        }
-                        if ((flags & 0x4) == 0x4)
-                        {
-                            FileCreatedTime = await ReadExtendedTimeV5Async(
-                                    reader,
-                                    isWindowsTime,
-                                    cancellationToken
-                                )
-                                .ConfigureAwait(false);
-                        }
-                        if ((flags & 0x8) == 0x8)
-                        {
-                            FileLastAccessedTime = await ReadExtendedTimeV5Async(
-                                    reader,
-                                    isWindowsTime,
-                                    cancellationToken
-                                )
-                                .ConfigureAwait(false);
-                        }
+                        var length = GetTimeDataLength(
+                            flags,
+                            size,
+                            n,
+                            RemainingHeaderBytesAsync(reader)
+                        );
+                        var data = await reader
+                            .ReadBytesAsync(length, cancellationToken)
+                            .ConfigureAwait(false);
+                        ReadExtendedTimesV5(flags, data);
                     }
                     break;
                 case FHEXTRA_REDIR:
@@ -193,7 +175,7 @@ internal partial class FileHeader
                 default:
                     break;
             }
-            var did = (int)(n - (HeaderSize - reader.CurrentReadByteCount));
+            var did = n - RemainingHeaderBytesAsync(reader);
             var drain = size - did;
             if (drain > 0)
             {
@@ -377,26 +359,6 @@ internal partial class FileHeader
                     )
                     .ConfigureAwait(false);
             }
-        }
-    }
-
-    private static async ValueTask<DateTime> ReadExtendedTimeV5Async(
-        AsyncMarkingBinaryReader reader,
-        bool isWindowsTime,
-        CancellationToken cancellationToken
-    )
-    {
-        if (isWindowsTime)
-        {
-            return DateTime.FromFileTime(
-                await reader.ReadInt64Async(cancellationToken).ConfigureAwait(false)
-            );
-        }
-        else
-        {
-            return Utility.UnixTimeToDateTime(
-                await reader.ReadUInt32Async(cancellationToken).ConfigureAwait(false)
-            );
         }
     }
 

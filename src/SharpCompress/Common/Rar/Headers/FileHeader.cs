@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -123,19 +124,13 @@ internal partial class FileHeader : RarHeader
                 case FHEXTRA_HTIME: // file time
                     {
                         var flags = reader.ReadRarVIntUInt16();
-                        var isWindowsTime = (flags & 1) == 0;
-                        if ((flags & 0x2) == 0x2)
-                        {
-                            FileLastModifiedTime = ReadExtendedTimeV5(reader, isWindowsTime);
-                        }
-                        if ((flags & 0x4) == 0x4)
-                        {
-                            FileCreatedTime = ReadExtendedTimeV5(reader, isWindowsTime);
-                        }
-                        if ((flags & 0x8) == 0x8)
-                        {
-                            FileLastAccessedTime = ReadExtendedTimeV5(reader, isWindowsTime);
-                        }
+                        var length = GetTimeDataLength(
+                            flags,
+                            size,
+                            n,
+                            RemainingHeaderBytes(reader)
+                        );
+                        ReadExtendedTimesV5(flags, reader.ReadBytes(length));
                     }
                     break;
                 case FHEXTRA_REDIR: // file system redirection
@@ -165,15 +160,73 @@ internal partial class FileHeader : RarHeader
         }
     }
 
-    private static DateTime ReadExtendedTimeV5(MarkingBinaryReader reader, bool isWindowsTime)
+    private const ushort UnixTime = 0x01;
+    private const ushort ModificationTime = 0x02;
+    private const ushort CreationTime = 0x04;
+    private const ushort AccessTime = 0x08;
+    private const ushort UnixNanoseconds = 0x10;
+
+    private static int GetTimeDataLength(
+        ushort flags,
+        int size,
+        int recordStartRemaining,
+        int remaining
+    )
     {
-        if (isWindowsTime)
+        var count =
+            ((flags & ModificationTime) != 0 ? 1 : 0)
+            + ((flags & CreationTime) != 0 ? 1 : 0)
+            + ((flags & AccessTime) != 0 ? 1 : 0);
+        var secondsOnly = (flags & UnixTime) != 0 && (flags & UnixNanoseconds) == 0;
+        var length = count * (secondsOnly ? 4 : 8);
+        var consumed = recordStartRemaining - remaining;
+        if (size > recordStartRemaining || consumed + length > size)
         {
-            return DateTime.FromFileTime(reader.ReadInt64());
+            throw new InvalidFormatException("Truncated RAR5 file time record.");
         }
-        else
+        return length;
+    }
+
+    private void ReadExtendedTimesV5(ushort flags, byte[] data)
+    {
+        var offset = 0;
+        // Unix seconds are grouped first, followed by the fractions in the same order.
+        var fractionOffset = data.Length / 2;
+        if ((flags & ModificationTime) != 0)
         {
-            return Utility.UnixTimeToDateTime(reader.ReadUInt32());
+            FileLastModifiedTime = ReadTime();
+        }
+        if ((flags & CreationTime) != 0)
+        {
+            FileCreatedTime = ReadTime();
+        }
+        if ((flags & AccessTime) != 0)
+        {
+            FileLastAccessedTime = ReadTime();
+        }
+
+        DateTime ReadTime()
+        {
+            if ((flags & UnixTime) == 0)
+            {
+                var fileTime = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(offset));
+                offset += 8;
+                return DateTime.FromFileTime(fileTime);
+            }
+
+            var seconds = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
+            offset += 4;
+            var time = Utility.UnixTimeToDateTime(seconds);
+            if ((flags & UnixNanoseconds) == 0)
+            {
+                return time;
+            }
+
+            // As in UnRAR, ignore reserved bits and out-of-range fractions.
+            var ns =
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(fractionOffset)) & 0x3FFFFFFF;
+            fractionOffset += 4;
+            return ns < 1_000_000_000 ? time.AddTicks(ns / 100) : time;
         }
     }
 
