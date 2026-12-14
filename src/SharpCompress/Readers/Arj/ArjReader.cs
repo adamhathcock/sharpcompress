@@ -53,7 +53,6 @@ public abstract partial class ArjReader : AbstractReader<ArjEntry, ArjVolume>
     {
         var encoding = new ArchiveEncoding();
         var mainHeaderReader = new ArjMainHeader(encoding);
-        var localHeaderReader = new ArjLocalHeader(encoding);
 
         var mainHeader = mainHeaderReader.Read(stream);
         if (mainHeader?.IsVolume == true)
@@ -75,6 +74,8 @@ public abstract partial class ArjReader : AbstractReader<ArjEntry, ArjVolume>
 
         while (true)
         {
+            // Read populates and returns the header retained by this entry.
+            var localHeaderReader = new ArjLocalHeader(encoding);
             var localHeader = localHeaderReader.Read(stream);
             if (localHeader == null)
             {
@@ -101,7 +102,6 @@ public abstract partial class ArjReader : AbstractReader<ArjEntry, ArjVolume>
     {
         var encoding = new ArchiveEncoding();
         var mainHeaderReader = new ArjMainHeader(encoding);
-        var localHeaderReader = new ArjLocalHeader(encoding);
 
         var mainHeader = await mainHeaderReader.ReadAsync(stream).ConfigureAwait(false);
         if (mainHeader?.IsVolume == true)
@@ -123,6 +123,7 @@ public abstract partial class ArjReader : AbstractReader<ArjEntry, ArjVolume>
 
         while (true)
         {
+            var localHeaderReader = new ArjLocalHeader(encoding);
             var localHeader = await localHeaderReader.ReadAsync(stream).ConfigureAwait(false);
             if (localHeader == null)
             {

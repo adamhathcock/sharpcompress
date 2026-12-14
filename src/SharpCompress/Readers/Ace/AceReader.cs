@@ -59,9 +59,10 @@ public abstract partial class AceReader : AbstractReader<AceEntry, AceVolume>
             throw new MultiVolumeExtractionException("Multi volumes are currently not supported");
         }
 
-        var localHeaderReader = new AceFileHeader(_archiveEncoding);
         while (true)
         {
+            // Read populates and returns the header retained by this entry.
+            var localHeaderReader = new AceFileHeader(_archiveEncoding);
             var localHeader = localHeaderReader.Read(stream);
             if (localHeader?.IsFileEncrypted == true)
             {
@@ -99,9 +100,9 @@ public abstract partial class AceReader : AbstractReader<AceEntry, AceVolume>
             throw new MultiVolumeExtractionException("Multi volumes are currently not supported");
         }
 
-        var localHeaderReader = new AceFileHeader(_archiveEncoding);
         while (true)
         {
+            var localHeaderReader = new AceFileHeader(_archiveEncoding);
             var localHeader = await localHeaderReader.ReadAsync(stream).ConfigureAwait(false);
             if (localHeader?.IsFileEncrypted == true)
             {

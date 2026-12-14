@@ -8,6 +8,7 @@ using SharpCompress.Archives.GZip;
 using SharpCompress.Archives.Tar;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
+using SharpCompress.Readers;
 using SharpCompress.Services;
 using SharpCompress.Writers;
 using SharpCompress.Writers.Tar;
@@ -17,6 +18,52 @@ namespace SharpCompress.Test;
 
 public class ArchiveTimeZoneTests : TestBase
 {
+    [Theory]
+    [InlineData("Arj.store.arj", false)]
+    [InlineData("Arj.store.arj", true)]
+    [InlineData("Ace.store.ace", false)]
+    [InlineData("Ace.store.ace", true)]
+    public async Task Dos_Times_Stay_With_The_Entry_When_Advancing(string filename, bool useAsync)
+    {
+        using var scope = TestTime.Freeze(330);
+        var path = Path.Combine(TEST_ARCHIVES_PATH, filename);
+        IEntry first;
+        IEntry third;
+        if (useAsync)
+        {
+            var token = TestContext.Current.CancellationToken;
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                path,
+                cancellationToken: token
+            );
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            first = reader.Entry;
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            third = reader.Entry;
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(path);
+            Assert.True(reader.MoveToNextEntry());
+            first = reader.Entry;
+            Assert.True(reader.MoveToNextEntry());
+            Assert.True(reader.MoveToNextEntry());
+            third = reader.Entry;
+        }
+        Assert.Equal(DateTimeKind.Local, first.LastModifiedTime?.Kind);
+        Assert.Equal(DateTimeKind.Local, third.LastModifiedTime?.Kind);
+        var isArj = filename == "Arj.store.arj";
+        Assert.Equal(
+            isArj ? new DateTime(2022, 8, 1, 19, 23, 4) : new DateTime(2025, 12, 11, 14, 46, 48),
+            first.LastModifiedTime
+        );
+        Assert.Equal(
+            isArj ? new DateTime(2024, 3, 23, 19, 12, 46) : new DateTime(2025, 10, 27, 10, 57, 4),
+            third.LastModifiedTime
+        );
+    }
+
     [Theory]
     [InlineData(ArchiveType.GZip)]
     [InlineData(ArchiveType.Tar)]
