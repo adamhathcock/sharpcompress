@@ -1,9 +1,10 @@
 # SharpCompress allocation and throughput roadmap
 
-**Steps 0–7 complete.** See the measurements for
+**Steps 0–11 complete.**
+See the measurements for
 [steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),
-[step 5](allocation-results-5.md), [step 6](allocation-results-6.md) and
-[step 7](allocation-results-7.md).
+[step 5](allocation-results-5.md), [step 6](allocation-results-6.md),
+[step 7](allocation-results-7.md) and [steps 8–11](allocation-results-8-11.md).
 The original observations below are historical baselines. The roadmap follows
 [Ben Bowen's TinyFFR article](https://benbowen.blog/post/advanced-csharp-used-to-make-tinyffr)
 and builds on the [previous performance work](performance-plan.md). Targets below
@@ -119,6 +120,10 @@ Two controls separate these costs:
   [Reader arena experiment](allocation-results-6.md#reader-arena-experiment):
   full clearing increased resident memory; keep fresh decoder arenas.
 - [x] 7 — Index multipart seeks, stream ARC output and reuse bounded Zstandard TAR probes.
+- [x] 8 — Size the ZIP Shrink decoding table by the code space.
+- [x] 9 — Bound Reduce and Implode history by the maximum encoded distance.
+- [x] 10 — Batch Implode input within known ZIP entry boundaries.
+- [x] 11 — Measure Reduce follower storage separately from Shrink and share empty rows.
 
 ### 0. Turn the evidence into repeatable benchmarks
 
@@ -340,6 +345,19 @@ to improve one warm benchmark. Keep the I1 experiment isolated from H/H7Z.
   `Skip(1).ToArray()` copy with an input offset. Then evaluate incremental
   output and RLE state across reads. Preserve public `Decompress`, truncation
   checks and limits based on actual input, not claimed sizes.
+
+### 8–11. Legacy ZIP follow-ups
+
+8. **Shrink:** distinguish direct code lookup from encoder hash capacity.
+   Check the highest 13-bit code, fixed and growing output and malformed inputs.
+9. **History:** derive the maximum match distance from Reduce factors 1–4 and
+   Implode's dictionary flag. Check wraparound with matches spanning read calls.
+10. **Implode input:** count reads across table construction and payload decoding.
+    Bound refills by both the substream and the compressed length. Exercise
+    short reads, cancellation, sync/async switches and caller-owned tails.
+11. **Reduce tables:** separate the two Reduced entries from the Shrunk entry
+    in `Zip.reduce1.zip`. Measure immutable lookup data and empty follower rows
+    independently of the earlier history change. Keep populated rows local.
 
 ## Decision rules for each change
 
