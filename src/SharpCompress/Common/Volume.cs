@@ -12,14 +12,14 @@ public abstract partial class Volume : IVolume, IAsyncDisposable
     private readonly Stream _baseStream;
     private readonly Stream _actualStream;
 
-    internal Volume(Stream stream, ReaderOptions readerOptions, int index = 0)
+    internal Volume(Stream stream, ReaderOptions readerOptions, int index = 0, bool rewind = true)
     {
         Index = index;
         ReaderOptions = readerOptions;
         _baseStream = stream;
 
         // Only rewind if it's a buffered SharpCompressStream (not passthrough)
-        if (stream is SharpCompressStream ss && !ss.IsPassthrough)
+        if (rewind && stream is SharpCompressStream ss && !ss.IsPassthrough)
         {
             ss.Rewind();
         }

@@ -21,22 +21,27 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
 {
     private readonly CompressionType compressionType;
     private readonly Stream? ownedSource;
+    private readonly Stream? decodedProbe;
     private bool disposed;
 
     internal TarReader(
         Stream stream,
         ReaderOptions options,
         CompressionType compressionType,
-        Stream? ownedSource = null
+        Stream? ownedSource = null,
+        Stream? decodedProbe = null
     )
         : base(options, ArchiveType.Tar)
     {
         this.compressionType = compressionType;
         this.ownedSource = ownedSource;
-        Volume = new TarVolume(stream, options);
+        this.decodedProbe = decodedProbe;
+        // A live decoder may have read ahead. Only its decoded header is replayed.
+        Volume = new TarVolume(stream, options, rewind: decodedProbe is null);
     }
 
     public override TarVolume Volume { get; }
+    internal bool ReusesProbe => decodedProbe is not null;
 
     public override void Dispose()
     {
@@ -47,7 +52,14 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         disposed = true;
         try
         {
-            base.Dispose();
+            try
+            {
+                decodedProbe?.Dispose();
+            }
+            finally
+            {
+                base.Dispose();
+            }
         }
         finally
         {
@@ -64,7 +76,17 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         disposed = true;
         try
         {
-            await base.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                if (decodedProbe is not null)
+                {
+                    await decodedProbe.DisposeAsyncCompat().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await base.DisposeAsync().ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -77,6 +99,10 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
 
     protected override Stream RequestInitialStream()
     {
+        if (decodedProbe is not null)
+        {
+            return decodedProbe;
+        }
         var stream = base.RequestInitialStream();
 
         var providers = Options.Providers;
@@ -108,6 +134,10 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         CancellationToken cancellationToken = default
     )
     {
+        if (decodedProbe is not null)
+        {
+            return new ValueTask<Stream>(decodedProbe);
+        }
         var stream = base.RequestInitialStream();
         var providers = Options.Providers;
 

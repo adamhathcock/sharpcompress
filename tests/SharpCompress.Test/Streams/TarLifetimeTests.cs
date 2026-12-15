@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Compressors.ZStandard;
 using SharpCompress.Factories;
 using SharpCompress.IO;
 using SharpCompress.Providers;
@@ -20,6 +21,89 @@ namespace SharpCompress.Test.Streams;
 
 public class TarLifetimeTests : TestBase
 {
+    [Theory]
+    [InlineData(false, "tar.zst", false)]
+    [InlineData(true, "tar.zst", false)]
+    [InlineData(false, "zip", false)]
+    [InlineData(true, "", false)]
+    [InlineData(false, "tar.zst", true)]
+    [InlineData(true, "tar.zst", true)]
+    [InlineData(false, "tar.zst", false, false)]
+    [InlineData(true, "tar.zst", false, false)]
+    [InlineData(false, "", true, false)]
+    [InlineData(true, "", true, false)]
+    public async Task ZStandard_Probe_Replays_One_Block_Or_Reopens_For_Long_Names(
+        bool async,
+        string hint,
+        bool longName,
+        bool seekable = true
+    )
+    {
+        var name = longName ? new string('x', 150) : "random.bin";
+        var content = new byte[200_000];
+        new Random(42).NextBytes(content);
+        using var archive = new MemoryStream();
+        using (var compressed = new CompressionStream(archive))
+        using (
+            var writer = WriterFactory.OpenWriter(
+                compressed,
+                ArchiveType.Tar,
+                new WriterOptions(CompressionType.None) { LeaveStreamOpen = true }
+            )
+        )
+        using (var source = new MemoryStream(content))
+        {
+            writer.Write(name, source);
+        }
+        archive.Position = 0;
+        using Stream input = seekable ? archive : new ForwardOnlyStream(archive);
+        var provider = new CountingZstdProvider();
+        var options = ReaderOptions.ForExternalStream with
+        {
+            ExtensionHint = hint,
+            Providers = CompressionProviderRegistry.Default.With(provider),
+        };
+        using var output = new MemoryStream();
+        if (async)
+        {
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                input,
+                options,
+                CancellationToken.None
+            );
+            Assert.True(await reader.MoveToNextEntryAsync(CancellationToken.None));
+            Assert.Equal(name, reader.Entry.Key);
+            await reader.WriteEntryToAsync(output, CancellationToken.None);
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(input, options);
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Equal(name, reader.Entry.Key);
+            reader.WriteEntryTo(output);
+        }
+        Assert.Equal(content, output.ToArray());
+        Assert.Equal(longName ? 2 : 1, provider.Starts);
+        Assert.True(input.CanRead);
+    }
+
+    private sealed class CountingZstdProvider : CompressionProviderBase
+    {
+        public int Starts { get; private set; }
+        public override CompressionType CompressionType => CompressionType.ZStandard;
+        public override bool SupportsCompression => false;
+        public override bool SupportsDecompression => true;
+
+        public override Stream CreateCompressStream(Stream destination, int compressionLevel) =>
+            throw new NotSupportedException();
+
+        public override Stream CreateDecompressStream(Stream source)
+        {
+            Starts++;
+            return new DecompressionStream(source);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

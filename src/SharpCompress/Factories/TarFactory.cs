@@ -7,6 +7,7 @@ using SharpCompress.Archives;
 using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
+using SharpCompress.Common.Tar.Headers;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.IO;
 using SharpCompress.Providers;
@@ -401,6 +402,56 @@ public class TarFactory
         }
     }
 
+    private sealed class RecordedHeader : SharpCompressStream
+    {
+        internal RecordedHeader(Stream decoder)
+            : base(decoder, leaveStreamOpen: false, passthrough: false, TarHeader.BLOCK_SIZE) =>
+            StartRecording();
+    }
+
+    // GZip and other formats can have probe-specific behavior. Only retain
+    // the Zstandard decoder whose probe and extraction paths are identical.
+    private static Stream RecordHeader(Stream decoder) =>
+        decoder.GetType() == typeof(Compressors.ZStandard.DecompressionStream)
+            ? new RecordedHeader(decoder)
+            : decoder;
+
+    private static TarReader CompleteProbe(
+        Stream source,
+        SharpCompressStream compressed,
+        Stream decoder,
+        ReaderOptions options,
+        CompressionType type
+    )
+    {
+        // GNU long names and PAX records can consume more than one block.
+        // Fall back to reopening the decoder if the first block was evicted.
+        var replay =
+            type == CompressionType.ZStandard
+            && decoder is RecordedHeader recording
+            && recording.Position <= TarHeader.BLOCK_SIZE
+                ? recording
+                : null;
+        if (replay is not null)
+        {
+            replay.Rewind(true);
+        }
+        else
+        {
+            compressed.StopRecording();
+        }
+        return new TarReader(
+            compressed,
+            options with
+            {
+                LeaveStreamOpen = false,
+            },
+            type,
+            options.LeaveStreamOpen ? null : source,
+            replay
+        );
+    }
+
     /// <inheritdoc/>
     public IReader OpenReader(Stream stream, ReaderOptions? options)
     {
@@ -415,32 +466,38 @@ public class TarFactory
                 if (wrapper.IsMatch(sharpCompressStream))
                 {
                     sharpCompressStream.Rewind();
-                    bool isTar;
-                    using (
-                        var decompressedStream = CreateProbeDecompressionStream(
+                    var decoder = RecordHeader(
+                        CreateProbeDecompressionStream(
                             sharpCompressStream,
                             wrapper.CompressionType,
                             options
                         )
-                    )
+                    );
+                    TarReader? reader = null;
+                    try
                     {
-                        isTar = TarArchive.IsTarFile(decompressedStream);
-                    }
-                    if (isTar)
-                    {
-                        sharpCompressStream.StopRecording();
-                        var reader = new TarReader(
+                        if (!TarArchive.IsTarFile(decoder))
+                        {
+                            continue;
+                        }
+                        reader = CompleteProbe(
+                            stream,
                             sharpCompressStream,
-                            options with
-                            {
-                                LeaveStreamOpen = false,
-                            },
-                            wrapper.CompressionType,
-                            options.LeaveStreamOpen ? null : stream
+                            decoder,
+                            options,
+                            wrapper.CompressionType
                         );
-                        transferred = true;
-                        return reader;
                     }
+                    finally
+                    {
+                        if (reader?.ReusesProbe != true)
+                        {
+                            decoder.Dispose();
+                        }
+                    }
+                    // A failed probe disposal must still release the recording buffer.
+                    transferred = true;
+                    return reader;
                 }
             }
             throw new InvalidFormatException("Not a tar file.");
@@ -485,37 +542,43 @@ public class TarFactory
                             )
                             .ConfigureAwait(false);
                     }
-                    bool isTar;
-                    {
-                        var decompressedStream = await CreateProbeDecompressionStreamAsync(
+                    var decoder = RecordHeader(
+                        await CreateProbeDecompressionStreamAsync(
                                 sharpCompressStream,
                                 wrapper.CompressionType,
                                 options,
                                 cancellationToken
                             )
-                            .ConfigureAwait(false);
-                        await using var disposal = decompressedStream
-                            .DisposeAsyncScope()
-                            .ConfigureAwait(false);
-                        isTar = await TarArchive
-                            .IsTarFileAsync(decompressedStream, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    if (isTar)
+                            .ConfigureAwait(false)
+                    );
+                    TarReader? reader = null;
+                    try
                     {
-                        sharpCompressStream.StopRecording();
-                        var reader = new TarReader(
+                        if (
+                            !await TarArchive
+                                .IsTarFileAsync(decoder, cancellationToken)
+                                .ConfigureAwait(false)
+                        )
+                        {
+                            continue;
+                        }
+                        reader = CompleteProbe(
+                            stream,
                             sharpCompressStream,
-                            options with
-                            {
-                                LeaveStreamOpen = false,
-                            },
-                            wrapper.CompressionType,
-                            options.LeaveStreamOpen ? null : stream
+                            decoder,
+                            options,
+                            wrapper.CompressionType
                         );
-                        transferred = true;
-                        return reader;
                     }
+                    finally
+                    {
+                        if (reader?.ReusesProbe != true)
+                        {
+                            await decoder.DisposeAsyncCompat().ConfigureAwait(false);
+                        }
+                    }
+                    transferred = true;
+                    return reader;
                 }
             }
             throw new InvalidFormatException("Not a tar file.");
