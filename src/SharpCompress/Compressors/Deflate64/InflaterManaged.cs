@@ -214,8 +214,10 @@ internal sealed class InflaterManaged : IDisposable
     private int _codeArraySize;
     private int _lengthCode;
 
-    private readonly byte[] _codeList; // temporary array to store the code length for literal/Length and distance
-    private readonly byte[] _codeLengthTreeCodeLength;
+    // The active trees can point to shared fixed tables between dynamic blocks.
+    private HuffmanTree _dynamicLiteralLengthTree;
+    private HuffmanTree _dynamicDistanceTree;
+    private byte[] _codeList;
     private readonly bool _deflate64;
     private HuffmanTree _codeLengthTree;
 
@@ -227,10 +229,6 @@ internal sealed class InflaterManaged : IDisposable
     {
         _input = new InputBuffer();
 
-        _codeList = new byte[
-            HuffmanTree.MAX_LITERAL_TREE_ELEMENTS + HuffmanTree.MAX_DIST_TREE_ELEMENTS
-        ];
-        _codeLengthTreeCodeLength = new byte[HuffmanTree.NUMBER_OF_CODE_LENGTH_TREE_ELEMENTS];
         _deflate64 = deflate64;
         //if (reader != null)
         //{
@@ -709,6 +707,9 @@ internal sealed class InflaterManaged : IDisposable
                     return false;
                 }
                 _codeLengthCodeCount += 4;
+                _codeList ??= new byte[
+                    HuffmanTree.MAX_LITERAL_TREE_ELEMENTS + HuffmanTree.MAX_DIST_TREE_ELEMENTS
+                ];
                 _loopCounter = 0;
                 _state = InflaterState.ReadingCodeLengthCodes;
                 goto case InflaterState.ReadingCodeLengthCodes;
@@ -721,17 +722,21 @@ internal sealed class InflaterManaged : IDisposable
                     {
                         return false;
                     }
-                    _codeLengthTreeCodeLength[S_CODE_ORDER[_loopCounter]] = (byte)bits;
+                    _codeList[S_CODE_ORDER[_loopCounter]] = (byte)bits;
                     ++_loopCounter;
                 }
 
                 for (var i = _codeLengthCodeCount; i < S_CODE_ORDER.Length; i++)
                 {
-                    _codeLengthTreeCodeLength[S_CODE_ORDER[i]] = 0;
+                    _codeList[S_CODE_ORDER[i]] = 0;
                 }
 
-                // create huffman tree for code length
-                _codeLengthTree = new HuffmanTree(_codeLengthTreeCodeLength);
+                // The tree copies its lengths before we reuse the scratch for the two alphabets.
+                _codeLengthTree = HuffmanTree.BuildDynamic(
+                    _codeLengthTree,
+                    _codeList.AsSpan(0, S_CODE_ORDER.Length),
+                    HuffmanTree.NUMBER_OF_CODE_LENGTH_TREE_ELEMENTS
+                );
                 _codeArraySize = _literalLengthCodeCount + _distanceCodeCount;
                 _loopCounter = 0; // reset loop count
 
@@ -848,27 +853,24 @@ internal sealed class InflaterManaged : IDisposable
                 throw new ZlibException("Deflate64: unknown state");
         }
 
-        var literalTreeCodeLength = new byte[HuffmanTree.MAX_LITERAL_TREE_ELEMENTS];
-        var distanceTreeCodeLength = new byte[HuffmanTree.MAX_DIST_TREE_ELEMENTS];
-
-        // Create literal and distance tables
-        Array.Copy(_codeList, literalTreeCodeLength, _literalLengthCodeCount);
-        Array.Copy(
-            _codeList,
-            _literalLengthCodeCount,
-            distanceTreeCodeLength,
-            0,
-            _distanceCodeCount
-        );
-
         // Make sure there is an end-of-block code, otherwise how could we ever end?
-        if (literalTreeCodeLength[HuffmanTree.END_OF_BLOCK_CODE] == 0)
+        if (_codeList[HuffmanTree.END_OF_BLOCK_CODE] == 0)
         {
             throw new ZlibException();
         }
 
-        _literalLengthTree = new HuffmanTree(literalTreeCodeLength);
-        _distanceTree = new HuffmanTree(distanceTreeCodeLength);
+        _dynamicLiteralLengthTree = HuffmanTree.BuildDynamic(
+            _dynamicLiteralLengthTree,
+            _codeList.AsSpan(0, _literalLengthCodeCount),
+            HuffmanTree.MAX_LITERAL_TREE_ELEMENTS
+        );
+        _dynamicDistanceTree = HuffmanTree.BuildDynamic(
+            _dynamicDistanceTree,
+            _codeList.AsSpan(_literalLengthCodeCount, _distanceCodeCount),
+            HuffmanTree.MAX_DIST_TREE_ELEMENTS
+        );
+        _literalLengthTree = _dynamicLiteralLengthTree;
+        _distanceTree = _dynamicDistanceTree;
         _state = InflaterState.DecodeTop;
         return true;
     }

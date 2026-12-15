@@ -42,7 +42,7 @@ internal sealed class HuffmanTree
 
     public static HuffmanTree StaticDistanceTree { get; } = new(GetStaticDistanceTreeLength());
 
-    public HuffmanTree(byte[] codeLengths)
+    private HuffmanTree(byte[] codeLengths)
     {
         _codeLengthArray = codeLengths;
 
@@ -66,6 +66,29 @@ internal sealed class HuffmanTree
         _right = new short[2 * _codeLengthArray.Length];
 
         CreateTable();
+    }
+
+    internal static HuffmanTree BuildDynamic(
+        HuffmanTree? previous,
+        ReadOnlySpan<byte> lengths,
+        int capacity
+    )
+    {
+        if (previous is null)
+        {
+            var codes = new byte[capacity];
+            lengths.CopyTo(codes);
+            return new HuffmanTree(codes);
+        }
+
+        // Shorter alphabets and incomplete trees must look like fresh arrays.
+        lengths.CopyTo(previous._codeLengthArray);
+        previous._codeLengthArray.AsSpan(lengths.Length).Clear();
+        previous._table.AsSpan().Clear();
+        previous._left.AsSpan().Clear();
+        previous._right.AsSpan().Clear();
+        previous.CreateTable();
+        return previous;
     }
 
     // Generate the array contains huffman codes lengths for static huffman tree.
