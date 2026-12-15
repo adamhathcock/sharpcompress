@@ -1,8 +1,8 @@
 # SharpCompress allocation and throughput roadmap
 
-**Next: step 6, PPMd I1 workspace lifetime.** See the measurements for
-[steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md)
-and [step 5](allocation-results-5.md).
+**Next: step 7, profile-driven follow-ups.** See the measurements for
+[steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),
+[step 5](allocation-results-5.md) and [step 6](allocation-results-6.md).
 The original observations below are historical baselines. The roadmap follows
 [Ben Bowen's TinyFFR article](https://benbowen.blog/post/advanced-csharp-used-to-make-tinyffr)
 and builds on the [previous performance work](performance-plan.md). Targets below
@@ -114,7 +114,9 @@ Two controls separate these costs:
 - [x] 4b — Reuse local header storage and batch async central directory writes.
 - [x] 4c — Combine ZIP64 patches and reuse footer and descriptor storage.
 - [x] 5 — Reuse Deflate64 Huffman construction state as dynamic block count grows.
-- [ ] 6 — Reduce PPMd I1 large-object churn within a strict retention budget.
+- [x] 6 — Defer PPMd I1 dictionaries, bound scratch and release decoder state.
+  [Reader arena experiment](allocation-results-6.md#reader-arena-experiment):
+  full clearing increased resident memory; keep fresh decoder arenas.
 - [ ] 7 — Reduce seeks, copies or repeated probes where justified by traces.
 
 ### 0. Turn the evidence into repeatable benchmarks
