@@ -78,7 +78,10 @@ public class Deflate64BlockBenchmarks
     [Benchmark]
     public int Decode()
     {
-        using var decoder = new Deflate64Stream(new MemoryStream(input), CompressionMode.Decompress);
+        using var decoder = new Deflate64Stream(
+            new MemoryStream(input),
+            CompressionMode.Decompress
+        );
         var total = 0;
         int read;
         while ((read = decoder.Read(output, 0, output.Length)) != 0)

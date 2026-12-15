@@ -106,11 +106,11 @@ internal sealed class HuffmanTree
         return staticDistanceTreeLength;
     }
 
-    // Calculate the huffman code for each character based on the code length for each character.
-    // This algorithm is described in standard RFC 1951
-    private uint[] CalculateHuffmanCode()
+    private void CreateTable()
     {
+        // RFC 1951: compute the first canonical code of each length.
         Span<uint> bitLengthCount = stackalloc uint[17];
+        bitLengthCount.Clear();
         foreach (int codeLength in _codeLengthArray)
         {
             bitLengthCount[codeLength]++;
@@ -125,24 +125,6 @@ internal sealed class HuffmanTree
             nextCode[bits] = tempCode;
         }
 
-        var code = new uint[MAX_LITERAL_TREE_ELEMENTS];
-        for (var i = 0; i < _codeLengthArray.Length; i++)
-        {
-            int len = _codeLengthArray[i];
-
-            if (len > 0)
-            {
-                code[i] = FastEncoderStatics.BitReverse(nextCode[len], len);
-                nextCode[len]++;
-            }
-        }
-        return code;
-    }
-
-    private void CreateTable()
-    {
-        var codeArray = CalculateHuffmanCode();
-
         var avail = (short)_codeLengthArray.Length;
 
         for (var ch = 0; ch < _codeLengthArray.Length; ch++)
@@ -152,7 +134,7 @@ internal sealed class HuffmanTree
             if (len > 0)
             {
                 // start value (bit reversed)
-                var start = (int)codeArray[ch];
+                var start = (int)FastEncoderStatics.BitReverse(nextCode[len]++, len);
 
                 if (len <= _tableBits)
                 {
