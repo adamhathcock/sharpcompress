@@ -17,11 +17,7 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         ReadFixedHeader(reader, header);
         var (nameLength, extraLength, commentLength) = ParseFixedHeader(header);
 
-        var name = reader.ReadBytes(nameLength);
-        var extra = reader.ReadBytes(extraLength);
-        var comment = reader.ReadBytes(commentLength);
-
-        ProcessReadData(name, extra, comment);
+        ApplyZip64(ReadVariableFields(reader, nameLength, extraLength, commentLength));
     }
 
     private (ushort NameLength, ushort ExtraLength, ushort CommentLength) ParseFixedHeader(
@@ -50,36 +46,8 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         );
     }
 
-    private void ProcessReadData(byte[] name, byte[] extra, byte[] comment)
+    private void ApplyZip64(Zip64ExtendedInformationExtraField? zip64ExtraData)
     {
-        //
-        // For example: https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT
-        //
-        // Bit 11: Language encoding flag (EFS).  If this bit is set,
-        //         the filename and comment fields for this file
-        //         MUST be encoded using UTF-8. (see APPENDIX D)
-
-        if ((Flags & HeaderFlags.Efs) != 0)
-        {
-            Name = ArchiveEncoding.Decode(name, EncodingType.UTF8);
-            Comment = ArchiveEncoding.Decode(comment, EncodingType.UTF8);
-        }
-        else
-        {
-            Name = ArchiveEncoding.Decode(name);
-            Comment = ArchiveEncoding.Decode(comment);
-        }
-
-        var (unicodePathExtra, zip64ExtraData) = LoadExtra(extra);
-        if (
-            unicodePathExtra is not null
-            && ArchiveEncoding.Forced is null
-            && unicodePathExtra.TryGetUnicodeName(name, out var unicodeName)
-        )
-        {
-            Name = unicodeName;
-        }
-
         if (zip64ExtraData is not null)
         {
             zip64ExtraData.Process(

@@ -56,9 +56,13 @@ internal sealed class ExtraUnicodePathExtraField : ExtraData
     // APPNOTE 4.6.9: the field only applies when its version is 1 and its CRC
     // matches the File Name field it was written for. The five bytes of version
     // and CRC must also be followed by a nonempty Unicode name.
-    internal bool TryGetUnicodeName(byte[] headerName, out string unicodeName)
+    internal bool TryGetUnicodeName(ReadOnlySpan<byte> headerName, out string unicodeName)
     {
-        if (DataBytes.Length <= 5 || Version != 1 || NameCrc32 != Crc32.Compute(headerName))
+        if (
+            DataBytes.Length <= 5
+            || Version != 1
+            || NameCrc32 != ~Crc32.Update(Crc32.DefaultSeed, headerName)
+        )
         {
             unicodeName = string.Empty;
             return false;
