@@ -22,16 +22,19 @@ public class Program
             return;
         }
 
-        // Default: Run BenchmarkDotNet
+        // Keep the quadratic baseline affordable without changing ordinary jobs.
+        var scaling = args.Length > 0 && args[0] == "--scaling";
         var config = DefaultConfig.Instance.AddJob(
             Job.Default.WithToolchain(InProcessEmitToolchain.Instance)
-                .WithWarmupCount(5) // Minimal warmup iterations for CI
-                .WithIterationCount(30) // Minimal measurement iterations for CI
-                .WithInvocationCount(30)
-                .WithUnrollFactor(2)
+                .WithWarmupCount(scaling ? 3 : 5)
+                .WithIterationCount(scaling ? 7 : 30)
+                .WithInvocationCount(scaling ? 1 : 30)
+                .WithUnrollFactor(scaling ? 1 : 2)
         );
 
-        BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, config);
+        BenchmarkSwitcher
+            .FromAssembly(typeof(Program).Assembly)
+            .Run(scaling ? args[1..] : args, config);
     }
 
     private static async Task RunWithProfiler(string[] args)
