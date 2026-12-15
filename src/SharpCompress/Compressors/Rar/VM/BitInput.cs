@@ -22,11 +22,19 @@ internal class BitInput : IDisposable
         get => inBit;
         set => inBit = value;
     }
-    private readonly byte[] _privateBuffer = ArrayPool<byte>.Shared.Rent(MAX_SIZE);
+
+    // GetBits reads three bytes even when only the last byte of input is needed.
+    private const int LookaheadPadding = 4;
+    private readonly byte[] _privateBuffer = ArrayPool<byte>.Shared.Rent(
+        MAX_SIZE + LookaheadPadding
+    );
     private bool _disposed;
 
-    /// <summary>  </summary>
-    internal BitInput() => InBuf = _privateBuffer;
+    internal BitInput()
+    {
+        InBuf = _privateBuffer;
+        Array.Clear(InBuf, MAX_SIZE, LookaheadPadding);
+    }
 
     internal byte[] InBuf { get; }
 
