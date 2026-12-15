@@ -17,7 +17,7 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         ReadFixedHeader(reader, header);
         var (nameLength, extraLength, commentLength) = ParseFixedHeader(header);
 
-        ApplyZip64(ReadVariableFields(reader, nameLength, extraLength, commentLength));
+        ReadVariableFields(reader, nameLength, extraLength, commentLength);
     }
 
     private (ushort NameLength, ushort ExtraLength, ushort CommentLength) ParseFixedHeader(
@@ -46,31 +46,29 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         );
     }
 
-    private void ApplyZip64(Zip64ExtendedInformationExtraField? zip64ExtraData)
+    protected override void ApplyZip64(ReadOnlySpan<byte> data)
     {
-        if (zip64ExtraData is not null)
+        var zip64ExtraData = new Zip64ExtendedInformationExtraField(data);
+        zip64ExtraData.Process(
+            UncompressedSize,
+            CompressedSize,
+            RelativeOffsetOfEntryHeader,
+            DiskNumberStart
+        );
+
+        if (CompressedSize == uint.MaxValue)
         {
-            zip64ExtraData.Process(
-                UncompressedSize,
-                CompressedSize,
-                RelativeOffsetOfEntryHeader,
-                DiskNumberStart
-            );
+            CompressedSize = zip64ExtraData.CompressedSize;
+        }
 
-            if (CompressedSize == uint.MaxValue)
-            {
-                CompressedSize = zip64ExtraData.CompressedSize;
-            }
+        if (UncompressedSize == uint.MaxValue)
+        {
+            UncompressedSize = zip64ExtraData.UncompressedSize;
+        }
 
-            if (UncompressedSize == uint.MaxValue)
-            {
-                UncompressedSize = zip64ExtraData.UncompressedSize;
-            }
-
-            if (RelativeOffsetOfEntryHeader == uint.MaxValue)
-            {
-                RelativeOffsetOfEntryHeader = zip64ExtraData.RelativeOffsetOfEntryHeader;
-            }
+        if (RelativeOffsetOfEntryHeader == uint.MaxValue)
+        {
+            RelativeOffsetOfEntryHeader = zip64ExtraData.RelativeOffsetOfEntryHeader;
         }
     }
 

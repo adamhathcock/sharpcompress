@@ -42,9 +42,9 @@ public class ZipEntry : Entry
         }
         var unix = unixField?.UnicodeTimes;
         var clock = LibraryDefaults.Time;
-        LastAccessedTime = clock.ToLocalTime(ntfs?.AccessedUtc ?? unix?.Item2);
-        CreatedTime = clock.ToLocalTime(ntfs?.CreatedUtc ?? unix?.Item3);
-        LastModifiedTime = clock.ToLocalTime(ntfs?.ModifiedUtc ?? unix?.Item1);
+        LastAccessedTime = clock.ToLocalTime(ntfs?.AccessedUtc ?? unix?.Accessed);
+        CreatedTime = clock.ToLocalTime(ntfs?.CreatedUtc ?? unix?.Created);
+        LastModifiedTime = clock.ToLocalTime(ntfs?.ModifiedUtc ?? unix?.Modified);
         if (LastModifiedTime is null)
         {
             var dosTime = Utility.DosDateToDateTime(

@@ -20,16 +20,8 @@ internal partial class DirectoryEntryHeader
             (nameLength, extraLength, commentLength) = ParseFixedHeader(
                 header.AsSpan(0, FixedHeaderSize)
             );
-            ApplyZip64(
-                await ReadVariableFieldsAsync(
-                        reader,
-                        header,
-                        nameLength,
-                        extraLength,
-                        commentLength
-                    )
-                    .ConfigureAwait(false)
-            );
+            await ReadVariableFieldsAsync(reader, header, nameLength, extraLength, commentLength)
+                .ConfigureAwait(false);
         }
         finally
         {

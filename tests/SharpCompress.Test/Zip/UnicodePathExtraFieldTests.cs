@@ -15,6 +15,25 @@ namespace SharpCompress.Test.Zip;
 public class UnicodePathExtraFieldTests
 {
     [Fact]
+    public void First_Path_Wins_Even_When_Invalid_And_Unknown_Fields_Are_Skipped()
+    {
+        var extras = ExtraField(0x4321, new byte[1024])
+            .Concat(UnicodePath(1, "old.txt", "wrong.txt"))
+            .Concat(UnicodePath(1, "file.txt", "duplicate.txt"))
+            .ToArray();
+        AssertKeys(CreateZip("file.txt", extras), "file.txt");
+    }
+
+    [Fact]
+    public void Malformed_Tail_Preserves_Earlier_Unicode_Path()
+    {
+        var extras = UnicodePath(1, "file.txt", "café.txt")
+            .Concat(new byte[] { 1, 0, 10, 0, 1 })
+            .ToArray();
+        AssertKeys(CreateZip("file.txt", extras), "café.txt");
+    }
+
+    [Fact]
     public void Uses_The_Unicode_Path_When_Its_Crc_Matches_The_Header_Name()
     {
         var zip = CreateZip("cafe.txt", UnicodePath(1, "cafe.txt", "café.txt"));

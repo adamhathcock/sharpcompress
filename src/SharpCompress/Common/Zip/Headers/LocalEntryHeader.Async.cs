@@ -16,10 +16,8 @@ internal partial class LocalEntryHeader
         {
             await reader.ReadBytesAsync(header, 0, FixedHeaderSize).ConfigureAwait(false);
             (nameLength, extraLength) = ParseFixedHeader(header.AsSpan(0, FixedHeaderSize));
-            ApplyZip64(
-                await ReadVariableFieldsAsync(reader, header, nameLength, extraLength)
-                    .ConfigureAwait(false)
-            );
+            await ReadVariableFieldsAsync(reader, header, nameLength, extraLength)
+                .ConfigureAwait(false);
         }
         finally
         {

@@ -16,7 +16,7 @@ internal partial class LocalEntryHeader : ZipFileEntry
         Span<byte> header = stackalloc byte[FixedHeaderSize];
         ReadFixedHeader(reader, header);
         var (nameLength, extraLength) = ParseFixedHeader(header);
-        ApplyZip64(ReadVariableFields(reader, nameLength, extraLength));
+        ReadVariableFields(reader, nameLength, extraLength);
     }
 
     private (ushort NameLength, ushort ExtraLength) ParseFixedHeader(ReadOnlySpan<byte> header)
@@ -31,34 +31,28 @@ internal partial class LocalEntryHeader : ZipFileEntry
         IsCrcAvailable = !UsesDataDescriptor;
         CompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(14));
         UncompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(18));
+        // Remember sentinels before replacing them: descriptor width does not
+        // depend on the actual sizes or on the compression method's version.
+        UsesZip64Sizes = CompressedSize == uint.MaxValue || UncompressedSize == uint.MaxValue;
         return (
             BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(22)),
             BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(24))
         );
     }
 
-    private void ApplyZip64(Zip64ExtendedInformationExtraField? zip64ExtraData)
+    protected override void ApplyZip64(ReadOnlySpan<byte> data)
     {
-        // Remember ZIP64 before the extra field replaces size sentinels with values
-        // that may be small (or zero placeholders). Descriptor width must not depend
-        // on those values, nor on Version, which other compression methods also raise.
-        UsesZip64Sizes =
-            CompressedSize == uint.MaxValue
-            || UncompressedSize == uint.MaxValue
-            || zip64ExtraData is not null;
+        UsesZip64Sizes = true;
+        var zip64ExtraData = new Zip64ExtendedInformationExtraField(data);
+        zip64ExtraData.Process(UncompressedSize, CompressedSize, 0, 0);
 
-        if (zip64ExtraData is not null)
+        if (CompressedSize == uint.MaxValue)
         {
-            zip64ExtraData.Process(UncompressedSize, CompressedSize, 0, 0);
-
-            if (CompressedSize == uint.MaxValue)
-            {
-                CompressedSize = zip64ExtraData.CompressedSize;
-            }
-            if (UncompressedSize == uint.MaxValue)
-            {
-                UncompressedSize = zip64ExtraData.UncompressedSize;
-            }
+            CompressedSize = zip64ExtraData.CompressedSize;
+        }
+        if (UncompressedSize == uint.MaxValue)
+        {
+            UncompressedSize = zip64ExtraData.UncompressedSize;
         }
     }
 

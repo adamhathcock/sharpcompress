@@ -8,7 +8,7 @@ namespace SharpCompress.Common.Zip.Headers;
 
 internal abstract partial class ZipFileEntry
 {
-    protected async ValueTask<Zip64ExtendedInformationExtraField?> ReadVariableFieldsAsync(
+    protected async ValueTask ReadVariableFieldsAsync(
         AsyncBinaryReader reader,
         byte[] scratch,
         int nameLength,
@@ -19,7 +19,7 @@ internal abstract partial class ZipFileEntry
         var length = nameLength + extraLength + commentLength;
         var fields = length <= scratch.Length ? scratch : new byte[length];
         await reader.ReadBytesAsync(fields, 0, length).ConfigureAwait(false);
-        return DecodeFields(fields.AsSpan(0, length), nameLength, extraLength, fields);
+        DecodeFields(fields.AsSpan(0, length), nameLength, extraLength, fields);
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
