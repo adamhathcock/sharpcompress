@@ -1,8 +1,9 @@
 # SharpCompress allocation and throughput roadmap
 
-**Next: step 7, profile-driven follow-ups.** See the measurements for
+**Steps 0–7 complete.** See the measurements for
 [steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),
-[step 5](allocation-results-5.md) and [step 6](allocation-results-6.md).
+[step 5](allocation-results-5.md), [step 6](allocation-results-6.md) and
+[step 7](allocation-results-7.md).
 The original observations below are historical baselines. The roadmap follows
 [Ben Bowen's TinyFFR article](https://benbowen.blog/post/advanced-csharp-used-to-make-tinyffr)
 and builds on the [previous performance work](performance-plan.md). Targets below
@@ -117,7 +118,7 @@ Two controls separate these costs:
 - [x] 6 — Defer PPMd I1 dictionaries, bound scratch and release decoder state.
   [Reader arena experiment](allocation-results-6.md#reader-arena-experiment):
   full clearing increased resident memory; keep fresh decoder arenas.
-- [ ] 7 — Reduce seeks, copies or repeated probes where justified by traces.
+- [x] 7 — Index multipart seeks, stream ARC output and reuse bounded Zstandard TAR probes.
 
 ### 0. Turn the evidence into repeatable benchmarks
 
