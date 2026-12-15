@@ -9,6 +9,8 @@ namespace SharpCompress.Compressors.Reduce;
 
 public partial class ReduceStream
 {
+    private byte[]? singleByte;
+
     public static async ValueTask<ReduceStream> CreateAsync(
         Stream inStr,
         long compsize,
@@ -30,7 +32,7 @@ public partial class ReduceStream
             return EOF;
         }
 
-        byte[] buffer = new byte[1];
+        var buffer = singleByte ??= new byte[1];
         int bytesRead = await inStream
             .ReadAsync(buffer, 0, 1, cancellationToken)
             .ConfigureAwait(false);
@@ -112,8 +114,16 @@ public partial class ReduceStream
         int offset,
         int count,
         CancellationToken cancellationToken
+    ) =>
+        await ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken)
+            .ConfigureAwait(false);
+
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
     )
     {
+        var count = buffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
         {
@@ -129,7 +139,7 @@ public partial class ReduceStream
                 byte nextByte = await GetNextByteAsync(cancellationToken).ConfigureAwait(false);
                 if (nextByte != RunLengthCode)
                 {
-                    buffer[offset + (countIndex++)] = nextByte;
+                    buffer.Span[countIndex++] = nextByte;
                     windowsBuffer[windowIndex++] = nextByte;
                     outBytesCount++;
                     if (windowIndex == WSIZE)
@@ -143,7 +153,7 @@ public partial class ReduceStream
                 nextByte = await GetNextByteAsync(cancellationToken).ConfigureAwait(false);
                 if (nextByte == 0)
                 {
-                    buffer[offset + (countIndex++)] = RunLengthCode;
+                    buffer.Span[countIndex++] = RunLengthCode;
                     windowsBuffer[windowIndex++] = RunLengthCode;
                     outBytesCount++;
                     if (windowIndex == WSIZE)
@@ -177,7 +187,7 @@ public partial class ReduceStream
             while (length != 0 && countIndex < count)
             {
                 byte nextByte = windowsBuffer[distance++];
-                buffer[offset + (countIndex++)] = nextByte;
+                buffer.Span[countIndex++] = nextByte;
                 windowsBuffer[windowIndex++] = nextByte;
                 outBytesCount++;
 
@@ -210,11 +220,7 @@ public partial class ReduceStream
             return 0;
         }
 
-        byte[] arrayBuffer = new byte[buffer.Length];
-        int result = await ReadAsync(arrayBuffer, 0, arrayBuffer.Length, cancellationToken)
-            .ConfigureAwait(false);
-        arrayBuffer.AsMemory(0, result).CopyTo(buffer);
-        return result;
+        return await ReadCoreAsync(buffer, cancellationToken).ConfigureAwait(false);
     }
 #endif
 }

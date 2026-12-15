@@ -11,6 +11,8 @@ namespace SharpCompress.Compressors.Explode;
 
 public partial class ExplodeStream
 {
+    private byte[]? singleByte;
+
     internal static async ValueTask<ExplodeStream> CreateAsync(
         Stream inStr,
         long compressedSize,
@@ -57,7 +59,7 @@ public partial class ExplodeStream
 
     private async ValueTask<int> ReadSingleByteAsync(CancellationToken cancellationToken)
     {
-        var buffer = new byte[1];
+        var buffer = singleByte ??= new byte[1];
         int bytesRead = await inStream
             .ReadAsync(buffer, 0, 1, cancellationToken)
             .ConfigureAwait(false);
@@ -255,8 +257,16 @@ public partial class ExplodeStream
         int offset,
         int count,
         CancellationToken cancellationToken
+    ) =>
+        await ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken)
+            .ConfigureAwait(false);
+
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
     )
     {
+        var count = buffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
         {
@@ -296,7 +306,7 @@ public partial class ExplodeStream
                         DumpBits(8);
                     }
 
-                    buffer[offset + (countIndex++)] = nextByte;
+                    buffer.Span[countIndex++] = nextByte;
                     windowsBuffer[windowIndex++] = nextByte;
                     outBytesCount++;
 
@@ -364,7 +374,7 @@ public partial class ExplodeStream
             while (length != 0 && countIndex < count)
             {
                 byte nextByte = windowsBuffer[distance++];
-                buffer[offset + (countIndex++)] = nextByte;
+                buffer.Span[countIndex++] = nextByte;
                 windowsBuffer[windowIndex++] = nextByte;
                 outBytesCount++;
 
@@ -397,11 +407,7 @@ public partial class ExplodeStream
             return 0;
         }
 
-        byte[] arrayBuffer = new byte[buffer.Length];
-        int result = await ReadAsync(arrayBuffer, 0, arrayBuffer.Length, cancellationToken)
-            .ConfigureAwait(false);
-        arrayBuffer.AsMemory(0, result).CopyTo(buffer);
-        return result;
+        return await ReadCoreAsync(buffer, cancellationToken).ConfigureAwait(false);
     }
 #endif
 }

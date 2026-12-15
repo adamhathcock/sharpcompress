@@ -23,6 +23,7 @@ internal class Coder
     private uint _low;
     private uint _code;
     private uint _range;
+    private byte[]? _input;
 
     public uint _lowCount;
     public uint _highCount;
@@ -121,7 +122,7 @@ internal class Coder
         _code = 0;
         _range = uint.MaxValue;
 
-        byte[] buffer = new byte[4];
+        var buffer = _input ??= new byte[4];
         await stream.ReadFullyAsync(buffer, 0, 4, cancellationToken).ConfigureAwait(false);
 
         for (uint index = 0; index < 4; index++)
@@ -153,7 +154,7 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            byte[] buffer = new byte[1];
+            var buffer = _input ??= new byte[4];
             await stream.ReadFullyAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
             _code = (_code << 8) | buffer[0];
             _range <<= 8;

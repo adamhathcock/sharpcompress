@@ -416,9 +416,7 @@ internal partial class Model
 
     internal async ValueTask<int> DecodeBlockAsync(
         Stream source,
-        byte[] buffer,
-        int offset,
-        int count,
+        Memory<byte> buffer,
         CancellationToken cancellationToken = default
     )
     {
@@ -428,7 +426,7 @@ internal partial class Model
         }
 
         var total = 0;
-        while (total < count)
+        while (total < buffer.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -461,9 +459,7 @@ internal partial class Model
                 _coder.RangeRemoveSubrange();
             }
 
-            buffer[offset] = _foundState.Symbol;
-            offset++;
-            total++;
+            buffer.Span[total++] = _foundState.Symbol;
 
             if (_orderFall == 0 && (Pointer)_foundState.Successor >= _allocator._baseUnit)
             {

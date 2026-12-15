@@ -280,7 +280,7 @@ public class PpmdStream : Stream, IAsyncDisposable
         if (_properties.Version == PpmdVersion.I1)
         {
             size = await _model
-                .DecodeBlockAsync(_stream, buffer, offset, count, cancellationToken)
+                .DecodeBlockAsync(_stream, buffer.AsMemory(offset, count), cancellationToken)
                 .ConfigureAwait(false);
         }
         if (_properties.Version == PpmdVersion.H)
@@ -334,12 +334,9 @@ public class PpmdStream : Stream, IAsyncDisposable
 
         if (_properties.Version == PpmdVersion.I1)
         {
-            // Need to use a temporary buffer since DecodeBlockAsync works with byte[]
-            var tempBuffer = new byte[count];
             size = await _model
-                .DecodeBlockAsync(_stream, tempBuffer, 0, count, cancellationToken)
+                .DecodeBlockAsync(_stream, buffer, cancellationToken)
                 .ConfigureAwait(false);
-            tempBuffer.AsMemory(0, size).CopyTo(buffer);
         }
         if (_properties.Version == PpmdVersion.H)
         {
