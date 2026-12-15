@@ -23,6 +23,13 @@ public partial class SourceStream : Stream, IStreamStack
     private readonly Func<int, FileInfo?>? _getFilePart;
     private readonly Func<int, Stream?>? _getStreamPart;
     private int _stream;
+    private byte[]? singleByte;
+
+    public override int ReadByte()
+    {
+        singleByte ??= new byte[1];
+        return Read(singleByte, 0, 1) == 0 ? -1 : singleByte[0];
+    }
 
     public SourceStream(FileInfo file, Func<int, FileInfo?> getPart, ReaderOptions options)
         : this(null, null, file, getPart, options) { }

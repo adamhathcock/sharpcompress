@@ -24,6 +24,48 @@ public class SourceStreamLengthTests
         .ToArray();
 
     [Fact]
+    public void ReadByte_Crosses_Empty_Parts_And_Stops_At_Eof()
+    {
+        using var first = new MemoryStream(new byte[] { 255 });
+        using var empty = new MemoryStream();
+        using var last = new MemoryStream(new byte[] { 0 });
+        using var source = new SourceStream(
+            first,
+            i =>
+                i switch
+                {
+                    1 => empty,
+                    2 => last,
+                    _ => null,
+                },
+            ReaderOptions.ForExternalStream
+        );
+        Assert.Equal(255, source.ReadByte());
+        Assert.Equal(0, source.ReadByte());
+        Assert.Equal(-1, source.ReadByte());
+        Assert.Equal(2, source.Position);
+    }
+
+#if NET8_0_OR_GREATER
+    [Fact]
+    public void ReadByte_Warmed_Loop_Does_Not_Allocate()
+    {
+        using var part = new MemoryStream(Data);
+        using var source = new SourceStream(part, _ => null, ReaderOptions.ForExternalStream);
+        source.ReadByte();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var sum = 0;
+        for (var i = 1; i < Data.Length; i++)
+        {
+            sum += source.ReadByte();
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(Data.Sum(b => (int)b), sum);
+        Assert.Equal(0, allocated);
+    }
+#endif
+
+    [Fact]
     public void Read_SinglePart_ReadsLengthOnce()
     {
         var part = new LengthCountingStream(Data);
