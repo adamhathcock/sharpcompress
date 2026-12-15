@@ -5,7 +5,8 @@ Both costs grow with the input, both showed up in small experiments on `c3733951
 and neither requires a new allocator. Then tackle small-file compression, ZIP
 metadata, and the codecs where profiling shows a specific recurring cost.
 
-This is a plan for changes, with baseline observations only. It follows
+See [steps 0–2 results](allocation-results.md) for benchmarks and measurements
+after the original observations below. The roadmap follows
 [Ben Bowen's TinyFFR article](https://benbowen.blog/post/advanced-csharp-used-to-make-tinyffr)
 and builds on the [previous performance work](performance-plan.md). Targets below
 are proposed acceptance criteria, not measured improvements.
