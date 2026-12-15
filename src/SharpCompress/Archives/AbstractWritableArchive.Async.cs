@@ -87,6 +87,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     private async ValueTask RebuildModifiedCollectionAsync()
     {
+        modifiedEntriesCurrent = false;
         if (pauseRebuilding)
         {
             // Disposing the synchronous pause must not perform synchronous I/O for async callers.
@@ -102,6 +103,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             modifiedEntries.Add(entry);
         }
         modifiedEntries.AddRange(newEntries);
+        modifiedEntriesCurrent = true;
     }
 
     public async ValueTask RemoveEntryAsync(TEntry entry)
@@ -158,9 +160,10 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateEntry(key, source, size, modified, closeStream);
-        IndexKey(normalized);
-        newEntries.Add(entry);
-        await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        if (!TryAppendEntry(entry, normalized))
+        {
+            await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        }
         return entry;
     }
 
@@ -180,9 +183,10 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateDirectoryEntry(key, modified);
-        IndexKey(normalized);
-        newEntries.Add(entry);
-        await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        if (!TryAppendEntry(entry, normalized))
+        {
+            await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        }
         return entry;
     }
 

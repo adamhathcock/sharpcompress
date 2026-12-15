@@ -17,6 +17,26 @@ namespace SharpCompress.Test;
 
 public class WritableArchiveIdentityTests
 {
+    [Fact]
+    public async Task Appends_Keep_The_Live_Collection_Across_Deferred_Rebuilds()
+    {
+        using var archive = (ZipArchive)ZipArchive.CreateArchive();
+        var first = archive.AddDirectoryEntry("one");
+        var view = archive.Entries;
+        var second = await archive.AddEntryAsync("two", Stream.Null, false);
+        Assert.Same(view, archive.Entries);
+        Assert.Equal(new[] { first, second }, view);
+        using (archive.PauseEntryRebuilding())
+        {
+            await archive.RemoveEntryAsync(first);
+            await archive.AddDirectoryEntryAsync("three");
+        }
+        archive.AddDirectoryEntry("four");
+        Assert.Same(view, archive.Entries);
+        Assert.Equal(new[] { "two", "three", "four" }, view.Select(e => e.Key));
+        Assert.Same(second, view.First());
+    }
+
     [Theory]
     [InlineData(ArchiveType.Zip)]
     [InlineData(ArchiveType.Tar)]

@@ -53,6 +53,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     private readonly List<TEntry> modifiedEntries = new();
     private bool hasModifications;
+    private bool modifiedEntriesCurrent;
     private bool pauseRebuilding;
     private bool asyncRebuildPending;
 
@@ -89,6 +90,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     private void RebuildModifiedCollection()
     {
+        modifiedEntriesCurrent = false;
         if (pauseRebuilding)
         {
             return;
@@ -98,6 +100,19 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         newEntries.RemoveAll(v => removedEntries.Contains(v));
         modifiedEntries.Clear();
         modifiedEntries.AddRange(OldEntries.Concat(newEntries));
+        modifiedEntriesCurrent = true;
+    }
+
+    private bool TryAppendEntry(TEntry entry, string normalized)
+    {
+        IndexKey(normalized);
+        newEntries.Add(entry);
+        if (!modifiedEntriesCurrent || pauseRebuilding)
+        {
+            return false;
+        }
+        modifiedEntries.Add(entry);
+        return true;
     }
 
     private IEnumerable<TEntry> LoadOriginalEntries(int index = 0)
@@ -209,9 +224,10 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateEntry(key, source, size, modified, closeStream);
-        IndexKey(normalized);
-        newEntries.Add(entry);
-        RebuildModifiedCollection();
+        if (!TryAppendEntry(entry, normalized))
+        {
+            RebuildModifiedCollection();
+        }
         return entry;
     }
 
@@ -307,9 +323,10 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateDirectoryEntry(key, modified);
-        IndexKey(normalized);
-        newEntries.Add(entry);
-        RebuildModifiedCollection();
+        if (!TryAppendEntry(entry, normalized))
+        {
+            RebuildModifiedCollection();
+        }
         return entry;
     }
 
