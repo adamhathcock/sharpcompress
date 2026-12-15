@@ -164,7 +164,7 @@ public class SourceByteBenchmarks : IDisposable
 [MemoryDiagnoser]
 public class ZipCodecBenchmarks : ArchiveBenchmarkBase
 {
-    [Params("reduce1", "implode", "ppmd", "deflate", "deflate64")]
+    [Params("shrink", "reduce1", "implode", "ppmd", "deflate", "deflate64")]
     public string Codec { get; set; } = null!;
     private byte[] data = null!;
 
@@ -180,7 +180,12 @@ public class ZipCodecBenchmarks : ArchiveBenchmarkBase
             if (!entry.IsDirectory)
             {
                 using var source = entry.OpenEntryStream();
+                var start = (int)output.Position;
                 source.CopyTo(output);
+                var digest = System.Security.Cryptography.SHA256.HashData(
+                    output.GetBuffer().AsSpan(start, (int)output.Position - start)
+                );
+                Console.WriteLine($"{entry.Key}: {entry.Size} {Convert.ToHexString(digest)}");
             }
         }
         Console.WriteLine(
