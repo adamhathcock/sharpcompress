@@ -52,6 +52,7 @@ internal partial class Model
     private PpmContext _minimumContext;
     private byte _numberStatistics;
     private readonly PpmState[] _decodeStates = new PpmState[256];
+
     // ReduceOrder can enter CreateSuccessors. Each stack reads only slots pushed
     // by the current call, and all states point into this model's own arena.
     private readonly PpmState[] _successorStates = new PpmState[MAXIMUM_ORDER];
@@ -166,7 +167,7 @@ internal partial class Model
 
     internal Coder EncodeStart(PpmdProperties properties)
     {
-        _allocator = properties._allocator;
+        _allocator = properties.GetEncoderAllocator();
         _coder = new Coder();
         _coder.RangeEncoderInitialize();
         StartModel(properties.ModelOrder, properties.RestorationMethod);
@@ -323,17 +324,10 @@ internal partial class Model
 
     internal Coder DecodeStart(Stream source, PpmdProperties properties)
     {
-        _allocator = properties._allocator;
+        var size = properties.AllocatorSize;
         _coder = new Coder();
         _coder.RangeDecoderInitialize(source);
-        StartModel(properties.ModelOrder, properties.RestorationMethod);
-        _minimumContext = _maximumContext;
-        if (_minimumContext == PpmContext.ZERO)
-        {
-            throw new InvalidFormatException("PPMd: model context not initialized");
-        }
-        _numberStatistics = _minimumContext.NumberStatistics;
-        return _coder;
+        return StartDecoder(properties, size);
     }
 
     internal async ValueTask<Coder> DecodeStartAsync(
@@ -342,9 +336,17 @@ internal partial class Model
         CancellationToken cancellationToken = default
     )
     {
-        _allocator = properties._allocator;
+        var size = properties.AllocatorSize;
         _coder = new Coder();
         await _coder.RangeDecoderInitializeAsync(source, cancellationToken).ConfigureAwait(false);
+        return StartDecoder(properties, size);
+    }
+
+    private Coder StartDecoder(PpmdProperties properties, int size)
+    {
+        // Acquire the dictionary only after the range header has been read.
+        _allocator = new Allocator();
+        _allocator.Start(size);
         StartModel(properties.ModelOrder, properties.RestorationMethod);
         _minimumContext = _maximumContext;
         if (_minimumContext == PpmContext.ZERO)
