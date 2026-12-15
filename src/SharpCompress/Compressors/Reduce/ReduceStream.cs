@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using SharpCompress.Common;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Reduce;
 
@@ -11,6 +12,9 @@ public partial class ReduceStream : Stream
     private readonly Stream inStream;
 
     private long inByteCount;
+    private readonly byte[] input;
+    private int inputIndex;
+    private int inputLength;
     private const int EOF = 1234;
 
     private readonly int factor;
@@ -28,6 +32,11 @@ public partial class ReduceStream : Stream
     {
         inStream = inStr;
         compressedSize = compsize;
+        // ZIP isolates known-size payloads in a substream. Arbitrary caller streams
+        // may need their unread tail, so retain exact reads for those.
+        input = new byte[
+            inStr is ReadOnlySubStream && compsize > 0 ? (int)Math.Min(1024, compsize) : 1
+        ];
         unCompressedSize = unCompSize;
         inByteCount = 0;
         outBytesCount = 0;
@@ -117,22 +126,14 @@ public partial class ReduceStream : Stream
     private ulong bitBuffer;
     private bool _inputExhausted;
 
-    private int NEXTBYTE()
+    private int NextByte()
     {
-        if (inByteCount == compressedSize)
+        if (inputIndex == inputLength && !Refill())
         {
-            _inputExhausted = true;
             return EOF;
         }
-
         inByteCount++;
-        int b = inStream.ReadByte();
-        if (b < 0)
-        {
-            _inputExhausted = true;
-            return EOF;
-        }
-        return b;
+        return input[inputIndex++];
     }
 
     private void READBITS(int nbits, out byte zdest)
@@ -140,7 +141,7 @@ public partial class ReduceStream : Stream
         if (nbits > bitBufferCount)
         {
             int temp;
-            while (bitBufferCount <= 8 * (int)(4 - 1) && (temp = NEXTBYTE()) != EOF)
+            while (bitBufferCount <= 8 * (int)(4 - 1) && (temp = NextByte()) != EOF)
             {
                 bitBuffer |= (ulong)temp << bitBufferCount;
                 bitBufferCount += 8;

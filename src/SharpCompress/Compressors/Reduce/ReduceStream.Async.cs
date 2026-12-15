@@ -9,8 +9,6 @@ namespace SharpCompress.Compressors.Reduce;
 
 public partial class ReduceStream
 {
-    private byte[]? singleByte;
-
     public static async ValueTask<ReduceStream> CreateAsync(
         Stream inStr,
         long compsize,
@@ -24,41 +22,40 @@ public partial class ReduceStream
         return stream;
     }
 
-    private async ValueTask<int> NEXTBYTEAsync(CancellationToken cancellationToken)
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<bool> RefillAsync(CancellationToken cancellationToken)
     {
-        if (inByteCount == compressedSize)
+        // Refill only when every previously fetched byte has been consumed.
+        if (_inputExhausted || inByteCount == compressedSize)
         {
             _inputExhausted = true;
-            return EOF;
+            return false;
         }
-
-        var buffer = singleByte ??= new byte[1];
-        int bytesRead = await inStream
-            .ReadAsync(buffer, 0, 1, cancellationToken)
+        var count =
+            compressedSize < 0 ? 1 : (int)Math.Min(input.Length, compressedSize - inByteCount);
+        inputLength = await inStream
+            .ReadAsync(input, 0, count, cancellationToken)
             .ConfigureAwait(false);
-        if (bytesRead == 0)
-        {
-            _inputExhausted = true;
-            return EOF;
-        }
-
-        inByteCount++;
-        return buffer[0];
+        inputIndex = 0;
+        _inputExhausted = inputLength == 0;
+        return !_inputExhausted;
     }
 
     private async ValueTask<byte> READBITSAsync(int nbits, CancellationToken cancellationToken)
     {
         if (nbits > bitBufferCount)
         {
-            int temp;
             while (bitBufferCount <= 8 * (int)(4 - 1))
             {
-                temp = await NEXTBYTEAsync(cancellationToken).ConfigureAwait(false);
-                if (temp == EOF)
+                if (
+                    inputIndex == inputLength
+                    && !await RefillAsync(cancellationToken).ConfigureAwait(false)
+                )
                 {
                     break;
                 }
-                bitBuffer |= (ulong)temp << bitBufferCount;
+                inByteCount++;
+                bitBuffer |= (ulong)input[inputIndex++] << bitBufferCount;
                 bitBufferCount += 8;
             }
         }
@@ -123,6 +120,7 @@ public partial class ReduceStream
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var count = buffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
