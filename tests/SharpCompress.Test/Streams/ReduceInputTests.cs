@@ -14,6 +14,34 @@ public class ReduceInputTests
     // 256 empty six-bit follower tables, followed by literal bytes.
     private const int TableSize = 192;
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task Maximum_Distance_Copy_Wraps_Across_Reads(int factor)
+    {
+        var window = 256 << factor;
+        var literals = window * 2 - 1;
+        var bytes = new byte[TableSize + literals + 3];
+        bytes[TableSize + window - 1] = 11;
+        bytes[TableSize + window] = 22;
+        bytes[TableSize + window + 1] = 33;
+        bytes[^3] = 144;
+        bytes[^2] = (byte)(255 - (255 >> factor));
+        bytes[^1] = 255;
+        using var source = new MemoryStream(bytes);
+        using var decoder = ReduceStream.Create(source, bytes.Length, literals + 3, factor);
+        var output = new byte[literals + 3];
+        Assert.Equal(window, decoder.Read(output, 0, window));
+        Assert.Equal(
+            window,
+            await decoder.ReadAsync(output, window, window, CancellationToken.None)
+        );
+        Assert.Equal(2, decoder.Read(output, window * 2, 2));
+        Assert.Equal(new byte[] { 11, 22, 33 }, output.AsSpan(literals).ToArray());
+    }
+
     [Fact]
     public async Task Short_Refills_Stop_Before_Trailer_Across_Api_Switches()
     {

@@ -140,7 +140,7 @@ public partial class ReduceStream
                     buffer.Span[countIndex++] = nextByte;
                     windowsBuffer[windowIndex++] = nextByte;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowsBuffer.Length)
                     {
                         windowIndex = 0;
                     }
@@ -154,7 +154,7 @@ public partial class ReduceStream
                     buffer.Span[countIndex++] = RunLengthCode;
                     windowsBuffer[windowIndex++] = RunLengthCode;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowsBuffer.Length)
                     {
                         windowIndex = 0;
                     }
@@ -179,7 +179,7 @@ public partial class ReduceStream
                         + 1
                     );
 
-                distance &= WSIZE - 1;
+                distance &= windowsBuffer.Length - 1;
             }
 
             while (length != 0 && countIndex < count)
@@ -189,12 +189,12 @@ public partial class ReduceStream
                 windowsBuffer[windowIndex++] = nextByte;
                 outBytesCount++;
 
-                if (distance == WSIZE)
+                if (distance == windowsBuffer.Length)
                 {
                     distance = 0;
                 }
 
-                if (windowIndex == WSIZE)
+                if (windowIndex == windowsBuffer.Length)
                 {
                     windowIndex = 0;
                 }

@@ -49,7 +49,9 @@ public partial class ReduceStream : Stream
         length = 0;
         distance = 0;
 
-        windowsBuffer = new byte[WSIZE];
+        // ZIP Reduce encodes a distance minus one in eight low bits plus
+        // the factor's high bits. Keep the old fallback for non-ZIP callers.
+        windowsBuffer = new byte[factor is >= 1 and <= 4 ? 256 << factor : 0x4000];
 
         outByte = 0;
 
@@ -99,7 +101,6 @@ public partial class ReduceStream : Stream
     }
 
     private const int RunLengthCode = 144;
-    private const int WSIZE = 0x4000;
 
     private readonly uint[] mask_bits = new uint[]
     {
@@ -212,6 +213,7 @@ public partial class ReduceStream : Stream
 
     public override int Read(byte[] buffer, int offset, int count)
     {
+        var windowSize = windowsBuffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
         {
@@ -230,7 +232,7 @@ public partial class ReduceStream : Stream
                     buffer[offset + (countIndex++)] = nextByte;
                     windowsBuffer[windowIndex++] = nextByte;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowSize)
                     {
                         windowIndex = 0;
                     }
@@ -244,7 +246,7 @@ public partial class ReduceStream : Stream
                     buffer[offset + (countIndex++)] = RunLengthCode;
                     windowsBuffer[windowIndex++] = RunLengthCode;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowSize)
                     {
                         windowIndex = 0;
                     }
@@ -263,7 +265,7 @@ public partial class ReduceStream : Stream
                 int distanceHighByte = (lengthDistanceByte << factor) & distanceMask;
                 distance = windowIndex - (distanceHighByte + GetNextByte() + 1);
 
-                distance &= WSIZE - 1;
+                distance &= windowSize - 1;
             }
 
             while (length != 0 && countIndex < count)
@@ -273,12 +275,12 @@ public partial class ReduceStream : Stream
                 windowsBuffer[windowIndex++] = nextByte;
                 outBytesCount++;
 
-                if (distance == WSIZE)
+                if (distance == windowSize)
                 {
                     distance = 0;
                 }
 
-                if (windowIndex == WSIZE)
+                if (windowIndex == windowSize)
                 {
                     windowIndex = 0;
                 }

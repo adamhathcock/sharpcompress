@@ -9,7 +9,9 @@ namespace SharpCompress.Compressors.Explode;
 public partial class ExplodeStream : Stream
 {
     private const int INVALID_CODE = 99;
-    private const int WSIZE = 64 * 1024;
+
+    // Implode has 64 distance codes and at most seven uncoded low bits.
+    private const int WSIZE = 8 * 1024;
 
     private readonly long unCompressedSize;
     private readonly int compressedSize;
