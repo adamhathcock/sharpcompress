@@ -9,6 +9,46 @@ namespace SharpCompress.Test.Streams;
 
 public class DeflateWorkspaceTests
 {
+    [Fact]
+    public void Failed_Finish_And_Repeated_Disposal_Leave_Other_Encoders_Independent()
+    {
+        using var failedOutput = new MemoryStream();
+        var failed = new DeflateStream(
+            failedOutput,
+            CompressionMode.Compress,
+            CompressionLevel.Default,
+            true
+        );
+        var input = new byte[32768];
+        failed.Write(input, 0, 128);
+        failedOutput.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => failed.Dispose());
+
+        // The next encoder can now be using the first one's returned workspace.
+        using var output = new MemoryStream();
+        using (
+            var encoder = new DeflateStream(
+                output,
+                CompressionMode.Compress,
+                CompressionLevel.Default,
+                true
+            )
+        )
+        {
+            encoder.Write(input, 0, 128);
+            failed.Dispose();
+            var noise = new byte[65536];
+            new Random(31).NextBytes(noise);
+            Encode(noise, CompressionLevel.Default);
+            encoder.Write(input, 128, input.Length - 128);
+        }
+        output.Position = 0;
+        using var decoder = new Bcl.DeflateStream(output, Bcl.CompressionMode.Decompress);
+        using var decoded = new MemoryStream();
+        decoder.CopyTo(decoded);
+        Assert.Equal(input, decoded.ToArray());
+    }
+
     [Theory]
     [InlineData(CompressionLevel.BestSpeed)]
     [InlineData(CompressionLevel.Default)]
