@@ -1705,7 +1705,7 @@ internal sealed partial class DeflateManager
         head = ArrayPool<short>.Shared.Rent(hash_size);
         Array.Clear(window, 0, w_size * 2);
         Array.Clear(prev, 0, w_size);
-        Array.Clear(head, 0, hash_size);
+        // Reset initializes head in _InitializeLazyMatch before the first lookup.
 
         // for memLevel==8, this will be 16384, 16k
         lit_bufsize = 1 << (memLevel + 6);
