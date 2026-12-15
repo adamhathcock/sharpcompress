@@ -52,6 +52,10 @@ internal partial class Model
     private PpmContext _minimumContext;
     private byte _numberStatistics;
     private readonly PpmState[] _decodeStates = new PpmState[256];
+    // ReduceOrder can enter CreateSuccessors. Each stack reads only slots pushed
+    // by the current call, and all states point into this model's own arena.
+    private readonly PpmState[] _successorStates = new PpmState[MAXIMUM_ORDER];
+    private readonly PpmState[] _orderStates = new PpmState[MAXIMUM_ORDER];
 
     private static readonly ushort[] INITIAL_BINARY_ESCAPES =
     {
@@ -758,7 +762,7 @@ internal partial class Model
     private PpmContext CreateSuccessors(bool skip, PpmState state, PpmContext context)
     {
         var upBranch = _foundState.Successor;
-        var states = new PpmState[MAXIMUM_ORDER];
+        var states = _successorStates;
         uint stateIndex = 0;
         var symbol = _foundState.Symbol;
 
@@ -881,7 +885,7 @@ internal partial class Model
     private PpmContext ReduceOrder(PpmState state, PpmContext context)
     {
         PpmState currentState;
-        var states = new PpmState[MAXIMUM_ORDER];
+        var states = _orderStates;
         uint stateIndex = 0;
         var currentContext = context;
         PpmContext upBranch = _allocator._text;
