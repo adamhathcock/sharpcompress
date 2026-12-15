@@ -14,8 +14,6 @@ public class HwUnshrink
     private const ushort INC_CODE_SIZE = 1;
     private const ushort PARTIAL_CLEAR = 2;
 
-    private const int HASH_BITS = MAX_CODE_SIZE + 1; // For a load factor of 0.5.
-    private const int HASHTAB_SIZE = 1 << HASH_BITS;
     private const ushort UNKNOWN_LEN = ushort.MaxValue;
 
     private struct CodeTabEntry
@@ -298,7 +296,8 @@ public class HwUnshrink
         ArrayPool<byte>? pool
     )
     {
-        var codeTab = new CodeTabEntry[HASHTAB_SIZE];
+        // Decoding indexes directly by the 13-bit code; no hash collision space is needed.
+        var codeTab = new CodeTabEntry[MAX_CODE + 1];
         var queue = new CodeQueue();
         var stream = new BitStream(src, srcLen);
         int codeSize,
