@@ -54,8 +54,6 @@ public partial class ReduceStream : Stream
         windowsBuffer = new byte[factor is >= 1 and <= 4 ? 256 << factor : 0x4000];
 
         outByte = 0;
-
-        LoadBitLengthTable();
     }
 
     public static ReduceStream Create(Stream inStr, long compsize, long unCompSize, int factor)
@@ -102,7 +100,7 @@ public partial class ReduceStream : Stream
 
     private const int RunLengthCode = 144;
 
-    private readonly uint[] mask_bits = new uint[]
+    private static readonly uint[] mask_bits = new uint[]
     {
         0x0000,
         0x0001,
@@ -153,12 +151,12 @@ public partial class ReduceStream : Stream
         bitBufferCount -= nbits;
     }
 
-    private byte[] bitCountTable = [];
+    private static readonly byte[] bitCountTable = CreateBitCountTable();
 
-    private void LoadBitLengthTable()
+    private static byte[] CreateBitCountTable()
     {
         byte[] bitPos = { 0, 2, 4, 8, 16, 32, 64, 128, 255 };
-        bitCountTable = new byte[256];
+        var table = new byte[256];
 
         for (byte i = 1; i <= 8; i++)
         {
@@ -166,9 +164,10 @@ public partial class ReduceStream : Stream
             int vMax = bitPos[i];
             for (int j = vMin; j <= vMax; j++)
             {
-                bitCountTable[j] = i;
+                table[j] = i;
             }
         }
+        return table;
     }
 
     private byte[][] nextByteTable = [];
@@ -179,7 +178,7 @@ public partial class ReduceStream : Stream
         for (int x = 255; x >= 0; x--)
         {
             READBITS(6, out byte Slen);
-            nextByteTable[x] = new byte[Slen];
+            nextByteTable[x] = Slen == 0 ? Array.Empty<byte>() : new byte[Slen];
             for (int i = 0; i < Slen; i++)
             {
                 READBITS(8, out nextByteTable[x][i]);

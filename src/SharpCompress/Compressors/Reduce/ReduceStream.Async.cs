@@ -71,7 +71,7 @@ public partial class ReduceStream
         for (int x = 255; x >= 0; x--)
         {
             byte Slen = await READBITSAsync(6, cancellationToken).ConfigureAwait(false);
-            nextByteTable[x] = new byte[Slen];
+            nextByteTable[x] = Slen == 0 ? Array.Empty<byte>() : new byte[Slen];
             for (int i = 0; i < Slen; i++)
             {
                 nextByteTable[x][i] = await READBITSAsync(8, cancellationToken)
