@@ -10,6 +10,18 @@ namespace SharpCompress.Test.Tar;
 public class TarArchiveDuplicateTests
 {
     [Fact]
+    public void Tar_Failed_Add_Does_Not_Reserve_Normalized_Key()
+    {
+        using var archive = TarArchive.CreateArchive();
+        var source = new MemoryStream();
+        source.Dispose();
+        Assert.Throws<ArchiveException>(() => archive.AddEntry("dir/file", source, false));
+        var entry = archive.AddEntry("C:\\dir\\file", Stream.Null, false);
+        Assert.Equal("C:\\dir\\file", entry.Key);
+        Assert.Throws<ArchiveException>(() => archive.AddDirectoryEntry("DIR/file/"));
+    }
+
+    [Fact]
     public void Tar_AddEntry_RejectsDuplicateAfterFirstEntry()
     {
         using var archive = TarArchive.CreateArchive();

@@ -44,10 +44,10 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         LoadOriginalEntriesAsync().Where(x => !removedEntries.Contains(x));
 
     private async IAsyncEnumerable<TEntry> LoadOriginalEntriesAsync(
+        int index = 0,
         [EnumeratorCancellation] CancellationToken cancellationToken = default
     )
     {
-        var index = 0;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -106,9 +106,8 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     public async ValueTask RemoveEntryAsync(TEntry entry)
     {
-        if (!removedEntries.Contains(entry))
+        if (MarkRemoved(entry))
         {
-            removedEntries.Add(entry);
             await RebuildModifiedCollectionAsync().ConfigureAwait(false);
         }
     }
@@ -118,22 +117,24 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         CancellationToken cancellationToken
     )
     {
-        await foreach (
-            var entry in OldEntriesAsync.WithCancellation(cancellationToken).ConfigureAwait(false)
-        )
+        cancellationToken.ThrowIfCancellationRequested();
+        if (keyCounts?.ContainsKey(key) == true)
         {
-            if (entry.Key is { } path && KeysMatch(path, key))
-            {
-                return true;
-            }
+            return true;
         }
-        foreach (var entry in newEntries)
+        if (!originalEntriesLoaded || indexedOriginalCount < originalEntries.Count)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!removedEntries.Contains(entry) && entry.Key is { } path && KeysMatch(path, key))
+            await foreach (
+                var entry in LoadOriginalEntriesAsync(indexedOriginalCount, cancellationToken)
+                    .ConfigureAwait(false)
+            )
             {
-                return true;
+                if (IndexOriginal(entry, key))
+                {
+                    return true;
+                }
             }
+            cancellationToken.ThrowIfCancellationRequested();
         }
         return false;
     }
@@ -151,11 +152,13 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         {
             key = key.Substring(1);
         }
-        if (await DoesKeyMatchExistingAsync(key, cancellationToken).ConfigureAwait(false))
+        var normalized = NormalizeKey(key);
+        if (await DoesKeyMatchExistingAsync(normalized, cancellationToken).ConfigureAwait(false))
         {
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateEntry(key, source, size, modified, closeStream);
+        IndexKey(normalized);
         newEntries.Add(entry);
         await RebuildModifiedCollectionAsync().ConfigureAwait(false);
         return entry;
@@ -171,11 +174,13 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         {
             key = key.Substring(1);
         }
-        if (await DoesKeyMatchExistingAsync(key, cancellationToken).ConfigureAwait(false))
+        var normalized = NormalizeKey(key);
+        if (await DoesKeyMatchExistingAsync(normalized, cancellationToken).ConfigureAwait(false))
         {
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateDirectoryEntry(key, modified);
+        IndexKey(normalized);
         newEntries.Add(entry);
         await RebuildModifiedCollectionAsync().ConfigureAwait(false);
         return entry;
