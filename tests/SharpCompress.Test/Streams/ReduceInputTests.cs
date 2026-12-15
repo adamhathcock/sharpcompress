@@ -50,7 +50,7 @@ public class ReduceInputTests
         bytes[TableSize] = 12;
         bytes[^2] = 34;
         bytes[^1] = 56;
-        using var source = new ShortStream(bytes);
+        using var source = new ShortRefillStream(bytes);
         using var bounded = new ReadOnlySubStream(source, bytes.Length);
         using var decoder = await ReduceStream.CreateAsync(bounded, bytes.Length - 1, size, 1);
         Assert.Equal(12, decoder.ReadByte());
@@ -90,7 +90,7 @@ public class ReduceInputTests
     public async Task Cancellation_While_Refilling_Propagates()
     {
         using var cancellation = new CancellationTokenSource();
-        using var source = new ShortStream(new byte[TableSize + 5000]);
+        using var source = new ShortRefillStream(new byte[TableSize + 5000]);
         using var bounded = new ReadOnlySubStream(source, source.Length);
         using var decoder = await ReduceStream.CreateAsync(bounded, source.Length, 5000, 1);
         source.CancelOnRead = cancellation;
@@ -98,30 +98,5 @@ public class ReduceInputTests
             await decoder.ReadAsync(new byte[5000], 0, 5000, cancellation.Token)
         );
         Assert.True(cancellation.IsCancellationRequested);
-    }
-
-    private sealed class ShortStream(byte[] data) : MemoryStream(data)
-    {
-        public int Calls { get; private set; }
-        public CancellationTokenSource? CancelOnRead { get; set; }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            Calls++;
-            return base.Read(buffer, offset, Math.Min(89, count));
-        }
-
-        public override async Task<int> ReadAsync(
-            byte[] buffer,
-            int offset,
-            int count,
-            CancellationToken cancellationToken
-        )
-        {
-            await Task.Yield();
-            CancelOnRead?.Cancel();
-            cancellationToken.ThrowIfCancellationRequested();
-            return Read(buffer, offset, count);
-        }
     }
 }

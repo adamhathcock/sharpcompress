@@ -11,8 +11,6 @@ namespace SharpCompress.Compressors.Explode;
 
 public partial class ExplodeStream
 {
-    private byte[]? singleByte;
-
     internal static async ValueTask<ExplodeStream> CreateAsync(
         Stream inStr,
         long compressedSize,
@@ -59,15 +57,33 @@ public partial class ExplodeStream
 
     private async ValueTask<int> ReadSingleByteAsync(CancellationToken cancellationToken)
     {
-        var buffer = singleByte ??= new byte[1];
-        int bytesRead = await inStream
-            .ReadAsync(buffer, 0, 1, cancellationToken)
-            .ConfigureAwait(false);
-        if (bytesRead == 0)
+        if (
+            inputIndex == inputLength
+            && !await RefillAsync(cancellationToken).ConfigureAwait(false)
+        )
         {
             return -1;
         }
-        return buffer[0];
+        return input[inputIndex++];
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<bool> RefillAsync(CancellationToken cancellationToken)
+    {
+        if (remainingInput == 0)
+        {
+            return false;
+        }
+        var count = remainingInput < 0 ? 1 : (int)Math.Min(input.Length, remainingInput);
+        inputLength = await inStream
+            .ReadAsync(input, 0, count, cancellationToken)
+            .ConfigureAwait(false);
+        inputIndex = 0;
+        if (remainingInput > 0)
+        {
+            remainingInput -= inputLength;
+        }
+        return inputLength != 0;
     }
 
     private async ValueTask<int> explode_SetTables_async(CancellationToken cancellationToken)
@@ -212,7 +228,10 @@ public partial class ExplodeStream
     {
         while (bitBufferCount < (numberOfBits))
         {
-            int byteRead = await ReadSingleByteAsync(cancellationToken).ConfigureAwait(false);
+            int byteRead =
+                inputIndex < inputLength
+                    ? input[inputIndex++]
+                    : await ReadSingleByteAsync(cancellationToken).ConfigureAwait(false);
             bitBuffer |= (uint)byteRead << bitBufferCount;
             bitBufferCount += 8;
         }
@@ -266,6 +285,7 @@ public partial class ExplodeStream
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var count = buffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
