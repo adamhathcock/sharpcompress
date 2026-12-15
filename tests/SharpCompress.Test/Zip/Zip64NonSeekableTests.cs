@@ -278,8 +278,8 @@ public class Zip64NonSeekableTests
             Compressed = size,
             Decompressed = size + 1,
         };
-        var descriptor = entry.CreateDataDescriptor();
-        Assert.Equal(24, descriptor.Length);
+        var descriptor = new byte[24];
+        Assert.Equal(24, entry.FillDataDescriptor(descriptor));
         Assert.Equal(0x08074b50u, ReadUInt32(descriptor, 0));
         Assert.Equal(entry.Crc, ReadUInt32(descriptor, 4));
         Assert.Equal(size, ReadUInt64(descriptor, 8));
@@ -301,7 +301,7 @@ public class Zip64NonSeekableTests
         Assert.Equal(size, ReadUInt64(directory, extra + 20));
 
         entry.UsesZip64 = false;
-        Assert.Throws<NotSupportedException>(() => entry.CreateDataDescriptor());
+        Assert.Throws<NotSupportedException>(() => entry.FillDataDescriptor(descriptor));
     }
 
     [Theory]

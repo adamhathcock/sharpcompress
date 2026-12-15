@@ -17,6 +17,7 @@ public partial class ZipWriter : AbstractWriter
     private readonly List<ZipCentralDirectoryEntry> entries = new();
     private readonly string zipComment;
     private long streamPosition;
+    private byte[]? patchBuffer;
     private PpmdProperties? ppmdProps;
     private readonly bool isZip64;
     private readonly string? password;
@@ -232,7 +233,7 @@ public partial class ZipWriter : AbstractWriter
             if (patchSizes)
             {
                 // Seekable entries fill the reserved extra field when their data is complete.
-                entry.Zip64HeaderOffset = (ushort)(
+                entry.Zip64HeaderOffset = (uint)(
                     6 + 2 + 2 + 4 + 12 + 2 + 2 + encodedFilename.Length
                 );
             }
@@ -248,13 +249,16 @@ public partial class ZipWriter : AbstractWriter
 
     private static void WriteFooter(Stream stream, uint crc, uint compressed, uint uncompressed)
     {
-        Span<byte> intBuf = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32LittleEndian(intBuf, crc);
-        stream.Write(intBuf);
-        BinaryPrimitives.WriteUInt32LittleEndian(intBuf, compressed);
-        stream.Write(intBuf);
-        BinaryPrimitives.WriteUInt32LittleEndian(intBuf, uncompressed);
-        stream.Write(intBuf);
+        Span<byte> footer = stackalloc byte[12];
+        FillFooter(footer, crc, compressed, uncompressed);
+        stream.Write(footer);
+    }
+
+    private static void FillFooter(Span<byte> footer, uint crc, uint compressed, uint uncompressed)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(footer, crc);
+        BinaryPrimitives.WriteUInt32LittleEndian(footer.Slice(4), compressed);
+        BinaryPrimitives.WriteUInt32LittleEndian(footer.Slice(8), uncompressed);
     }
 
     private void WriteEndRecord(ulong size) => WriteEndRecord(OutputStream.NotNull(), size);

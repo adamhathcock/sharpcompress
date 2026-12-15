@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -365,16 +364,9 @@ public partial class ZipWriter
                         originalStream.Position = (long)(
                             entry.HeaderOffset + entry.Zip64HeaderOffset
                         );
-                        Span<byte> intBuf = stackalloc byte[8];
-                        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, 0x0001);
-                        originalStream.Write(intBuf.Slice(0, 2));
-                        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, 8 + 8);
-                        originalStream.Write(intBuf.Slice(0, 2));
-
-                        BinaryPrimitives.WriteUInt64LittleEndian(intBuf, entry.Decompressed);
-                        originalStream.Write(intBuf);
-                        BinaryPrimitives.WriteUInt64LittleEndian(intBuf, entry.Compressed);
-                        originalStream.Write(intBuf);
+                        Span<byte> patch = stackalloc byte[20];
+                        entry.FillZip64Patch(patch);
+                        originalStream.Write(patch);
                     }
 
                     originalStream.Position = writer.streamPosition + (long)entry.Compressed;
@@ -382,9 +374,10 @@ public partial class ZipWriter
                 }
                 else
                 {
-                    var descriptor = entry.CreateDataDescriptor();
-                    originalStream.Write(descriptor, 0, descriptor.Length);
-                    writer.streamPosition += (long)entry.Compressed + descriptor.Length;
+                    Span<byte> descriptor = stackalloc byte[24];
+                    var length = entry.FillDataDescriptor(descriptor);
+                    originalStream.Write(descriptor.Slice(0, length));
+                    writer.streamPosition += (long)entry.Compressed + length;
                 }
                 writer.entries.Add(entry);
             }
@@ -576,26 +569,22 @@ public partial class ZipWriter
             var compressedvalue = zip64 ? uint.MaxValue : (uint)countingCount;
             var decompressedvalue = zip64 ? uint.MaxValue : (uint)entry.Decompressed;
 
+            // Entries finish sequentially; each write completes before the next fill.
+            var patch = writer.patchBuffer ??= new byte[24];
             if (!entry.UsesDataDescriptor)
             {
                 if (countingCount == 0 && entry.Decompressed == 0)
                 {
                     // set compression to STORED for zero byte files
                     originalStream.Position = (long)(entry.HeaderOffset + 8);
-                    await originalStream
-                        .WriteAsync(new byte[] { 0, 0 }, 0, 2)
-                        .ConfigureAwait(false);
+                    patch[0] = patch[1] = 0;
+                    await originalStream.WriteAsync(patch, 0, 2).ConfigureAwait(false);
                 }
 
                 originalStream.Position = (long)(entry.HeaderOffset + 14);
 
-                await WriteFooterAsync(
-                        originalStream,
-                        entry.Crc,
-                        compressedvalue,
-                        decompressedvalue
-                    )
-                    .ConfigureAwait(false);
+                FillFooter(patch, entry.Crc, compressedvalue, decompressedvalue);
+                await originalStream.WriteAsync(patch, 0, 12).ConfigureAwait(false);
 
                 if (zip64 && entry.Zip64HeaderOffset == 0)
                 {
@@ -607,16 +596,8 @@ public partial class ZipWriter
                 if (entry.Zip64HeaderOffset != 0)
                 {
                     originalStream.Position = (long)(entry.HeaderOffset + entry.Zip64HeaderOffset);
-                    var intBuf = new byte[8];
-                    BinaryPrimitives.WriteUInt16LittleEndian(intBuf, 0x0001);
-                    await originalStream.WriteAsync(intBuf, 0, 2).ConfigureAwait(false);
-                    BinaryPrimitives.WriteUInt16LittleEndian(intBuf, 8 + 8);
-                    await originalStream.WriteAsync(intBuf, 0, 2).ConfigureAwait(false);
-
-                    BinaryPrimitives.WriteUInt64LittleEndian(intBuf, entry.Decompressed);
-                    await originalStream.WriteAsync(intBuf, 0, 8).ConfigureAwait(false);
-                    BinaryPrimitives.WriteUInt64LittleEndian(intBuf, entry.Compressed);
-                    await originalStream.WriteAsync(intBuf, 0, 8).ConfigureAwait(false);
+                    entry.FillZip64Patch(patch);
+                    await originalStream.WriteAsync(patch, 0, 20).ConfigureAwait(false);
                 }
 
                 originalStream.Position = writer.streamPosition + (long)entry.Compressed;
@@ -624,31 +605,15 @@ public partial class ZipWriter
             }
             else
             {
-                var descriptor = entry.CreateDataDescriptor();
-                await originalStream
-                    .WriteAsync(descriptor, 0, descriptor.Length)
-                    .ConfigureAwait(false);
-                writer.streamPosition += (long)entry.Compressed + descriptor.Length;
+                var length = entry.FillDataDescriptor(patch);
+                await originalStream.WriteAsync(patch, 0, length).ConfigureAwait(false);
+                writer.streamPosition += (long)entry.Compressed + length;
             }
             writer.entries.Add(entry);
 #if !NET48 && !NETSTANDARD2_0
             // base.DisposeAsync() is a no-op since isDisposed is already set
             await base.DisposeAsync().ConfigureAwait(false);
 #endif
-        }
-
-        private static async ValueTask WriteFooterAsync(
-            Stream stream,
-            uint crc,
-            uint compressed,
-            uint uncompressed
-        )
-        {
-            var buf = new byte[12];
-            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(0), crc);
-            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(4), compressed);
-            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8), uncompressed);
-            await stream.WriteAsync(buf, 0, buf.Length).ConfigureAwait(false);
         }
     }
 }

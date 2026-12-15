@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +14,33 @@ namespace SharpCompress.Test.Zip;
 public class ZipWriterBatchTests
 {
     private static readonly DateTime Modified = new(2024, 1, 1);
+
+    [Fact]
+    public async Task Zip64_Patch_Follows_The_Entire_Maximum_Length_Name()
+    {
+        var name = new string('n', ushort.MaxValue);
+        using var output = new MemoryStream();
+        using var payload = new MemoryStream(new byte[] { 1, 2, 3 });
+        await using (
+            var writer = new ZipWriter(
+                output,
+                new ZipWriterOptions(CompressionType.None)
+                {
+                    UseZip64 = true,
+                    LeaveStreamOpen = true,
+                }
+            )
+        )
+        {
+            await writer.WriteAsync(name, payload, Modified);
+        }
+        var bytes = output.ToArray();
+        var extra = 30 + name.Length;
+        Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(extra)));
+        Assert.Equal(3UL, BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(extra + 4)));
+        Assert.Equal(3UL, BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(extra + 12)));
+        Assert.Equal(name, System.Text.Encoding.ASCII.GetString(bytes, 30, name.Length));
+    }
 
     [Theory]
     [InlineData(false)]
