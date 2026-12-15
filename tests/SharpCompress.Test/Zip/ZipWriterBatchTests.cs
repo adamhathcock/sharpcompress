@@ -1,0 +1,124 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using SharpCompress.Common;
+using SharpCompress.Test.Mocks;
+using SharpCompress.Writers.Zip;
+using Xunit;
+using Bcl = System.IO.Compression;
+
+namespace SharpCompress.Test.Zip;
+
+public class ZipWriterBatchTests
+{
+    private static readonly DateTime Modified = new(2024, 1, 1);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Async_Batches_Match_Sync_Headers_And_Directory(bool forwardOnly)
+    {
+        using var expected = new MemoryStream();
+        using var actual = new MemoryStream();
+        using var syncOutput = forwardOnly ? new ForwardOnlyStream(expected) : (Stream)expected;
+        using var asyncOutput = new BatchOutput(
+            forwardOnly ? new ForwardOnlyStream(actual) : actual
+        );
+        var settings = new ZipWriterOptions(CompressionType.None)
+        {
+            UseZip64 = true,
+            LeaveStreamOpen = true,
+        };
+        using (var sync = new ZipWriter(syncOutput, settings))
+        await using (var writer = new ZipWriter(asyncOutput, settings))
+        {
+            for (var i = 0; i < 512; i++)
+            {
+                var name = i == 100 ? new string('x', 8192) : $"file-{i}";
+                var options = new ZipWriterEntryOptions
+                {
+                    ModificationDateTime = Modified,
+                    EntryComment = new string('c', i == 200 ? 60000 : 128),
+                };
+                using var payload = new MemoryStream(new byte[] { (byte)i });
+                sync.Write(name, payload, options);
+                payload.Position = 0;
+                await writer.WriteAsync(name, payload, options);
+            }
+            asyncOutput.Finalizing = true;
+        }
+        Assert.True(asyncOutput.Writes > 1);
+        Assert.Equal(expected.ToArray(), actual.ToArray());
+        actual.Position = 0;
+        using var archive = new Bcl.ZipArchive(actual, Bcl.ZipArchiveMode.Read);
+        Assert.Equal(512, archive.Entries.Count);
+        using var last = archive.Entries[511].Open();
+        Assert.Equal(255, last.ReadByte());
+        Assert.Equal(-1, last.ReadByte());
+    }
+
+    [Fact]
+    public async Task Failed_Directory_Batch_Is_Not_Retried_On_Dispose()
+    {
+        using var bytes = new MemoryStream();
+        using var output = new BatchOutput(bytes) { FailOnSecondWrite = true };
+        var writer = new ZipWriter(
+            output,
+            new ZipWriterOptions(CompressionType.None) { LeaveStreamOpen = true }
+        );
+        for (var i = 0; i < 8; i++)
+        {
+            await writer.WriteDirectoryAsync(new string('x', 10000) + i, Modified);
+        }
+        output.Finalizing = true;
+        await Assert.ThrowsAsync<IOException>(async () => await writer.DisposeAsync());
+        var length = bytes.Length;
+        await writer.DisposeAsync();
+        Assert.Equal(length, bytes.Length);
+        Assert.Equal(2, output.Writes);
+        Assert.True(bytes.CanWrite);
+    }
+
+    private sealed class BatchOutput(Stream destination)
+        : AsyncOnlyStream(destination, disposeStream: false)
+    {
+        public bool Finalizing { get; set; }
+        public bool FailOnSecondWrite { get; set; }
+        public int Writes { get; private set; }
+
+        private async Task BeforeWrite()
+        {
+            if (Finalizing)
+            {
+                await Task.Yield();
+                if (++Writes == 2 && FailOnSecondWrite)
+                {
+                    throw new IOException("injected write failure");
+                }
+            }
+        }
+
+        public override async Task WriteAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            await BeforeWrite();
+            await base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+
+#if !LEGACY_DOTNET
+        public override async ValueTask WriteAsync(
+            ReadOnlyMemory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await BeforeWrite();
+            await base.WriteAsync(buffer, cancellationToken);
+        }
+#endif
+    }
+}

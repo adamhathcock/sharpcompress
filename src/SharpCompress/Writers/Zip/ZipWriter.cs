@@ -67,10 +67,17 @@ public partial class ZipWriter : AbstractWriter
 
     private PpmdProperties PpmdProperties => ppmdProps ??= new PpmdProperties();
 
+    private void ReleaseHeaderBuffer()
+    {
+        headerBuffer?.Dispose();
+        headerBuffer = null;
+    }
+
     protected override void Dispose(bool isDisposing)
     {
         if (isDisposing && !_isDisposed)
         {
+            ReleaseHeaderBuffer();
             ulong size = 0;
             foreach (var entry in entries)
             {
