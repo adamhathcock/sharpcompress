@@ -15,6 +15,12 @@ public class Program
 {
     public static async Task Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--ppmd-lifetime")
+        {
+            Benchmarks.PpmdI1Lifetime.Run();
+            return;
+        }
+
         // Check if profiling mode is requested
         if (args.Length > 0 && args[0].Equals("--profile", StringComparison.OrdinalIgnoreCase))
         {
