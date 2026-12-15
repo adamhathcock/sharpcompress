@@ -1,7 +1,8 @@
 # SharpCompress allocation and throughput roadmap
 
-**Next: step 5, Deflate64 dynamic Huffman tables.** See the measurements for
-[steps 0–2](allocation-results.md) and [steps 3–4](allocation-results-3-4.md).
+**Next: step 6, PPMd I1 workspace lifetime.** See the measurements for
+[steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md)
+and [step 5](allocation-results-5.md).
 The original observations below are historical baselines. The roadmap follows
 [Ben Bowen's TinyFFR article](https://benbowen.blog/post/advanced-csharp-used-to-make-tinyffr)
 and builds on the [previous performance work](performance-plan.md). Targets below
@@ -112,7 +113,7 @@ Two controls separate these costs:
 - [x] 4a — Decode names, comments and transient ZIP extras from bounded scratch.
 - [x] 4b — Reuse local header storage and batch async central directory writes.
 - [x] 4c — Combine ZIP64 patches and reuse footer and descriptor storage.
-- [ ] 5 — Reuse Deflate64 Huffman construction state as dynamic block count grows.
+- [x] 5 — Reuse Deflate64 Huffman construction state as dynamic block count grows.
 - [ ] 6 — Reduce PPMd I1 large-object churn within a strict retention budget.
 - [ ] 7 — Reduce seeks, copies or repeated probes where justified by traces.
 
