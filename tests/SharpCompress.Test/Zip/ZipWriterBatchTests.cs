@@ -120,6 +120,7 @@ public class ZipWriterBatchTests
             asyncOutput.Finalizing = true;
         }
         Assert.True(asyncOutput.Writes > 1);
+        Assert.InRange(asyncOutput.LargestWrite, 1, 64 * 1024);
         Assert.Equal(expected.ToArray(), actual.ToArray());
 #if !LEGACY_DOTNET
         actual.Position = 0;
@@ -159,11 +160,13 @@ public class ZipWriterBatchTests
         public bool Finalizing { get; set; }
         public bool FailOnSecondWrite { get; set; }
         public int Writes { get; private set; }
+        public int LargestWrite { get; private set; }
 
-        private async Task BeforeWrite()
+        private async Task BeforeWrite(int length)
         {
             if (Finalizing)
             {
+                LargestWrite = Math.Max(LargestWrite, length);
                 await Task.Yield();
                 if (++Writes == 2 && FailOnSecondWrite)
                 {
@@ -179,7 +182,7 @@ public class ZipWriterBatchTests
             CancellationToken cancellationToken
         )
         {
-            await BeforeWrite();
+            await BeforeWrite(count);
             await base.WriteAsync(buffer, offset, count, cancellationToken);
         }
 
@@ -189,7 +192,7 @@ public class ZipWriterBatchTests
             CancellationToken cancellationToken = default
         )
         {
-            await BeforeWrite();
+            await BeforeWrite(buffer.Length);
             await base.WriteAsync(buffer, cancellationToken);
         }
 #endif

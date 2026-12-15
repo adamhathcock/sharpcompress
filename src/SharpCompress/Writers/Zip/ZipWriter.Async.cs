@@ -13,7 +13,11 @@ namespace SharpCompress.Writers.Zip;
 public partial class ZipWriter
 {
     private const int HeaderBlockSize = 4096;
-    private const int DirectoryBatchSize = 32 * 1024;
+    private const int DirectoryBlockSize = 64 * 1024;
+
+    // Leave room for a typical last record so crossing the threshold doesn't
+    // force a second rental and a tiny trailing write for almost every batch.
+    private const int DirectoryBatchSize = DirectoryBlockSize - 1024;
     private PooledMemoryStream? headerBuffer;
 
     /// <summary>
@@ -34,7 +38,7 @@ public partial class ZipWriter
         {
             // Only stage one batch plus the record that crosses the threshold.
             // The ZIP64 locator and end record still need the full directory size.
-            using var batch = new PooledMemoryStream(0, DirectoryBatchSize);
+            using var batch = new PooledMemoryStream(0, DirectoryBlockSize);
             ulong size = 0;
             foreach (var entry in entries)
             {
