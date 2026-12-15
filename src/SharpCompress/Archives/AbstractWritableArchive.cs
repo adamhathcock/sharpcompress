@@ -132,14 +132,26 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             // switch. Each loader scans at most once; only the first entry object
             // seen at each index is exposed to callers and removal checks.
             originalEntriesSource ??= base.Entries.GetEnumerator();
-            while (originalEntriesSource.MoveNext())
+            try
             {
-                if (originalEntriesRead++ < originalEntries.Count)
+                while (originalEntriesSource.MoveNext())
                 {
-                    continue;
+                    if (originalEntriesRead++ < originalEntries.Count)
+                    {
+                        continue;
+                    }
+                    originalEntries.Add(originalEntriesSource.Current);
+                    break;
                 }
-                originalEntries.Add(originalEntriesSource.Current);
-                break;
+            }
+            catch
+            {
+                // A faulted iterator can report EOF on its next MoveNext. Restart
+                // the parser on retry, skipping the already cached identities.
+                originalEntriesSource.Dispose();
+                originalEntriesSource = LoadEntries(Volumes).GetEnumerator();
+                originalEntriesRead = 0;
+                throw;
             }
             if (index == originalEntries.Count)
             {

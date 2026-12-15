@@ -66,15 +66,26 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             originalEntriesAsyncSource ??= base.EntriesAsync.GetAsyncEnumerator(
                 CancellationToken.None
             );
-            while (await originalEntriesAsyncSource.MoveNextAsync().ConfigureAwait(false))
+            try
             {
-                if (originalEntriesAsyncRead++ < originalEntries.Count)
+                while (await originalEntriesAsyncSource.MoveNextAsync().ConfigureAwait(false))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    continue;
+                    if (originalEntriesAsyncRead++ < originalEntries.Count)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        continue;
+                    }
+                    originalEntries.Add(originalEntriesAsyncSource.Current);
+                    break;
                 }
-                originalEntries.Add(originalEntriesAsyncSource.Current);
-                break;
+            }
+            catch
+            {
+                await originalEntriesAsyncSource.DisposeAsync().ConfigureAwait(false);
+                originalEntriesAsyncSource = LoadEntriesAsync(VolumesAsync)
+                    .GetAsyncEnumerator(CancellationToken.None);
+                originalEntriesAsyncRead = 0;
+                throw;
             }
             if (index == originalEntries.Count)
             {

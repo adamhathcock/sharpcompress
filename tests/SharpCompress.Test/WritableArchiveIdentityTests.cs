@@ -17,6 +17,48 @@ namespace SharpCompress.Test;
 
 public class WritableArchiveIdentityTests
 {
+    [Theory]
+    [InlineData(ArchiveType.Zip, false)]
+    [InlineData(ArchiveType.Zip, true)]
+    [InlineData(ArchiveType.Tar, false)]
+    [InlineData(ArchiveType.Tar, true)]
+    public async Task Failed_Duplicate_Scan_Retries_Without_Losing_The_Tail(
+        ArchiveType type,
+        bool useAsync
+    )
+    {
+        using var data = CreateArchive(type, "first", "second", "last");
+        using var input = new CountingReadStream(data);
+        using var archive = (IWritableArchive)
+            ArchiveFactory.OpenArchive(input, ReaderOptions.ForExternalStream);
+        var asyncArchive = (IWritableAsyncArchive)archive;
+        var first = useAsync
+            ? await asyncArchive.EntriesAsync.FirstAsync()
+            : archive.Entries.First();
+        input.AfterRead = () => throw new IOException("transient read failure");
+        var error =
+            type == ArchiveType.Tar ? typeof(IncompleteArchiveException) : typeof(IOException);
+        if (useAsync)
+        {
+            await Assert.ThrowsAsync(error, async () =>
+                await asyncArchive.AddDirectoryEntryAsync("last")
+            );
+            input.AfterRead = null;
+            await Assert.ThrowsAsync<ArchiveException>(async () =>
+                await asyncArchive.AddDirectoryEntryAsync("last")
+            );
+        }
+        else
+        {
+            Assert.Throws(error, () => archive.AddDirectoryEntry("last"));
+            input.AfterRead = null;
+            Assert.Throws<ArchiveException>(() => archive.AddDirectoryEntry("last"));
+        }
+        archive.RemoveEntry(first);
+        archive.AddDirectoryEntry("first");
+        Assert.Equal(new[] { "second", "last", "first" }, archive.Entries.Select(e => e.Key));
+    }
+
     [Fact]
     public async Task Appends_Keep_The_Live_Collection_Across_Deferred_Rebuilds()
     {
