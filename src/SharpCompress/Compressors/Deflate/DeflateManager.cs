@@ -342,7 +342,7 @@ internal sealed partial class DeflateManager
     private CompressionLevel compressionLevel; // compression level (1..9)
     private CompressionStrategy compressionStrategy; // favor or force Huffman coding
 
-    private readonly short[] dyn_ltree; // literal and length tree
+    private short[] dyn_ltree; // literal and length tree
     private readonly short[] dyn_dtree; // distance tree
     private readonly short[] bl_tree; // Huffman tree for bit lengths
 
@@ -354,7 +354,7 @@ internal sealed partial class DeflateManager
     private readonly short[] bl_count = new short[InternalConstants.MAX_BITS + 1];
 
     // heap used to build the Huffman trees
-    private readonly int[] heap = new int[(2 * InternalConstants.L_CODES) + 1];
+    private int[] heap;
 
     private int heap_len; // number of elements in the heap
     private int heap_max; // element of largest frequency
@@ -363,7 +363,7 @@ internal sealed partial class DeflateManager
     // The same heap array is used to build all trees.
 
     // Depth of each subtree used as tie breaker for trees of equal frequency
-    private readonly sbyte[] depth = new sbyte[(2 * InternalConstants.L_CODES) + 1];
+    private sbyte[] depth;
 
     private int _lengthOffset; // index for literals or lengths
 
@@ -409,7 +409,6 @@ internal sealed partial class DeflateManager
 
     internal DeflateManager()
     {
-        dyn_ltree = new short[HEAP_SIZE * 2];
         dyn_dtree = new short[((2 * InternalConstants.D_CODES) + 1) * 2]; // distance tree
         bl_tree = new short[((2 * InternalConstants.BL_CODES) + 1) * 2]; // Huffman tree for bit lengths
     }
@@ -1700,22 +1699,39 @@ internal sealed partial class DeflateManager
         hash_mask = hash_size - 1;
         hash_shift = ((hash_bits + MIN_MATCH - 1) / MIN_MATCH);
 
-        window = ArrayPool<byte>.Shared.Rent(w_size * 2);
-        prev = ArrayPool<short>.Shared.Rent(w_size);
-        head = ArrayPool<short>.Shared.Rent(hash_size);
-        Array.Clear(window, 0, w_size * 2);
-        Array.Clear(prev, 0, w_size);
-        // Reset initializes head in _InitializeLazyMatch before the first lookup.
-
         // for memLevel==8, this will be 16384, 16k
         lit_bufsize = 1 << (memLevel + 6);
 
-        // Use a single array as the buffer for data pending compression,
-        // the output distance codes, and the output length codes (aka tree).
-        // orig comment: This works just fine since the average
-        // output size for (length,distance) codes is <= 24 bits.
-        pending = ArrayPool<byte>.Shared.Rent(lit_bufsize * 4);
-        Array.Clear(pending, 0, lit_bufsize * 4);
+        try
+        {
+            window = RentCleared<byte>(w_size * 2);
+            prev = RentCleared<short>(w_size);
+            // Reset initializes head in _InitializeLazyMatch before the first lookup.
+            head = ArrayPool<short>.Shared.Rent(hash_size);
+            pending = RentCleared<byte>(lit_bufsize * 4);
+            // Include internal nodes and the sentinel, not the pool's bucket padding.
+            dyn_ltree = RentCleared<short>(HEAP_SIZE * 2);
+            heap = RentCleared<int>(HEAP_SIZE);
+            depth = RentCleared<sbyte>(HEAP_SIZE);
+            InitializeStream(level, strategy);
+        }
+        catch
+        {
+            ReturnBuffers();
+            throw;
+        }
+        return ZlibConstants.Z_OK;
+    }
+
+    private static T[] RentCleared<T>(int length)
+    {
+        var buffer = ArrayPool<T>.Shared.Rent(length);
+        Array.Clear(buffer, 0, length);
+        return buffer;
+    }
+
+    private void InitializeStream(CompressionLevel level, CompressionStrategy strategy)
+    {
         _distanceOffset = lit_bufsize;
         _lengthOffset = (1 + 2) * lit_bufsize;
 
@@ -1728,7 +1744,6 @@ internal sealed partial class DeflateManager
         compressionStrategy = strategy;
 
         Reset();
-        return ZlibConstants.Z_OK;
     }
 
     internal void Reset()
@@ -1774,6 +1789,22 @@ internal sealed partial class DeflateManager
 
     private void ReturnBuffers()
     {
+        treeLiterals.dyn_tree = null;
+        if (depth is not null)
+        {
+            ArrayPool<sbyte>.Shared.Return(depth, clearArray: true);
+            depth = null;
+        }
+        if (heap is not null)
+        {
+            ArrayPool<int>.Shared.Return(heap, clearArray: true);
+            heap = null;
+        }
+        if (dyn_ltree is not null)
+        {
+            ArrayPool<short>.Shared.Return(dyn_ltree, clearArray: true);
+            dyn_ltree = null;
+        }
         if (pending is not null)
         {
             ArrayPool<byte>.Shared.Return(pending, clearArray: true);
