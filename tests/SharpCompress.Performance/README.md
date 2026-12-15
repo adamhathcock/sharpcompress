@@ -2,6 +2,9 @@
 
 This project contains performance benchmarks for SharpCompress using [BenchmarkDotNet](https://benchmarkdotnet.org/).
 
+See the [allocation and throughput roadmap](allocation-roadmap.md) for baseline
+probes, prioritized experiments, and how to evaluate memory and speed together.
+
 ## Overview
 
 The benchmarks test all major archive formats supported by SharpCompress:
