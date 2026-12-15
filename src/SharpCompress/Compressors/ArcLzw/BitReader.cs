@@ -1,4 +1,5 @@
 using System;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.ArcLzw;
 
@@ -6,9 +7,11 @@ public partial class ArcLzwStream
 {
     public class BitReader
     {
-        private readonly byte[] data;
-        private int bitPosition;
+        private readonly byte[]? data;
+        private readonly PooledMemoryStream? stream;
         private int bytePosition;
+        private int bits;
+        private int available;
 
         public BitReader(byte[] inputData)
             : this(inputData, 0) { }
@@ -18,6 +21,8 @@ public partial class ArcLzwStream
             data = inputData;
             bytePosition = offset;
         }
+
+        internal BitReader(PooledMemoryStream input) => stream = input;
 
         public int? ReadBits(int bitCount)
         {
@@ -29,38 +34,24 @@ public partial class ArcLzwStream
                 );
             }
 
-            if (bytePosition >= data.Length)
+            while (available < bitCount)
             {
-                return null;
-            }
-
-            int result = 0;
-            int bitsRead = 0;
-
-            while (bitsRead < bitCount)
-            {
-                if (bytePosition >= data.Length)
+                var next =
+                    stream is not null ? stream.ReadByte()
+                    : bytePosition < data!.Length ? data[bytePosition++]
+                    : -1;
+                if (next < 0)
                 {
+                    available = bits = 0;
                     return null;
                 }
-
-                int bitsAvailable = 8 - bitPosition;
-                int bitsToRead = Math.Min(bitCount - bitsRead, bitsAvailable);
-
-                int mask = (1 << bitsToRead) - 1;
-                result |= ((data[bytePosition] >> bitPosition) & mask) << bitsRead;
-
-                bitPosition += bitsToRead;
-                bitsRead += bitsToRead;
-
-                if (bitPosition >= 8)
-                {
-                    bitPosition = 0;
-                    bytePosition++;
-                }
+                bits |= next << available;
+                available += 8;
             }
-
-            return (ushort)result;
+            var result = bits & ((1 << bitCount) - 1);
+            bits >>= bitCount;
+            available -= bitCount;
+            return result;
         }
     }
 }

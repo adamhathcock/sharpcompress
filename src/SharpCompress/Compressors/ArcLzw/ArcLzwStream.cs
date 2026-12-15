@@ -2,37 +2,26 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using SharpCompress.Common;
-using SharpCompress.Compressors.RLE90;
 using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.ArcLzw;
 
 public partial class ArcLzwStream : Stream
 {
-    private Stream _stream;
-    private bool _processed;
-    private bool _useCrunched;
-    private int _compressedSize;
-    private byte[]? _decoded;
-    private int _decodedPosition;
+    private readonly Stream _stream;
+    private readonly bool _useCrunched;
+    private readonly int _compressedSize;
+    private PooledMemoryStream? _input;
+    private Decoder? _decoder;
+    private bool _finished;
+    private int _remaining;
+    private byte _last;
 
-    private const int BITS = 12;
     private const int CRUNCH_BITS = 12;
     private const int SQUASH_BITS = 13;
     private const int INIT_BITS = 9;
     private const ushort FIRST = 257;
     private const ushort CLEAR = 256;
-
-    private ushort oldcode;
-    private byte finchar;
-    private int n_bits;
-    private ushort maxcode;
-    private ushort[] prefix = new ushort[8191];
-    private byte[] suffix = new byte[8191];
-    private bool clearFlag;
-    private Stack<byte> stack = new Stack<byte>();
-    private ushort freeEnt;
-    private ushort maxcodemax;
 
     public ArcLzwStream(Stream stream, int compressedSize, bool useCrunched = true)
     {
@@ -43,130 +32,170 @@ public partial class ArcLzwStream : Stream
         _stream = stream;
         _useCrunched = useCrunched;
         _compressedSize = compressedSize;
-
-        oldcode = 0;
-        finchar = 0;
-        n_bits = 0;
-        maxcode = 0;
-        clearFlag = false;
-        freeEnt = FIRST;
-        maxcodemax = 0;
     }
 
-    private ushort? GetCode(BitReader reader)
-    {
-        if (clearFlag || freeEnt > maxcode)
-        {
-            if (freeEnt > maxcode)
-            {
-                n_bits++;
-                maxcode = (n_bits == BITS) ? maxcodemax : (ushort)((1 << n_bits) - 1);
-            }
-            if (clearFlag)
-            {
-                clearFlag = false;
-                n_bits = INIT_BITS;
-                maxcode = (ushort)((1 << n_bits) - 1);
-            }
-        }
-        return (ushort?)reader.ReadBits(n_bits);
-    }
-
+    // The public helper returns the LZW bytes before the optional RLE pass.
     public List<byte> Decompress(byte[] input, bool useCrunched)
     {
-        var result = new List<byte>();
-        int bits = useCrunched ? CRUNCH_BITS : SQUASH_BITS;
-
         if (useCrunched)
         {
-            if (input.Length == 0)
+            ValidateHeader(input.Length == 0 ? -1 : input[0]);
+        }
+        var decoder = new Decoder(new BitReader(input, useCrunched ? 1 : 0), useCrunched);
+        var result = new List<byte>();
+        int value;
+        while ((value = decoder.NextByte()) >= 0)
+        {
+            result.Add((byte)value);
+        }
+        return result;
+    }
+
+    private static void ValidateHeader(int bits)
+    {
+        if (bits < 0)
+        {
+            throw new InvalidFormatException("ArcLzwStream: compressed data is empty");
+        }
+        if (bits != CRUNCH_BITS)
+        {
+            throw new InvalidFormatException($"File packed with {bits}, expected {CRUNCH_BITS}.");
+        }
+    }
+
+    private sealed class Decoder(BitReader reader, bool crunched)
+    {
+        private readonly ushort[] prefix = new ushort[1 << (crunched ? CRUNCH_BITS : SQUASH_BITS)];
+        private readonly byte[] suffix = new byte[1 << (crunched ? CRUNCH_BITS : SQUASH_BITS)];
+        private readonly Stack<byte> stack = new();
+        private int oldCode = -1;
+        private byte first;
+        private int width = INIT_BITS;
+        private int free = FIRST;
+
+        public int NextByte()
+        {
+            if (stack.Count != 0)
             {
-                throw new InvalidFormatException("ArcLzwStream: compressed data is empty");
+                return stack.Pop();
             }
-            if (input[0] != BITS)
+            if (free >= (1 << width) && width < CRUNCH_BITS)
             {
-                throw new InvalidFormatException($"File packed with {input[0]}, expected {BITS}.");
+                width++;
             }
-        }
-
-        maxcodemax = (ushort)(1 << bits);
-        clearFlag = false;
-        n_bits = INIT_BITS;
-        maxcode = (ushort)((1 << n_bits) - 1);
-
-        for (int i = 0; i < 256; i++)
-        {
-            suffix[i] = (byte)i;
-        }
-
-        var reader = new BitReader(input, useCrunched ? 1 : 0);
-        freeEnt = FIRST;
-
-        if (GetCode(reader) is ushort old)
-        {
-            oldcode = old;
-            finchar = (byte)oldcode;
-            result.Add(finchar);
-        }
-
-        while (GetCode(reader) is ushort code)
-        {
+            if (reader.ReadBits(width) is not int code)
+            {
+                return -1;
+            }
+            if (oldCode < 0)
+            {
+                oldCode = code;
+                return first = (byte)code;
+            }
             if (code == CLEAR)
             {
                 Array.Clear(prefix, 0, prefix.Length);
-                clearFlag = true;
-                freeEnt = (ushort)(FIRST - 1);
-
-                if (GetCode(reader) is ushort c)
+                width = INIT_BITS;
+                free = FIRST - 1;
+                if (reader.ReadBits(width) is not int next)
                 {
-                    code = c;
+                    return -1;
                 }
-                else
-                {
-                    break;
-                }
+                code = next;
             }
-
-            ushort incode = code;
-
-            if (code >= freeEnt)
+            var incoming = code;
+            if (code >= free)
             {
-                stack.Push(finchar);
-                code = oldcode;
+                stack.Push(first);
+                code = oldCode;
             }
-
             while (code >= 256)
             {
-                if (code >= suffix.Length)
+                // A valid prefix chain cannot visit more nodes than the dictionary.
+                if (code >= suffix.Length || stack.Count >= suffix.Length)
                 {
                     throw new InvalidFormatException("ArcLzwStream: code out of range");
                 }
                 stack.Push(suffix[code]);
                 code = prefix[code];
             }
-
-            finchar = suffix[code];
-            stack.Push(finchar);
-
-            while (stack.Count > 0)
+            first = (byte)code;
+            if (free < prefix.Length)
             {
-                result.Add(stack.Pop());
+                prefix[free] = (ushort)oldCode;
+                suffix[free++] = first;
             }
-            code = freeEnt;
-            if (code < maxcodemax)
-            {
-                prefix[code] = oldcode;
-                suffix[code] = finchar;
-                freeEnt = (ushort)(code + 1);
-            }
-
-            oldcode = incode;
+            oldCode = incoming;
+            return first;
         }
-
-        return result;
     }
 
-    // Stream base class implementation
+    private int ReadDecoded(Span<byte> output)
+    {
+        try
+        {
+            return DecodeInto(output);
+        }
+        catch
+        {
+            ReleaseInput();
+            throw;
+        }
+    }
+
+    private int DecodeInto(Span<byte> output)
+    {
+        var written = 0;
+        while (written < output.Length)
+        {
+            if (_remaining > 0)
+            {
+                var length = Math.Min(_remaining, output.Length - written);
+                output.Slice(written, length).Fill(_last);
+                _remaining -= length;
+                written += length;
+                continue;
+            }
+            var value = _decoder!.NextByte();
+            if (value < 0)
+            {
+                ReleaseInput();
+                break;
+            }
+            if (_useCrunched && value == 0x90)
+            {
+                var count = _decoder.NextByte();
+                if (count < 0)
+                {
+                    ReleaseInput();
+                    break;
+                }
+                if (count == 0)
+                {
+                    output[written++] = 0x90;
+                }
+                else
+                {
+                    // The literal preceding the run has already been emitted.
+                    _remaining = count - 1;
+                }
+            }
+            else
+            {
+                output[written++] = _last = (byte)value;
+            }
+        }
+        return written;
+    }
+
+    private void ReleaseInput()
+    {
+        _finished = true;
+        _decoder = null;
+        _input?.Dispose();
+        _input = null;
+    }
+
     public override bool CanRead => true;
     public override bool CanSeek => false;
     public override bool CanWrite => false;
@@ -179,37 +208,6 @@ public partial class ArcLzwStream : Stream
 
     public override void Flush() => throw new NotImplementedException();
 
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        if (count == 0)
-        {
-            return 0;
-        }
-        if (!_processed)
-        {
-            using var limited = new ReadOnlySubStream(_stream, _compressedSize);
-            using var data = new PooledMemoryStream();
-            limited.CopyTo(data);
-            FinishDecompression(data);
-        }
-        var result = Math.Min(count, _decoded!.Length - _decodedPosition);
-        Buffer.BlockCopy(_decoded, _decodedPosition, buffer, offset, result);
-        _decodedPosition += result;
-        return result;
-    }
-
-    private void FinishDecompression(PooledMemoryStream data)
-    {
-        if (data.Length != _compressedSize)
-        {
-            throw new IncompleteArchiveException("Truncated ARC compressed data.");
-        }
-        // Buffer only bytes actually read, never the size claimed by the ARC header.
-        var decoded = Decompress(data.ToArray(), _useCrunched);
-        _decoded = _useCrunched ? RLE.UnpackRLE(decoded.ToArray()).ToArray() : decoded.ToArray();
-        _processed = true;
-    }
-
     public override long Seek(long offset, SeekOrigin origin) =>
         throw new NotImplementedException();
 
@@ -220,6 +218,10 @@ public partial class ArcLzwStream : Stream
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+        {
+            ReleaseInput();
+        }
         base.Dispose(disposing);
     }
 }
