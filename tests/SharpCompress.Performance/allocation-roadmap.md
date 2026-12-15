@@ -1,12 +1,8 @@
 # SharpCompress allocation and throughput roadmap
 
-**Start with duplicate detection in writable archives and single-byte stream reads.**
-Both costs grow with the input, both showed up in small experiments on `c3733951`,
-and neither requires a new allocator. Then tackle small-file compression, ZIP
-metadata, and the codecs where profiling shows a specific recurring cost.
-
-See [steps 0–2 results](allocation-results.md) for benchmarks and measurements
-after the original observations below. The roadmap follows
+**Next: step 5, Deflate64 dynamic Huffman tables.** See the measurements for
+[steps 0–2](allocation-results.md) and [steps 3–4](allocation-results-3-4.md).
+The original observations below are historical baselines. The roadmap follows
 [Ben Bowen's TinyFFR article](https://benbowen.blog/post/advanced-csharp-used-to-make-tinyffr)
 and builds on the [previous performance work](performance-plan.md). Targets below
 are proposed acceptance criteria, not measured improvements.
@@ -106,16 +102,19 @@ Two controls separate these costs:
 
 ## Implementation order
 
-| Order | Independent change | Primary success signal |
-| --- | --- | --- |
-| 0 | Make the probes reproducible | Separate setup, scan, codec, and finalization costs |
-| 1 | Index writable keys, then optimize appends | Near-linear growth for adding distinct entries |
-| 2 | Remove per-byte and per-read arrays, then batch input | Flat allocation per byte; fewer backing reads |
-| 3 | Reduce Deflate setup for small files | Lower bytes/entry and faster many-file writes |
-| 4 | Parse and emit ZIP metadata with bounded scratch | Less temporary memory per name and during finalization |
-| 5 | Reuse Deflate64 Huffman construction state | Flat allocation as dynamic block count grows |
-| 6 | Investigate PPMd I1 workspace lifetime | Lower large-object churn within a strict retention budget |
-| 7 | Pursue additional CPU or peak-memory wins if traces justify them | Fewer seeks, copies, or repeated probes |
+- [x] 0 — Add reproducible allocation probes and the low-invocation job.
+- [x] 1a — Index normalized active keys across sync and async edits, including retries.
+- [x] 1b — Append to the current ordered collection without rebuilding its prefix.
+- [x] 2a — Reuse lazy single-byte scratch in source and recording streams.
+- [x] 2b — Reuse decoder scratch and write directly to caller memory.
+- [x] 2c — Compare Reduce refill sizes and batch bounded input.
+- [x] 3 — Reduce Deflate initialization work and lease the large tree-building arrays.
+- [x] 4a — Decode names, comments and transient ZIP extras from bounded scratch.
+- [x] 4b — Reuse local header storage and batch async central directory writes.
+- [x] 4c — Combine ZIP64 patches and reuse footer and descriptor storage.
+- [ ] 5 — Reuse Deflate64 Huffman construction state as dynamic block count grows.
+- [ ] 6 — Reduce PPMd I1 large-object churn within a strict retention budget.
+- [ ] 7 — Reduce seeks, copies or repeated probes where justified by traces.
 
 ### 0. Turn the evidence into repeatable benchmarks
 
@@ -225,25 +224,17 @@ Keep each stage independently measurable.
 
 ### 3. Reduce small-entry Deflate writer setup
 
-Profile [DeflateManager](../../src/SharpCompress/Compressors/Deflate/DeflateManager.cs)
-construction, initialization, `Reset`, tree building and `End`. Large working
-arrays already use `ArrayPool`; the heap, depth, bit counts and dynamic trees
-are still allocated per manager.
+In [DeflateManager](../../src/SharpCompress/Compressors/Deflate/DeflateManager.cs),
+the heap, depth and literal tree now follow the lifetime of the existing
+pooled buffers. Bit counts and the two small trees remain per manager.
 
-1. `head` is cleared on rent and again by `Reset` → `_InitializeLazyMatch`.
-   Confirm no intervening read and benchmark removing just the redundant
-   first clear. Preserve reset initialization and clearing on return.
-   Separately replace `Tree.gen_codes`' small `next_code` array with a
-   fixed-size local span. Measure both changes independently.
-2. If per-entry tables dominate, compare one compact workspace with a few
-   typed rentals. Start with scratch only, not a pooled live compressor.
-   Explicitly initialize every readable slot, including sentinel values;
-   rented capacity is not the logical table length. Check partial
-   initialization, faults and double disposal.
-3. Only if necessary, investigate reuse across consecutive entries of one
-   writer. Require complete reset of match history, counters, pending bits,
-   checksums, levels, strategy, and references to streams. Preserve custom
-   compression providers. Reject reuse if it couples independent entries.
+- [x] Remove the redundant first clear of `head`, preserving reset and return
+  clearing. Move `Tree.gen_codes` counters to the stack in a separate change.
+- [x] Compare a compact workspace and typed rentals. Initialize logical lengths
+  including sentinels and return leases on errors and disposal.
+- **Deferred unless needed:** reuse a live compressor across consecutive entries.
+  Scratch reuse met the allocation goal without sharing match history, counters,
+  pending bits, checksums, levels, strategy, providers or stream references.
 
 **Gate:** compare raw Deflate, GZip and ZIP, including stored controls, empty,
 128 B, 1 KiB, large random and repetitive inputs. Track bytes/entry,
@@ -254,34 +245,30 @@ decoding, flush behavior and transitions between dissimilar entries.
 ### 4. Carry spans through ZIP metadata and bound writer memory
 
 **4a. Scan.** [DirectoryEntryHeader](../../src/SharpCompress/Common/Zip/Headers/DirectoryEntryHeader.cs)
-and `LocalEntryHeader` already parse fixed headers with spans. Their variable
-fields still allocate arrays. `ZipFileEntry.LoadExtra` copies each nonempty
-extra field again. Measure scan-only, first open and full extraction separately.
+and `LocalEntryHeader` now share variable-field decoding. Scan-only, first
+open and full extraction have separate benchmarks.
 
-- Start with names and comments on the default decoding path. Use small
+- [x] Start with names and comments on the default decoding path. Use small
   fixed-budget stack scratch for sync and bounded reusable memory for async.
   Decode only valid bytes. Fall back for large fields and preserve the owned
   array contract of `IArchiveEncoding.CustomDecoder`. Keep original name bytes
   until Unicode path CRC checks finish.
-- Inventory every extra-field consumer. Parse transient values from slices;
+- [x] Inventory every extra-field consumer. Parse transient values from slices;
   retain owned bytes only where later readers need them. Compare one owned
   extra block with offsets against copying selected fields. Avoid retaining
   a large block solely for one tiny field. Preserve malformed-field handling,
   duplicate precedence, timestamps, forced encoding, AES and Zip64 semantics.
 
 **4b. Write.** [ZipWriter.Async.cs](../../src/SharpCompress/Writers/Zip/ZipWriter.Async.cs)
-builds a `PooledMemoryStream` per local header and stages the whole central
-directory at disposal. Profile both separately. Try a reusable header buffer,
-then flush central records in bounded batches while accumulating sizes and
-offsets. Keep async-only destinations fully async. The entry list remains
-proportional to entry count; the goal is to bound the *second*, serialized copy.
-Check partial-output behavior on error before changing finalization.
+reuses a local header buffer and flushes central records in bounded batches
+while accumulating sizes and offsets. The entry list remains proportional to
+entry count. Tests cover async-only output and partial finalization failure.
 
-**4c. Smaller wins.** In `ZipWritingStream`, combine adjacent Zip64 patch
-writes and reuse small footer/descriptor scratch. Since the `c3733951`
+**4c. Smaller wins.** `ZipWritingStream` combines adjacent Zip64 patch
+writes and reuses small footer/descriptor scratch. Since the `c3733951`
 baseline, `f4c581db` has already removed the temporary CRC copy by passing
-`buffer.Span` to `SlurpBlock`. Rebaseline the writer on master before
-measuring further changes, including non-array-backed writes as a control.
+`buffer.Span` to `SlurpBlock`. Tests compare sliced non-array-backed writes
+with array writes on seekable and forward-only output.
 
 **Gate:** measure short/long names, comments and extra-heavy archives at
 1, 2,048 and 65,536 entries. Report bytes/entry, backing writes and peak
