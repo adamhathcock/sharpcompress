@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using SharpCompress.Common;
 using SharpCompress.Compressors.RLE90;
 using SharpCompress.IO;
@@ -88,8 +87,6 @@ public partial class ArcLzwStream : Stream
             {
                 throw new InvalidFormatException($"File packed with {input[0]}, expected {BITS}.");
             }
-
-            input = input.Skip(1).ToArray();
         }
 
         maxcodemax = (ushort)(1 << bits);
@@ -102,7 +99,7 @@ public partial class ArcLzwStream : Stream
             suffix[i] = (byte)i;
         }
 
-        var reader = new BitReader(input);
+        var reader = new BitReader(input, useCrunched ? 1 : 0);
         freeEnt = FIRST;
 
         if (GetCode(reader) is ushort old)

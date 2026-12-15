@@ -11,10 +11,12 @@ public partial class ArcLzwStream
         private int bytePosition;
 
         public BitReader(byte[] inputData)
+            : this(inputData, 0) { }
+
+        internal BitReader(byte[] inputData, int offset)
         {
             data = inputData;
-            bitPosition = 0;
-            bytePosition = 0;
+            bytePosition = offset;
         }
 
         public int? ReadBits(int bitCount)
