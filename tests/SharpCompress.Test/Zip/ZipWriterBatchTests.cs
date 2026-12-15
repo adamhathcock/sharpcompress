@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
@@ -7,13 +8,55 @@ using SharpCompress.Common;
 using SharpCompress.Test.Mocks;
 using SharpCompress.Writers.Zip;
 using Xunit;
+#if !LEGACY_DOTNET
 using Bcl = System.IO.Compression;
+#endif
 
 namespace SharpCompress.Test.Zip;
 
 public class ZipWriterBatchTests
 {
     private static readonly DateTime Modified = new(2024, 1, 1);
+
+#if !LEGACY_DOTNET
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NonArray_Payload_Matches_Array_Crc_And_Descriptor(bool forwardOnly)
+    {
+        var bytes = new byte[1026];
+        new Random(42).NextBytes(bytes);
+        using var memory = new NonArrayMemory(bytes);
+        using var output = new MemoryStream();
+        using var expected = new MemoryStream();
+        using var target = forwardOnly ? new ForwardOnlyStream(output) : (Stream)output;
+        using var reference = forwardOnly ? new ForwardOnlyStream(expected) : (Stream)expected;
+        var settings = new ZipWriterOptions(CompressionType.Deflate) { UseZip64 = true };
+        var options = new ZipWriterEntryOptions { ModificationDateTime = Modified };
+        using (var writer = new ZipWriter(reference, settings))
+        using (var entry = writer.WriteToStream("file", options))
+        {
+            entry.Write(bytes, 1, 1024);
+        }
+        await using (var writer = new ZipWriter(target, settings))
+        await using (var entry = writer.WriteToStream("file", options))
+        {
+            await entry.WriteAsync(memory.Memory.Slice(1, 1024));
+        }
+        Assert.Equal(expected.ToArray(), output.ToArray());
+    }
+
+    private sealed class NonArrayMemory(byte[] bytes) : MemoryManager<byte>
+    {
+        public override Span<byte> GetSpan() => bytes;
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin() { }
+
+        protected override void Dispose(bool disposing) { }
+    }
+#endif
 
     [Fact]
     public async Task Zip64_Patch_Follows_The_Entire_Maximum_Length_Name()
@@ -78,12 +121,14 @@ public class ZipWriterBatchTests
         }
         Assert.True(asyncOutput.Writes > 1);
         Assert.Equal(expected.ToArray(), actual.ToArray());
+#if !LEGACY_DOTNET
         actual.Position = 0;
         using var archive = new Bcl.ZipArchive(actual, Bcl.ZipArchiveMode.Read);
         Assert.Equal(512, archive.Entries.Count);
         using var last = archive.Entries[511].Open();
         Assert.Equal(255, last.ReadByte());
         Assert.Equal(-1, last.ReadByte());
+#endif
     }
 
     [Fact]
