@@ -108,3 +108,59 @@ versus 5.74–5.79 ms fresh). This is a codec-level prototype, excluding
 reader plumbing and lease coordination. Keep fresh dictionaries: the full
 clear touches pages a short decode never needs, and a retained arena would
 extend that cost across entries.
+
+## Follow-up: why ZIP still allocates 48 MiB
+
+The fixture has three nonempty entries, each declaring a 16 MiB model,
+but only 100,926 decoded bytes in total. The 48 MiB is cumulative allocation,
+not simultaneous live memory. Reducing the declared dictionary to the file
+size is not equivalent: the allocator uses the dictionary boundaries to
+decide when to restore the model, which can change the decoded bytes.
+
+We tried backing the logical address space with lazily allocated 64 KiB
+pages. A growable prefix alone is insufficient: text starts at the bottom,
+contexts grow down from the top, and state storage starts between them.
+The page table preserved all three positions and the exact final bound.
+Six-byte states, their four-byte successor fields and allocator copies can
+cross page boundaries. The prototype handled split reads and writes and
+used model-local scratch for split state scans.
+
+The first version reduced `Zip.ppmd.zip` extraction to **1.93 MiB** but
+raised sync time to 55 ms. Looking up pages once per contiguous state scan
+instead of once per byte recovered much of that loss. Inlining hints and
+a shared read-only zero page did not resolve the cost on other inputs.
+Allocation alone is misleading here: a dictionary that fills still needs
+all its pages, plus the page table, and pays for indirect access throughout.
+
+For future experiments, keep both the ZIP fixture and a dictionary-pressure
+control. The raw control used `new Random(42).NextBytes(data)` followed by
+`data[i] &= mask`, a fresh encoder and decoder per operation, a reused
+`MemoryStream` destination, `ReadExactly` and an EOF check. Compare the
+compressed SHA-256 to the flat implementation as well as round-tripping.
+For example, the 256 KiB, mask 255, order 6, 1 MiB case produces 268,387
+bytes with SHA-256
+`E7B8A42651A2BD3CF9C856EEF9A26D39085C90412649FA654569098DCF1AD0FE`.
+
+**Decision: reject paging.** The final prototype had no inlining hints or
+shared zero page. Fresh processes ran flat (`675cec2b`), paged, paged, flat.
+With `--scaling --filter '*ZipCodec*ppmd*'` the flat sync/async jobs
+allocated 48.11/48.12 MiB versus 1.92/1.93 MiB paged. Sync means ranged
+from 39.35–39.68 ms flat versus 38.65–43.95 ms paged; async means were
+51.14–55.44 ms versus 53.53–55.03 ms. No reliable ZIP speedup.
+
+Raw controls, ms per operation. Ranges span the best time from each of
+the two processes, not BenchmarkDotNet means (60 repetitions for 32 KiB,
+four for larger inputs). All five compressed hashes matched the baseline.
+
+| Input / mask / order / dictionary | Flat encode | Paged encode | Flat decode | Paged decode |
+|---|---:|---:|---:|---:|
+| 32 KiB / 31 / 6 / 16 MiB | 5.00–5.05 | 6.82–6.90 | 5.91–5.94 | 7.47 |
+| 256 KiB / 255 / 6 / 1 MiB | 149 | 152–161 | 192–200 | 194–198 |
+| 256 KiB / 31 / 6 / 1 MiB | 40.7–40.9 | 58.1–58.4 | 47.9 | 62.3–62.8 |
+| 256 KiB / 15 / 12 / 2 MiB | 34.0–34.1 | 51.6–52.9 | 37.2–37.4 | 54.2–55.0 |
+| 1 MiB / 7 / 6 / 16 MiB | 112–114 | 177–180 | 117–120 | 181–183 |
+
+The most useful control was the compressible 1 MiB input: profiling only
+the small ZIP or uniformly random data would have missed the regression.
+Future work should keep flat addressing in the symbol loop and measure
+workspace acquisition and release separately.
