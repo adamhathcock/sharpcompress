@@ -164,20 +164,28 @@ public class SourceByteBenchmarks : IDisposable
 [MemoryDiagnoser]
 public class ZipCodecBenchmarks : ArchiveBenchmarkBase
 {
-    [Params("shrink", "reduce1", "implode", "ppmd", "deflate", "deflate64")]
+    [Params("shrink", "reduce1", "reduce1-only", "implode", "ppmd", "deflate", "deflate64")]
     public string Codec { get; set; } = null!;
     private byte[] data = null!;
+    private bool reduceOnly;
+
+    // Zip.reduce1.zip also has a Shrink entry whose dictionary dominates allocations.
+    private bool Include(IEntry entry) =>
+        !entry.IsDirectory && (!reduceOnly || entry.CompressionType == CompressionType.Reduce1);
 
     [GlobalSetup]
     public void Setup()
     {
-        data = File.ReadAllBytes(GetArchivePath($"Zip.{Codec}.zip"));
+        reduceOnly = Codec == "reduce1-only";
+        data = File.ReadAllBytes(
+            GetArchivePath(reduceOnly ? "Zip.reduce1.zip" : $"Zip.{Codec}.zip")
+        );
         using var input = new ProbeStream(data);
         using var archive = ZipArchive.OpenArchive(input);
         using var output = new MemoryStream();
         foreach (var entry in archive.Entries)
         {
-            if (!entry.IsDirectory)
+            if (Include(entry))
             {
                 using var source = entry.OpenEntryStream();
                 var start = (int)output.Position;
@@ -191,7 +199,7 @@ public class ZipCodecBenchmarks : ArchiveBenchmarkBase
         Console.WriteLine(
             $"{Codec}: {input.Calls} reads, {input.Singles} single, {input.Requested} requested, {input.Fetched} fetched, {output.Length} decoded"
         );
-        if (output.Length != 100926)
+        if (output.Length != (reduceOnly ? 85428 : 100926))
         {
             throw new InvalidDataException(Codec);
         }
@@ -225,7 +233,7 @@ public class ZipCodecBenchmarks : ArchiveBenchmarkBase
         using var archive = ZipArchive.OpenArchive(input);
         foreach (var entry in archive.Entries)
         {
-            if (!entry.IsDirectory)
+            if (Include(entry))
             {
                 using var source = entry.OpenEntryStream();
                 source.CopyTo(Stream.Null);
@@ -240,7 +248,7 @@ public class ZipCodecBenchmarks : ArchiveBenchmarkBase
         await using var archive = await ZipArchive.OpenAsyncArchive(input);
         await foreach (var entry in archive.EntriesAsync)
         {
-            if (!entry.IsDirectory)
+            if (Include(entry))
             {
                 await using var source = await entry.OpenEntryStreamAsync();
                 await source.CopyToAsync(Stream.Null);
