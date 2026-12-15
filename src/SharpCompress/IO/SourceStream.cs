@@ -20,6 +20,7 @@ public partial class SourceStream : Stream, IStreamStack
     // Parts are read-only archive volumes, so each part's length is read once. Reads query it on every call,
     // and Stream.Length can be a system call per access (fstat for a FileStream on Unix, a server round trip on NFS).
     private readonly List<long?> _lengths;
+    private List<long>? _partEnds;
     private readonly Func<int, FileInfo?>? _getFilePart;
     private readonly Func<int, Stream?>? _getStreamPart;
     private int _stream;
@@ -156,6 +157,10 @@ public partial class SourceStream : Stream, IStreamStack
             {
                 return CurrentLength;
             }
+            if (_partEnds is not null && _partEnds.Count == _streams.Count)
+            {
+                return _partEnds[_partEnds.Count - 1];
+            }
 
             long length = 0;
             for (var i = 0; i < _streams.Count; i++)
@@ -176,46 +181,24 @@ public partial class SourceStream : Stream, IStreamStack
 
     public override long Seek(long offset, SeekOrigin origin)
     {
-        var pos = Position;
-        switch (origin)
+        var pos = origin switch
         {
-            case SeekOrigin.Begin:
-                pos = offset;
-                break;
-            case SeekOrigin.Current:
-                pos += offset;
-                break;
-            case SeekOrigin.End:
-                pos = Length + offset;
-                break;
-        }
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => Position + offset,
+            SeekOrigin.End => Length + offset,
+            _ => Position,
+        };
 
         _prevSize = 0;
         if (!IsVolumes)
         {
-            SetStream(0);
-            while (_prevSize + CurrentLength < pos)
+            if (pos <= GetLength(0))
             {
-                var currentLength = CurrentLength;
-                _prevSize += currentLength;
-
-                if (!SetStream(_stream + 1))
-                {
-                    // No more streams available, cannot seek to requested position
-                    throw new ArchiveOperationException(
-                        $"Cannot seek to position {pos}. End of stream reached at position {_prevSize}."
-                    );
-                }
-
-                // Safety check: if we have a zero-length stream and we're still not
-                // making progress toward the target position, we're in an invalid state
-                if (currentLength <= 0 && CurrentLength <= 0)
-                {
-                    // Both old and new stream have zero length - cannot make progress
-                    throw new ArchiveOperationException(
-                        $"Cannot seek to position {pos}. Encountered zero-length streams at position {_prevSize}."
-                    );
-                }
+                _stream = 0;
+            }
+            else
+            {
+                SelectPart(pos);
             }
         }
 
@@ -225,6 +208,56 @@ public partial class SourceStream : Stream, IStreamStack
         }
 
         return pos;
+    }
+
+    private void SelectPart(long pos)
+    {
+        // Index only the prefix that a seek has actually visited. Reading ahead
+        // here could open another volume or query a remote stream's length.
+        var ends = _partEnds ??= new List<long> { GetLength(0) };
+        if (_stream > 0 && _stream < ends.Count && pos > ends[_stream - 1] && pos <= ends[_stream])
+        {
+            _prevSize = ends[_stream - 1];
+            return;
+        }
+
+        while (pos > ends[ends.Count - 1])
+        {
+            _prevSize = ends[ends.Count - 1];
+            if (!SetStream(ends.Count))
+            {
+                throw new ArchiveOperationException(
+                    $"Cannot seek to position {pos}. End of stream reached at position {_prevSize}."
+                );
+            }
+            var length = CurrentLength;
+            if (length == 0 && GetLength(_stream - 1) == 0)
+            {
+                throw new ArchiveOperationException(
+                    $"Cannot seek to position {pos}. Encountered zero-length streams at position {_prevSize}."
+                );
+            }
+            ends.Add(_prevSize + length);
+        }
+
+        // An exact boundary belongs to the preceding part, even if several
+        // entries have the same end offset because a part is empty.
+        var low = 1;
+        var high = ends.Count - 1;
+        while (low < high)
+        {
+            var mid = low + ((high - low) >> 1);
+            if (ends[mid] < pos)
+            {
+                low = mid + 1;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+        _stream = low;
+        _prevSize = ends[low - 1];
     }
 
     public override void SetLength(long value) => throw new NotImplementedException();
@@ -249,6 +282,7 @@ public partial class SourceStream : Stream, IStreamStack
             }
             _streams.Clear();
             _lengths.Clear();
+            _partEnds = null;
             _files.Clear();
         }
     }
