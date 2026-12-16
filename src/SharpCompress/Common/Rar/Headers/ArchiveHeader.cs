@@ -38,6 +38,8 @@ internal sealed partial class ArchiveHeader : RarHeader
 
     private bool HasFlag(ushort flag) => (Flags & flag) == flag;
 
+    protected override bool CommentInHeader => !IsRar5 && HasFlag(ArchiveFlagsV4.COMMENT);
+
     internal int? VolumeNumber { get; private set; }
 
     internal short? HighPosAv { get; private set; }

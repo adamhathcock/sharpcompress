@@ -896,4 +896,18 @@ public class RarArchiveTests : ArchiveTests
         using var reader = new StreamReader(entry.OpenEntryStream());
         Assert.Equal("hello", reader.ReadToEnd());
     }
+
+    [Fact]
+    public void Rar2_Main_Header_Comment_Archive()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar2.main_header_comment.rar")
+        );
+        using var archive = RarArchive.OpenArchive(stream);
+
+        var entry = Assert.Single(archive.Entries);
+        Assert.Equal("a.txt", entry.Key);
+        using var reader = new StreamReader(entry.OpenEntryStream());
+        Assert.Equal("hello", reader.ReadToEnd());
+    }
 }
