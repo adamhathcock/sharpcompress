@@ -1,6 +1,7 @@
 # SharpCompress allocation and throughput roadmap
 
-**Steps 0–11 complete.**
+**Steps 0–11 and the step 15 profiling pass are complete.** Start the next
+session with the [cross-format plan](allocation-plan-next.md).
 See the measurements for
 [steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),
 [step 5](allocation-results-5.md), [step 6](allocation-results-6.md),
@@ -124,6 +125,11 @@ Two controls separate these costs:
 - [x] 9 — Bound Reduce and Implode history by the maximum encoded distance.
 - [x] 10 — Batch Implode input within known ZIP entry boundaries.
 - [x] 11 — Measure Reduce follower storage separately from Shrink and share empty rows.
+- [ ] 12 — Investigate remaining Shrink dictionary costs (backlog).
+- [ ] 13 — Profile Reduce and Implode async decoding loops (backlog).
+- [ ] 14 — Revisit ZIP metadata allocation on large directories (backlog).
+- [x] 15 — [Profile 7Zip, RAR, TAR wrappers and ZIP controls](allocation-results-15.md)
+  before choosing the next implementation. Steps 12–14 remain proposals.
 
 ### 0. Turn the evidence into repeatable benchmarks
 
