@@ -3,7 +3,7 @@
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.IO;
+using SharpCompress.Common;
 
 #endregion
 
@@ -23,6 +23,7 @@ internal class Coder
     private uint _low;
     private uint _code;
     private uint _range;
+    private readonly byte[] _input = new byte[1];
 
     public uint _lowCount;
     public uint _highCount;
@@ -101,6 +102,26 @@ internal class Coder
         await stream.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
     }
 
+    private static byte ReadCodeByte(Stream stream)
+    {
+        int value = stream.ReadByte();
+        return value < 0
+            ? throw new InvalidFormatException("Truncated PPMd range code")
+            : (byte)value;
+    }
+
+    private async ValueTask<byte> ReadCodeByteAsync(
+        Stream stream,
+        CancellationToken cancellationToken
+    )
+    {
+        if (await stream.ReadAsync(_input, 0, 1, cancellationToken).ConfigureAwait(false) == 0)
+        {
+            throw new InvalidFormatException("Truncated PPMd range code");
+        }
+        return _input[0];
+    }
+
     public void RangeDecoderInitialize(Stream stream)
     {
         _low = 0;
@@ -108,7 +129,7 @@ internal class Coder
         _range = uint.MaxValue;
         for (uint index = 0; index < 4; index++)
         {
-            _code = (_code << 8) | (byte)stream.ReadByte();
+            _code = (_code << 8) | ReadCodeByte(stream);
         }
     }
 
@@ -121,12 +142,11 @@ internal class Coder
         _code = 0;
         _range = uint.MaxValue;
 
-        byte[] buffer = new byte[4];
-        await stream.ReadFullyAsync(buffer, 0, 4, cancellationToken).ConfigureAwait(false);
-
         for (uint index = 0; index < 4; index++)
         {
-            _code = (_code << 8) | buffer[index];
+            _code =
+                (_code << 8)
+                | await ReadCodeByteAsync(stream, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -137,7 +157,7 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            _code = (_code << 8) | (byte)stream.ReadByte();
+            _code = (_code << 8) | ReadCodeByte(stream);
             _range <<= 8;
             _low <<= 8;
         }
@@ -153,9 +173,9 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            byte[] buffer = new byte[1];
-            await stream.ReadFullyAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
-            _code = (_code << 8) | buffer[0];
+            _code =
+                (_code << 8)
+                | await ReadCodeByteAsync(stream, cancellationToken).ConfigureAwait(false);
             _range <<= 8;
             _low <<= 8;
         }
