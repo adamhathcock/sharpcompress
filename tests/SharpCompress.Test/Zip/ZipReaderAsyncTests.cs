@@ -16,6 +16,40 @@ public class ZipReaderAsyncTests : ReaderTests
 {
     public ZipReaderAsyncTests() => UseExtensionInsteadOfNameToVerify = true;
 
+    [Theory]
+    [InlineData(113)]
+    [InlineData(114)]
+    [InlineData(1120)]
+    public async Task Zip_PPMd_TruncatedRangeCode_Throws_Async(int length)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Zip.ppmd.zip"));
+        using var input = new MemoryStream();
+        file.CopyTo(input);
+        input.SetLength(length);
+        input.Position = 0;
+        await using var reader = await ReaderFactory.OpenAsyncReader(
+            input,
+            cancellationToken: token
+        );
+        while (await reader.MoveToNextEntryAsync(token))
+        {
+            if (reader.Entry.IsDirectory)
+            {
+                continue;
+            }
+            Assert.Equal(CompressionType.PPMd, reader.Entry.CompressionType);
+            await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+            {
+                await using var entry = await reader.OpenEntryStreamAsync(token);
+                var buffer = new byte[4096];
+                await entry.ReadAsync(buffer, 0, buffer.Length, token);
+            });
+            return;
+        }
+        Assert.Fail("Expected a PPMd entry");
+    }
+
     [Fact]
     public async ValueTask Issue_269_Double_Skip_Async()
     {
