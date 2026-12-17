@@ -493,4 +493,22 @@ public class RarReaderAsyncTests : ReaderTests
         }
         Assert.False(await reader.MoveToNextEntryAsync());
     }
+
+    [Fact]
+    public async ValueTask Rar2_Main_Header_Comment_Reader_Async()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar2.main_header_comment.rar")
+        );
+        await using var reader = await ReaderFactory.OpenAsyncReader(new AsyncOnlyStream(stream));
+
+        Assert.True(await reader.MoveToNextEntryAsync());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            await reader.WriteEntryToAsync(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(await reader.MoveToNextEntryAsync());
+    }
 }

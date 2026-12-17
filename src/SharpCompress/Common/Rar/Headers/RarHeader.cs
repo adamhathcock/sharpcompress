@@ -95,6 +95,7 @@ internal partial class RarHeader : IRarHeader
         child.ExtraSize = header.ExtraSize;
         child.AdditionalDataSize = header.AdditionalDataSize;
         child.ReadFinish(reader);
+        var processedCrc = reader.GetCrc32();
 
         var n = child.RemainingHeaderBytes(reader);
         if (n > 0)
@@ -102,7 +103,7 @@ internal partial class RarHeader : IRarHeader
             reader.ReadBytes(n);
         }
 
-        child.VerifyHeaderCrc(reader.GetCrc32());
+        child.VerifyHeaderCrc(child.CommentInHeader ? processedCrc : reader.GetCrc32());
         return child;
     }
 
@@ -132,6 +133,9 @@ internal partial class RarHeader : IRarHeader
     public HeaderType HeaderType => _headerType;
 
     internal bool IsRar5 => _isRar5;
+
+    // RAR 2.x comments stored inside a header are not covered by that header's CRC.
+    protected virtual bool CommentInHeader => false;
 
     protected uint HeaderCrc { get; private set; }
 
