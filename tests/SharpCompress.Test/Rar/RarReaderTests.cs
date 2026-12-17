@@ -500,4 +500,22 @@ public class RarReaderTests : ReaderTests
         }
         Assert.False(reader.MoveToNextEntry());
     }
+
+    [Fact]
+    public void Rar2_Main_Header_Comment_Reader()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar2.main_header_comment.rar")
+        );
+        using var reader = ReaderFactory.OpenReader(stream);
+
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            reader.WriteEntryTo(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(reader.MoveToNextEntry());
+    }
 }

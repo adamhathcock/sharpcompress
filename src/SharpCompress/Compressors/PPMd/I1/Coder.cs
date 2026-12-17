@@ -3,7 +3,7 @@
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.IO;
+using SharpCompress.Common;
 
 #endregion
 
@@ -102,6 +102,14 @@ internal class Coder
         await stream.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
     }
 
+    private static byte ReadCodeByte(Stream stream)
+    {
+        int value = stream.ReadByte();
+        return value < 0
+            ? throw new InvalidFormatException("Truncated PPMd range code")
+            : (byte)value;
+    }
+
     public void RangeDecoderInitialize(Stream stream)
     {
         _low = 0;
@@ -109,7 +117,7 @@ internal class Coder
         _range = uint.MaxValue;
         for (uint index = 0; index < 4; index++)
         {
-            _code = (_code << 8) | (byte)stream.ReadByte();
+            _code = (_code << 8) | ReadCodeByte(stream);
         }
     }
 
@@ -123,7 +131,10 @@ internal class Coder
         _range = uint.MaxValue;
 
         var buffer = _input ??= new byte[4];
-        await stream.ReadFullyAsync(buffer, 0, 4, cancellationToken).ConfigureAwait(false);
+        if (!await stream.ReadFullyAsync(buffer, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidFormatException("Truncated PPMd range code");
+        }
 
         for (uint index = 0; index < 4; index++)
         {
@@ -138,7 +149,7 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            _code = (_code << 8) | (byte)stream.ReadByte();
+            _code = (_code << 8) | ReadCodeByte(stream);
             _range <<= 8;
             _low <<= 8;
         }
@@ -155,7 +166,10 @@ internal class Coder
         )
         {
             var buffer = _input ??= new byte[4];
-            await stream.ReadFullyAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
+            if (!await stream.ReadFullyAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidFormatException("Truncated PPMd range code");
+            }
             _code = (_code << 8) | buffer[0];
             _range <<= 8;
             _low <<= 8;

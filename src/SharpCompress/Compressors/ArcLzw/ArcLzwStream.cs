@@ -73,6 +73,16 @@ public partial class ArcLzwStream : Stream
         private int width = INIT_BITS;
         private int free = FIRST;
 
+        private byte StartDictionary(int literal)
+        {
+            if (literal >= CLEAR)
+            {
+                throw new InvalidFormatException("ArcLzwStream: expected initial literal");
+            }
+            oldCode = literal;
+            return first = (byte)literal;
+        }
+
         public int NextByte()
         {
             if (stack.Count != 0)
@@ -89,22 +99,26 @@ public partial class ArcLzwStream : Stream
             }
             if (oldCode < 0)
             {
-                oldCode = code;
-                return first = (byte)code;
+                return StartDictionary(code);
             }
             if (code == CLEAR)
             {
-                Array.Clear(prefix, 0, prefix.Length);
                 width = INIT_BITS;
-                free = FIRST - 1;
+                free = FIRST;
                 if (reader.ReadBits(width) is not int next)
                 {
                     return -1;
                 }
-                code = next;
+                return StartDictionary(next);
             }
             var incoming = code;
-            if (code >= free)
+            // Only the entry being defined can be referenced before it exists (KwKwK).
+            // After CLEAR this also prevents access to stale prefix links.
+            if (code > free)
+            {
+                throw new InvalidFormatException("ArcLzwStream: undefined dictionary code");
+            }
+            if (code == free)
             {
                 stack.Push(first);
                 code = oldCode;
