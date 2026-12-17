@@ -613,24 +613,47 @@ public partial class ExplodeStream : Stream
         return returnCode;
     }
 
-    private void NeedBits(int numberOfBits)
+    private void NeedBits(int numberOfBits, bool lookahead = false)
     {
-        while (bitBufferCount < (numberOfBits))
+        while (bitBufferCount < numberOfBits)
         {
-            bitBuffer |= (uint)inStream.ReadByte() << bitBufferCount;
-            bitBufferCount += 8;
+            if (!AppendByte(inStream.ReadByte(), lookahead))
+            {
+                break;
+            }
         }
+    }
+
+    private bool AppendByte(int value, bool lookahead)
+    {
+        if (value < 0)
+        {
+            // A final Huffman code can be shorter than the lookup width.
+            // DumpBits checks that the selected code actually fits.
+            if (lookahead && bitBufferCount > 0)
+            {
+                return false;
+            }
+            throw new InvalidFormatException("ExplodeStream: unexpected end of compressed data");
+        }
+        bitBuffer |= (ulong)value << bitBufferCount;
+        bitBufferCount += 8;
+        return true;
     }
 
     private void DumpBits(int numberOfBits)
     {
+        if (numberOfBits > bitBufferCount)
+        {
+            throw new InvalidFormatException("ExplodeStream: truncated Huffman code");
+        }
         bitBuffer >>= numberOfBits;
         bitBufferCount -= numberOfBits;
     }
 
     int DecodeHuft(huftNode[] htab, int bits, uint mask, out huftNode huftPointer, out int e)
     {
-        NeedBits(bits);
+        NeedBits(bits, lookahead: true);
 
         int tabOffset = (int)(~bitBuffer & mask);
         huftPointer = htab[tabOffset];
@@ -650,7 +673,7 @@ public partial class ExplodeStream : Stream
             }
 
             e &= 31;
-            NeedBits(e);
+            NeedBits(e, lookahead: true);
 
             tabOffset = (int)(~bitBuffer & mask_bits[e]);
             huftPointer = huftPointer.ChildNodes[tabOffset];
@@ -759,15 +782,15 @@ public partial class ExplodeStream : Stream
                     throw new InvalidFormatException("Error decoding coded length");
                 }
 
-                length = huftPointer.Value;
-
+                int matchLength = huftPointer.Value;
                 if (extraBitLength != 0) /* get length extra bits */
                 {
                     NeedBits(8);
-                    length += (int)(bitBuffer & 0xff);
+                    matchLength += (int)(bitBuffer & 0xff);
                     DumpBits(8);
                 }
 
+                length = matchLength;
                 if (length > (unCompressedSize - outBytesCount))
                 {
                     length = (int)(unCompressedSize - outBytesCount);

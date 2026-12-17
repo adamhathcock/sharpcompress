@@ -206,13 +206,19 @@ public partial class ExplodeStream
         return returnCode;
     }
 
-    private async ValueTask NeedBitsAsync(int numberOfBits, CancellationToken cancellationToken)
+    private async ValueTask NeedBitsAsync(
+        int numberOfBits,
+        CancellationToken cancellationToken,
+        bool lookahead = false
+    )
     {
-        while (bitBufferCount < (numberOfBits))
+        while (bitBufferCount < numberOfBits)
         {
             int byteRead = await ReadSingleByteAsync(cancellationToken).ConfigureAwait(false);
-            bitBuffer |= (uint)byteRead << bitBufferCount;
-            bitBufferCount += 8;
+            if (!AppendByte(byteRead, lookahead))
+            {
+                break;
+            }
         }
     }
 
@@ -223,7 +229,7 @@ public partial class ExplodeStream
         CancellationToken cancellationToken
     )
     {
-        await NeedBitsAsync(bits, cancellationToken).ConfigureAwait(false);
+        await NeedBitsAsync(bits, cancellationToken, lookahead: true).ConfigureAwait(false);
 
         int tabOffset = (int)(~bitBuffer & mask);
         var huftPointer = htab[tabOffset];
@@ -243,7 +249,7 @@ public partial class ExplodeStream
             }
 
             e &= 31;
-            await NeedBitsAsync(e, cancellationToken).ConfigureAwait(false);
+            await NeedBitsAsync(e, cancellationToken, lookahead: true).ConfigureAwait(false);
 
             tabOffset = (int)(~bitBuffer & mask_bits[e]);
             huftPointer = huftPointer.ChildNodes[tabOffset];
@@ -344,15 +350,15 @@ public partial class ExplodeStream
 
                 huftPointer = lengthResult.huftPointer;
                 extraBitLength = lengthResult.e;
-                length = huftPointer.Value;
-
+                int matchLength = huftPointer.Value;
                 if (extraBitLength != 0)
                 {
                     await NeedBitsAsync(8, cancellationToken).ConfigureAwait(false);
-                    length += (int)(bitBuffer & 0xff);
+                    matchLength += (int)(bitBuffer & 0xff);
                     DumpBits(8);
                 }
 
+                length = matchLength;
                 if (length > (unCompressedSize - outBytesCount))
                 {
                     length = (int)(unCompressedSize - outBytesCount);
