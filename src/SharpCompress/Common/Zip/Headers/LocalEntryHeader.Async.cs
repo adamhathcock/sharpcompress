@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using SharpCompress.IO;
 
@@ -7,6 +8,7 @@ namespace SharpCompress.Common.Zip.Headers;
 
 internal partial class LocalEntryHeader
 {
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal override async ValueTask Read(AsyncBinaryReader reader)
     {
         ushort nameLength;

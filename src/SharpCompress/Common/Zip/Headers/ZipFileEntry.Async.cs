@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
@@ -8,6 +9,7 @@ namespace SharpCompress.Common.Zip.Headers;
 
 internal abstract partial class ZipFileEntry
 {
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     protected async ValueTask ReadVariableFieldsAsync(
         AsyncBinaryReader reader,
         byte[] scratch,
