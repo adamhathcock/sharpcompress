@@ -1,6 +1,6 @@
 # SharpCompress allocation and throughput roadmap
 
-**Steps 0–11 and the step 15 profiling pass are complete.** Start the next
+**Steps 0–11, 15 and 16 are complete.** Start the next
 session with the [cross-format plan](allocation-plan-next.md).
 See the measurements for
 [steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),
@@ -130,6 +130,7 @@ Two controls separate these costs:
 - [ ] 14 — Revisit ZIP metadata allocation on large directories (backlog).
 - [x] 15 — [Profile 7Zip, RAR, TAR wrappers and ZIP controls](allocation-results-15.md)
   before choosing the next implementation. Steps 12–14 remain proposals.
+- [x] 16 — [Reuse successful BZip2 and LZW TAR probes](allocation-results-16.md).
 
 ### 0. Turn the evidence into repeatable benchmarks
 

@@ -1,19 +1,15 @@
 # Fresh-session plan: SharpCompress allocation work
 
-**Start with step 16a, TAR BZip2 probe reuse.** Step 15 was profiling only.
-The strongest evidence is duplicate decoder creation, not a need for a new
-pool. Do one codec per commit and measure each independently.
+**Start with step 17, 7Zip PPMd H rescaling.** Both TAR candidates passed
+the allocation gate. See [step 16 results](allocation-results-16.md).
 
 ## Paste into a new session
 
 > Read `AGENTS.md`, `tests/SharpCompress.Performance/allocation-plan-next.md`
-> and `allocation-results-15.md` in that directory. Implement **16a only**.
-> Establish a fresh baseline first, add a decoder-count regression test,
-> reuse the bounded successful BZip2 TAR probe if compatible, and compare
-> before/after with the controls below. Preserve public APIs, fallback and
-> stream ownership. Record measurements and rejected ideas in the performance
-> Markdown, check off only completed items, and commit validated code/tests
-> separately from results. Do not push. If the experiment fails its gate,
+> and `allocation-results-15.md` in that directory. Implement **17 only**.
+> Establish a fresh baseline first, then compare the PPMd H changes with
+> the controls in step 17. Record measurements and rejected ideas in the
+> performance Markdown and check off only completed items. If the experiment fails its gate,
 > remove only your experimental changes and document why.
 
 ## Starting point
@@ -21,7 +17,7 @@ pool. Do one codec per commit and measure each independently.
 - Branch at handoff: `adam/allocation-roadmap`. Check `git status -sb`
   and `git log -5 --oneline` before editing. No temporary driver,
   saved binaries or external worktree is needed.
-- [Roadmap](allocation-roadmap.md): steps 0–11 and 15 complete. Steps 12–14
+- [Roadmap](allocation-roadmap.md): steps 0–11, 15 and 16 complete. Steps 12–14
   (Shrink, async legacy ZIP, large ZIP metadata) are proposals, not missing
   prerequisites. [Step 15 results](allocation-results-15.md) contain all
   fixtures, setup, allocation stacks and controls. Benchmark commit `84de186e`.
@@ -32,10 +28,10 @@ pool. Do one codec per commit and measure each independently.
 
 ### 16. Avoid duplicate compressed TAR startup
 
-- [ ] **16a — BZip2 first.** `Tar.tar.bz2` started two decoders and allocated
+- [x] **16a — BZip2 first.** `Tar.tar.bz2` started two decoders and allocated
   about 1.4 MiB per sequential extraction in both APIs. Target one decoder
   for an ordinary first header. Do not assume allocation will halve.
-- [ ] **16b — LZW separately.** `Tar.tar.Z` started two decoders and allocated
+- [x] **16b — LZW separately.** `Tar.tar.Z` started two decoders and allocated
   817/822 KiB sync/async. Verify `LzwStream` ownership and header initialization
   independently. If only one codec passes the gate, keep only that one.
 
@@ -86,7 +82,7 @@ pool. Do one codec per commit and measure each independently.
   XZ/LZip, measure pool misses and retained capacity before changing rentals.
   See [previous BZip2 work](performance-plan.md#bzip2-decoder-block-index-pooling).
 
-## Commands and acceptance gates
+## Step 16 commands and shared acceptance gates
 
 Run at the repository root. Use the same SDK, configuration, tiering and job
 on both sides. Save logs outside the repo. The first command includes both
@@ -108,5 +104,5 @@ git diff --check
 Use fresh processes in both orders. Require at least 10% lower allocation,
 5% higher throughput or a demonstrated scaling/peak-memory benefit. Investigate
 repeatable control slowdowns over 3%. Record per-case means, allocations,
-retention costs, validation and commit IDs in `allocation-results-16.md`.
+retention costs, validation and commit IDs in the step's results Markdown.
 Run net48 tests on Windows. Update this checklist and the main roadmap.
