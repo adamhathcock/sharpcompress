@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -23,6 +24,7 @@ public partial class ReduceStream
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<bool> RefillAsync(CancellationToken cancellationToken)
     {
         // Refill only when every previously fetched byte has been consumed.
@@ -41,6 +43,7 @@ public partial class ReduceStream
         return !_inputExhausted;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<byte> READBITSAsync(int nbits, CancellationToken cancellationToken)
     {
         if (nbits > bitBufferCount)
@@ -80,6 +83,7 @@ public partial class ReduceStream
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<byte> GetNextByteAsync(CancellationToken cancellationToken)
     {
         if (nextByteTable[outByte].Length == 0)
@@ -115,6 +119,7 @@ public partial class ReduceStream
         await ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken)
             .ConfigureAwait(false);
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadCoreAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken
