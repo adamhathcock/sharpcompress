@@ -409,12 +409,20 @@ public class TarFactory
             StartRecording();
     }
 
-    // GZip and other formats can have probe-specific behavior. Only retain
-    // the Zstandard decoder whose probe and extraction paths are identical.
-    private static Stream RecordHeader(Stream decoder) =>
-        decoder.GetType() == typeof(Compressors.ZStandard.DecompressionStream)
-            ? new RecordedHeader(decoder)
-            : decoder;
+    // Only retain exact decoders with identical probe and extraction semantics.
+    // GZip uses probe-specific behavior, and providers can return custom streams.
+    private static Stream RecordHeader(CompressionType type, Stream decoder)
+    {
+        var reusable = type switch
+        {
+            CompressionType.ZStandard => decoder.GetType()
+                == typeof(Compressors.ZStandard.DecompressionStream),
+            CompressionType.BZip2 => decoder is Compressors.BZip2.BZip2Stream,
+            CompressionType.Lzw => decoder.GetType() == typeof(Compressors.Lzw.LzwStream),
+            _ => false,
+        };
+        return reusable ? new RecordedHeader(decoder) : decoder;
+    }
 
     private static TarReader CompleteProbe(
         Stream source,
@@ -427,9 +435,7 @@ public class TarFactory
         // GNU long names and PAX records can consume more than one block.
         // Fall back to reopening the decoder if the first block was evicted.
         var replay =
-            type == CompressionType.ZStandard
-            && decoder is RecordedHeader recording
-            && recording.Position <= TarHeader.BLOCK_SIZE
+            decoder is RecordedHeader recording && recording.Position <= TarHeader.BLOCK_SIZE
                 ? recording
                 : null;
         if (replay is not null)
@@ -467,6 +473,7 @@ public class TarFactory
                 {
                     sharpCompressStream.Rewind();
                     var decoder = RecordHeader(
+                        wrapper.CompressionType,
                         CreateProbeDecompressionStream(
                             sharpCompressStream,
                             wrapper.CompressionType,
@@ -543,6 +550,7 @@ public class TarFactory
                             .ConfigureAwait(false);
                     }
                     var decoder = RecordHeader(
+                        wrapper.CompressionType,
                         await CreateProbeDecompressionStreamAsync(
                                 sharpCompressStream,
                                 wrapper.CompressionType,

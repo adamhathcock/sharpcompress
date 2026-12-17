@@ -136,6 +136,8 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
     {
         if (decodedProbe is not null)
         {
+            // Replaying the buffered header can complete without any cancellable I/O.
+            cancellationToken.ThrowIfCancellationRequested();
             return new ValueTask<Stream>(decodedProbe);
         }
         var stream = base.RequestInitialStream();
