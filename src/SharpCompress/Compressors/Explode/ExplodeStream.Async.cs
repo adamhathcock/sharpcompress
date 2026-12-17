@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -55,6 +56,7 @@ public partial class ExplodeStream
         return outIndex != numberExpected ? 4 : 0;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadSingleByteAsync(CancellationToken cancellationToken)
     {
         if (
@@ -68,6 +70,7 @@ public partial class ExplodeStream
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<bool> RefillAsync(CancellationToken cancellationToken)
     {
         if (remainingInput == 0)
@@ -224,6 +227,7 @@ public partial class ExplodeStream
         return returnCode;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask NeedBitsAsync(
         int numberOfBits,
         CancellationToken cancellationToken,
@@ -243,6 +247,7 @@ public partial class ExplodeStream
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<(int returnCode, huftNode huftPointer, int e)> DecodeHuftAsync(
         huftNode[] htab,
         int bits,
@@ -286,6 +291,7 @@ public partial class ExplodeStream
         await ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken)
             .ConfigureAwait(false);
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadCoreAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken
