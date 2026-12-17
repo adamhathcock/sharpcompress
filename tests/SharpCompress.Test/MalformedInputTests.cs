@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using SharpCompress.Common;
+using SharpCompress.Compressors.ArcLzw;
 using SharpCompress.Compressors.Explode;
 using SharpCompress.Readers;
 using Xunit;
@@ -86,6 +87,25 @@ public class MalformedInputTests
         VerifyMalformedInputThrowsLibraryException(
             "1a041a425a081a0000090000606839425a081730765cbb311042265300040000090000606839425a081730765cbb31104226530053"
         );
+    }
+
+    [Theory]
+    [InlineData("0C0101")] // Non-literal first code
+    [InlineData("0C410402")] // A followed by 258, before entry 257 exists
+    [InlineData("0C41000604")] // A, clear, then a dictionary reference
+    public void ArcLzwStream_UndefinedCode_ThrowsInvalidFormatException(string hex)
+    {
+        using var decoder = new ArcLzwStream(Stream.Null, 0);
+        Assert.Throws<InvalidFormatException>(() =>
+            decoder.Decompress(Convert.FromHexString(hex), true)
+        );
+    }
+
+    [Fact]
+    public void ArcLzwStream_NextDictionaryCode_IsValid()
+    {
+        using var decoder = new ArcLzwStream(Stream.Null, 0);
+        decoder.Decompress(Convert.FromHexString("0C410202"), true).Should().Equal(65, 65, 65);
     }
 
     [Fact]

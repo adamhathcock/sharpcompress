@@ -136,10 +136,11 @@ public class DisposalTests
     [Fact]
     public void PpmdStream_Disposal()
     {
-        // PpmdStream seems to not dispose inner stream based on code analysis
-        // It takes PpmdProperties which we need to mock or create.
-        var props = new PpmdProperties();
-        VerifyNeverDispose(stream => PpmdStream.Create(props, stream, false));
+        VerifyNeverDispose(stream =>
+        {
+            stream.SetLength(4); // Initial PPMd range code
+            return PpmdStream.Create(new PpmdProperties(), stream, false);
+        });
     }
 
     [Fact]
