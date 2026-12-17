@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -234,6 +235,7 @@ internal partial class Model
         _coder.RangeEncoderFlush(target);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask EncodeBlockAsync(
         Stream target,
         Stream source,
@@ -420,6 +422,7 @@ internal partial class Model
         return total;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     internal async ValueTask<int> DecodeBlockAsync(
         Stream source,
         Memory<byte> buffer,
