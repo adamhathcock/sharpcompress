@@ -11,6 +11,35 @@ namespace SharpCompress.Test.Zip;
 public class ShrinkAllocationTests
 {
     [Fact]
+    public void Shrink_Reuses_Scratch_After_Partial_Clears_And_Full_Output()
+    {
+        // 9-bit codes: A B 257 C clear 257 D clear 257. Code 257 (AB) is
+        // a prefix of a longer string at each clear, so it must survive both.
+        byte[] packed = [65, 132, 4, 28, 2, 80, 64, 64, 34, 0, 5, 4, 4];
+        var output = new byte[10];
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(
+                HwUnshrink.UnshrnkStatus.Full,
+                HwUnshrink.Unshrink(packed, packed.Length, out _, output, 7, out _)
+            );
+            Assert.Equal(
+                HwUnshrink.UnshrnkStatus.Ok,
+                HwUnshrink.Unshrink(
+                    packed,
+                    packed.Length,
+                    out _,
+                    output,
+                    output.Length,
+                    out var used
+                )
+            );
+            Assert.Equal(output.Length, used);
+            Assert.Equal("ABABCABDAB", System.Text.Encoding.ASCII.GetString(output));
+        }
+    }
+
+    [Fact]
     public void Shrink_Decodes_Highest_Thirteen_Bit_Code()
     {
         using var packed = new MemoryStream();

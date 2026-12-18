@@ -41,7 +41,9 @@ public class HwUnshrink
 
     private static void UnshrinkPartialClear(CodeTabEntry[] codeTab, ref CodeQueue queue)
     {
-        var isPrefix = new bool[MAX_CODE + 1];
+        // One bit per dictionary entry keeps the temporary bitmap at 1 KiB.
+        Span<uint> isPrefix = stackalloc uint[(MAX_CODE + 1) / 32];
+        isPrefix.Clear();
         int codeQueueSize;
 
         // Scan for codes that have been used as a prefix.
@@ -49,7 +51,8 @@ public class HwUnshrink
         {
             if (codeTab[i].prefixCode != INVALID_CODE)
             {
-                isPrefix[codeTab[i].prefixCode] = true;
+                var prefix = codeTab[i].prefixCode;
+                isPrefix[prefix >> 5] |= 1u << (prefix & 31);
             }
         }
 
@@ -57,7 +60,7 @@ public class HwUnshrink
         codeQueueSize = 0;
         for (var i = CONTROL_CODE + 1; i <= MAX_CODE; i++)
         {
-            if (!isPrefix[i])
+            if ((isPrefix[i >> 5] & (1u << (i & 31))) == 0)
             {
                 codeTab[i].prefixCode = INVALID_CODE;
                 queue.codes[codeQueueSize++] = (ushort)i;
@@ -296,9 +299,48 @@ public class HwUnshrink
         ArrayPool<byte>? pool
     )
     {
-        // Decoding indexes directly by the 13-bit code; no hash collision space is needed.
-        var codeTab = new CodeTabEntry[MAX_CODE + 1];
-        var queue = new CodeQueue();
+        var codeTab = ArrayPool<CodeTabEntry>.Shared.Rent(MAX_CODE + 1);
+        ushort[]? codes = null;
+        try
+        {
+            // Partial clears may refer to previous positions. Start with fresh dictionary state.
+            codeTab.AsSpan(0, MAX_CODE + 1).Clear();
+            codes = ArrayPool<ushort>.Shared.Rent(MAX_CODE - CONTROL_CODE + 1);
+            return Decode(
+                src,
+                srcLen,
+                out srcUsed,
+                ref dst,
+                dstCap,
+                out dstUsed,
+                pool,
+                codeTab,
+                codes
+            );
+        }
+        finally
+        {
+            ArrayPool<CodeTabEntry>.Shared.Return(codeTab);
+            if (codes is not null)
+            {
+                ArrayPool<ushort>.Shared.Return(codes);
+            }
+        }
+    }
+
+    private static UnshrnkStatus Decode(
+        byte[] src,
+        int srcLen,
+        out int srcUsed,
+        ref byte[] dst,
+        int dstCap,
+        out int dstUsed,
+        ArrayPool<byte>? pool,
+        CodeTabEntry[] codeTab,
+        ushort[] codes
+    )
+    {
+        var queue = new CodeQueue { codes = codes };
         var stream = new BitStream(src, srcLen);
         int codeSize,
             dstPos,
@@ -461,7 +503,6 @@ public class HwUnshrink
         ushort code;
 
         codeQueueSize = 0;
-        q.codes = new ushort[MAX_CODE - CONTROL_CODE + 2];
 
         for (code = CONTROL_CODE + 1; code <= MAX_CODE; code++)
         {
