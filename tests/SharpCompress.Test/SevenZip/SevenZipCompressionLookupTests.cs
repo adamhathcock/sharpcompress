@@ -42,13 +42,25 @@ public class SevenZipCompressionLookupTests
                         BindingFlags.Instance | BindingFlags.NonPublic
                     )!
                 );
-        _ = lookup();
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 10000; i++)
+        // Warm up the full loop. One-time runtime costs can still affect a batch,
+        // but a per-lookup allocation would appear in every batch.
+        _ = MeasureBatch(lookup);
+        var allocated = long.MaxValue;
+        for (var sample = 0; sample < 3; sample++)
         {
-            _ = lookup();
+            allocated = Math.Min(allocated, MeasureBatch(lookup));
         }
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0, 1024);
+        Assert.Equal(0L, allocated);
+
+        static long MeasureBatch(Func<CompressionType> lookup)
+        {
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 10_000; i++)
+            {
+                _ = lookup();
+            }
+            return GC.GetAllocatedBytesForCurrentThread() - start;
+        }
     }
 #endif
 
