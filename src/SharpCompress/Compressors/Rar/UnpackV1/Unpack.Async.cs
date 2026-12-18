@@ -163,7 +163,16 @@ internal sealed partial class Unpack
                 }
             }
 
-            if (((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 260 && wrPtr != unpPtr)
+            if (
+                wrPtr != unpPtr
+                && (
+                    ((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 260
+                    || (
+                        ((unpPtr - wrPtr) & PackDef.MAXWINMASK) >= EARLY_WRITE_SIZE
+                        && !HasPendingFilters()
+                    )
+                )
+            )
             {
                 await UnpWriteBufAsync(cancellationToken).ConfigureAwait(false);
                 if (destUnpSize < 0)

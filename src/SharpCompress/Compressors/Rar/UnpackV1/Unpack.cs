@@ -80,6 +80,10 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
     // Filters code, one entry per filter
     private readonly List<UnpackFilter> filters = new();
 
+    // Decoded bytes after which data is handed out early, so a caller that reads only the start
+    // of an entry (or suspends) does not pay for decoding up to 4 MB of it first
+    private const int EARLY_WRITE_SIZE = 0x10000;
+
     // Filters stack, several entrances of same filter are possible
     private readonly List<UnpackFilter> prgStack = new();
 
@@ -272,7 +276,16 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
 
             // System.out.println(((wrPtr - unpPtr) &
             // Compress.MAXWINMASK)+":"+wrPtr+":"+unpPtr);
-            if (((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 260 && wrPtr != unpPtr)
+            if (
+                wrPtr != unpPtr
+                && (
+                    ((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 260
+                    || (
+                        ((unpPtr - wrPtr) & PackDef.MAXWINMASK) >= EARLY_WRITE_SIZE
+                        && !HasPendingFilters()
+                    )
+                )
+            )
             {
                 UnpWriteBuf();
                 if (destUnpSize < 0)
@@ -518,6 +531,20 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
         }
 
         UnpWriteBuf();
+    }
+
+    // Early writes wait while a filter is pending: a filter runs once its whole block is in the window
+    private bool HasPendingFilters()
+    {
+        foreach (var filter in prgStack)
+        {
+            if (filter is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void UnpWriteBuf()
