@@ -167,13 +167,11 @@ internal sealed partial class Unpack
                 wrPtr != unpPtr
                 && (
                     ((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 260
-                    || (
-                        ((unpPtr - wrPtr) & PackDef.MAXWINMASK) >= EARLY_WRITE_SIZE
-                        && !HasPendingFilters()
-                    )
+                    || ((unpPtr - lastWritePtr) & PackDef.MAXWINMASK) >= EARLY_WRITE_SIZE
                 )
             )
             {
+                lastWritePtr = unpPtr;
                 await UnpWriteBufAsync(cancellationToken).ConfigureAwait(false);
                 if (destUnpSize < 0)
                 {
