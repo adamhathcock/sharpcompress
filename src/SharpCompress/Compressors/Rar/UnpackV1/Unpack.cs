@@ -80,6 +80,15 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
     // Filters code, one entry per filter
     private readonly List<UnpackFilter> filters = new();
 
+    // Decoded bytes after which data is handed out early, so a caller that reads only the start
+    // of an entry (or suspends) does not pay for decoding up to 4 MB of it first
+    private const int EARLY_WRITE_SIZE = 0x10000;
+
+    // unpPtr at the last write: the next early write is due EARLY_WRITE_SIZE bytes after it. Counted
+    // from here and not from wrPtr, which stays at the start of a filter block until the whole block
+    // is decoded (UnpWriteBuf writes only up to it), so a pending filter does not cause a write per symbol
+    private int lastWritePtr;
+
     // Filters stack, several entrances of same filter are possible
     private readonly List<UnpackFilter> prgStack = new();
 
@@ -272,8 +281,15 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
 
             // System.out.println(((wrPtr - unpPtr) &
             // Compress.MAXWINMASK)+":"+wrPtr+":"+unpPtr);
-            if (((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 260 && wrPtr != unpPtr)
+            if (
+                wrPtr != unpPtr
+                && (
+                    ((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 260
+                    || ((unpPtr - lastWritePtr) & PackDef.MAXWINMASK) >= EARLY_WRITE_SIZE
+                )
+            )
             {
+                lastWritePtr = unpPtr;
                 UnpWriteBuf();
                 if (destUnpSize < 0)
                 {
@@ -852,6 +868,7 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
 
             unpPtr = 0;
             wrPtr = 0;
+            lastWritePtr = 0;
             PpmEscChar = 2;
             WriteBorder = Math.Min(MaxWinSize, UNPACK_MAX_WRITE) & MaxWinMask;
 

@@ -29,9 +29,10 @@ internal static class UnpackGlobal
     // allocation. Must be equal or larger than MAX_ANALYZE_SIZE.
     public const int MAX_FILTER_BLOCK_SIZE = 0x400000;
 
-    // Write data in 4 MB or smaller blocks. Must not exceed PACK_MAX_WRITE,
+    // Write data in 64 KB or smaller blocks, so a caller that reads only the start of an entry
+    // does not wait for (and pay for) decoding 4 MB of it. Must not exceed PACK_MAX_WRITE,
     // so we keep number of buffered filter in unpacker reasonable.
-    public const int UNPACK_MAX_WRITE = 0x400000;
+    public const int UNPACK_MAX_WRITE = 0x10000;
 }
 
 // Decode compressed bit fields to alphabet numbers.

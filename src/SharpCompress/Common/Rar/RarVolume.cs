@@ -64,7 +64,13 @@ public abstract class RarVolume : Volume
                             _maxCompressionAlgorithm = fh.CompressionAlgorithm;
                         }
 
+                        // Opening an entry can leave the shared stream inside its payload.
+                        var nextHeader = Mode == StreamingMode.Seekable ? Stream.Position : -1;
                         yield return CreateFilePart(lastMarkHeader!, fh);
+                        if (nextHeader >= 0 && Stream.Position != nextHeader)
+                        {
+                            Stream.Position = nextHeader;
+                        }
                     }
                     break;
                 case HeaderType.Service:
@@ -127,7 +133,12 @@ public abstract class RarVolume : Volume
                             _maxCompressionAlgorithm = fh.CompressionAlgorithm;
                         }
 
+                        var nextHeader = Mode == StreamingMode.Seekable ? Stream.Position : -1;
                         yield return CreateFilePart(lastMarkHeader!, fh);
+                        if (nextHeader >= 0 && Stream.Position != nextHeader)
+                        {
+                            Stream.Position = nextHeader;
+                        }
                     }
                     break;
                 case HeaderType.Service:
