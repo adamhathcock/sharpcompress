@@ -22,10 +22,10 @@ internal class BitInput : IDisposable
         get => inBit;
         set => inBit = value;
     }
+
     private readonly byte[] _privateBuffer = ArrayPool<byte>.Shared.Rent(MAX_SIZE);
     private bool _disposed;
 
-    /// <summary>  </summary>
     internal BitInput() => InBuf = _privateBuffer;
 
     internal byte[] InBuf { get; }
@@ -59,31 +59,22 @@ internal class BitInput : IDisposable
         // TODO uint
         (uint)GetBits();
 
-    /// <summary>
-    /// (also named fgetbits)
-    /// </summary>
-    /// <returns>
-    /// the bits (unsigned short)
-    /// </returns>
-    internal int GetBits() =>
-        //      int BitField=0;
-        //      BitField|=(int)(inBuf[inAddr] << 16)&0xFF0000;
-        //      BitField|=(int)(inBuf[inAddr+1] << 8)&0xff00;
-        //      BitField|=(int)(inBuf[inAddr+2])&0xFF;
-        //      BitField >>>= (8-inBit);
-        //      return (BitField & 0xffff);
-        (
-            (
-                Utility.URShift(
-                    (
-                        ((InBuf[inAddr] & 0xff) << 16)
-                        + ((InBuf[inAddr + 1] & 0xff) << 8)
-                        + ((InBuf[inAddr + 2] & 0xff))
-                    ),
-                    (8 - inBit)
-                )
-            ) & 0xffff
-        );
+    /// <summary>Peek at the next 16 bits without advancing the input.</summary>
+    internal int GetBits()
+    {
+        var offset = inAddr;
+        var bits = InBuf[offset] << 16;
+        if (offset < MAX_SIZE - 2)
+        {
+            bits |= (InBuf[offset + 1] << 8) | InBuf[offset + 2];
+        }
+        else if (offset == MAX_SIZE - 2)
+        {
+            // Zero-fill missing lookahead without moving the rental into the 64 KiB pool bucket.
+            bits |= InBuf[offset + 1] << 8;
+        }
+        return (bits >> (8 - inBit)) & 0xffff;
+    }
 
     /// <summary> Indicates an Overfow</summary>
     /// <param name="IncPtr">how many bytes to inc
