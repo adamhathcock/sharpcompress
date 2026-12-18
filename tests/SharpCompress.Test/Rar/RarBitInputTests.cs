@@ -14,7 +14,11 @@ public class RarBitInputTests
 
         Assert.Equal(0xABCD, input.GetBits());
         input.AddBits(4);
-        Assert.Equal(0xBC, input.GetBits() >> 8);
+        Assert.Equal(0xBCD0, input.GetBits());
         Assert.True(input.Overflow(2));
+        input.AddBits(4);
+        Assert.Equal(0xCD00, input.GetBits());
+        input.AddBits(4);
+        Assert.Equal(0xD000, input.GetBits());
     }
 }
