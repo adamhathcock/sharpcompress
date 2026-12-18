@@ -5,11 +5,16 @@ internal class Decode
     internal Decode()
         : this(new int[2]) { }
 
-    protected Decode(int[] customDecodeNum)
+    /// <param name="customDecodeNum">The code list, one item per alphabet item</param>
+    /// <param name="quickBits">See <see cref="QuickBits"/>: more for larger alphabets, as unrar does</param>
+    protected Decode(int[] customDecodeNum, int quickBits = 7)
     {
         DecodeLen = new int[16];
         DecodePos = new int[16];
         DecodeNum = customDecodeNum;
+        QuickBits = quickBits;
+        QuickLen = new byte[1 << quickBits];
+        QuickNum = new ushort[1 << quickBits];
     }
 
     /// <summary> returns the decode Length array</summary>
@@ -31,15 +36,14 @@ internal class Decode
 
     /// <summary>
     /// Codes of up to this many bits are decoded with one lookup in <see cref="QuickLen"/> and
-    /// <see cref="QuickNum"/> instead of searching <see cref="DecodeLen"/> (as unrar does).
+    /// <see cref="QuickNum"/> instead of searching <see cref="DecodeLen"/> (as unrar does). More bits
+    /// decode more codes quickly but cost more to build with every new table.
     /// </summary>
-    internal int QuickBits { get; set; }
+    internal int QuickBits { get; }
 
     /// <summary>Bit length of the code that starts with each <see cref="QuickBits"/>-bit value</summary>
-    internal byte[] QuickLen { get; } = new byte[1 << MaxQuickBits];
+    internal byte[] QuickLen { get; }
 
     /// <summary>Alphabet item of the code that starts with each <see cref="QuickBits"/>-bit value</summary>
-    internal int[] QuickNum { get; } = new int[1 << MaxQuickBits];
-
-    internal const int MaxQuickBits = 10;
+    internal ushort[] QuickNum { get; }
 }

@@ -125,11 +125,7 @@ internal static class UnpackUtility
         dec.MaxNum = size;
 
         // Quick decode tables (as unrar's MakeDecodeTables): for every QuickBits-bit prefix of a code
-        // that is not longer than QuickBits, its bit length and alphabet item. Larger alphabets get
-        // more bits: more codes decode quickly, but building the table costs more.
-        dec.QuickBits = size is Decode.PackDef.NC or Decode.PackDef.NC20
-            ? Decode.Decode.MaxQuickBits
-            : Decode.Decode.MaxQuickBits - 3;
+        // that is not longer than QuickBits, its bit length and alphabet item
         var quickSize = 1 << dec.QuickBits;
         var decodeLen = dec.DecodeLen;
         for (var code = 0; code < quickSize; code++)
@@ -143,7 +139,7 @@ internal static class UnpackUtility
             }
 
             dec.QuickLen[code] = (byte)bits;
-            dec.QuickNum[code] = dec.DecodeNum[n];
+            dec.QuickNum[code] = (ushort)dec.DecodeNum[n];
         }
     }
 }
