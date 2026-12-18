@@ -127,6 +127,7 @@ public class SymbolicLinkExtractionTests : TestBase
     [Theory]
     [InlineData("../lib/file")]
     [InlineData("./../../lib/file")]
+    [InlineData(".//.././../lib//file")]
     public async Task SymbolicLinkTargetWithLeadingParents_ShouldReachHandlerUnchanged(
         string target
     )
@@ -148,6 +149,19 @@ public class SymbolicLinkExtractionTests : TestBase
 
         Assert.Null(await ExtractAsync("Archive", archivePath, destinationDirectory, options));
         Assert.Equal(target, receivedTarget);
+    }
+
+    [Theory]
+    [InlineData("dir//./..")]
+    [InlineData("../.../../file")]
+    [InlineData("dir/..//")]
+    public void ParentAfterNamedComponent_IsRejectedEvenWithinDestination(string target)
+    {
+        var root = DirectoryManagement.GetFullDestinationDirectoryPath(SCRATCH_FILES_PATH);
+        var link = Path.Combine(root, "app", "bin", "link");
+        Assert.Throws<ExtractionException>(() =>
+            DirectoryManagement.EnsureLinkTargetInDestinationDirectory(link, target, root)
+        );
     }
 
     private static void CreateReparsePoint(string linkPath, string linkTarget)

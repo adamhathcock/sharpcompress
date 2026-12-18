@@ -123,21 +123,19 @@ internal static class DirectoryManagement
         // GetFullPath collapses ".." before the filesystem follows links. A named component
         // could be a link created even later in the archive, so only allow leading "..".
         var seenNamedComponent = false;
-        foreach (
-            var part in linkTarget.Split(
-                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                StringSplitOptions.RemoveEmptyEntries
-            )
-        )
+        var remaining = linkTarget.AsSpan();
+        while (TryReadPathComponent(ref remaining, out var part))
         {
-            if (part == ".." && seenNamedComponent)
+            if (part.SequenceEqual("..".AsSpan()))
             {
-                throw new ExtractionException(
-                    "Entry is trying to create a symbolic link whose target contains '..' after a named path component."
-                );
+                if (seenNamedComponent)
+                {
+                    throw new ExtractionException(
+                        "Entry is trying to create a symbolic link whose target contains '..' after a named path component."
+                    );
+                }
             }
-
-            if (part is not ("." or ".."))
+            else if (!part.SequenceEqual(".".AsSpan()))
             {
                 seenNamedComponent = true;
             }
@@ -197,6 +195,21 @@ internal static class DirectoryManagement
                 exception
             );
         }
+    }
+
+    private static bool TryReadPathComponent(
+        ref ReadOnlySpan<char> path,
+        out ReadOnlySpan<char> part
+    )
+    {
+        while (!path.IsEmpty && IsDirectorySeparator(path[0]))
+        {
+            path = path.Slice(1);
+        }
+        var end = path.IndexOfAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        part = end < 0 ? path : path.Slice(0, end);
+        path = end < 0 ? default : path.Slice(end + 1);
+        return !part.IsEmpty;
     }
 
     private static bool IsDirectorySeparator(char value) =>
