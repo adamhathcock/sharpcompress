@@ -627,7 +627,9 @@ WinZip AES authentication is always checked, including when `CheckCrc` is disabl
 
 7z AES key derivation accepts iteration exponents 0 through 24 and the special `0x3F` direct-key mode. Larger iteration exponents throw `NotSupportedException` before key derivation, including when salt and IV are absent.
 
-When using `SymbolicLinkHandler`, directory extraction rejects link targets outside the extraction root and never follows symbolic links or reparse points while extracting later entries. The handler itself remains trusted application code.
+When using `SymbolicLinkHandler`, directory extraction rejects link targets outside the extraction root and never follows symbolic links or reparse points while extracting later entries. Leading `..` segments are allowed if the target stays inside the root. A `..` after a named component (for example, `lib/../file`) is rejected because that component could be a symbolic link.
+
+The handler itself remains trusted application code. Single-file methods such as `WriteToFile` and `WriteEntryToFile` pass the target directly to the handler. When using those methods, validate the target in your handler before creating a link.
 
 ### Options matrix
 

@@ -72,8 +72,9 @@ public sealed record ExtractionOptions : IExtractionOptions
     /// <remarks>
     /// <b>Breaking change:</b> Changed from field to property in version 0.40.0.
     /// If no handler is provided, symbolic links are silently skipped during extraction.
-    /// Directory extraction rejects link targets outside the destination directory and does not
-    /// follow symbolic links or reparse points in later entry paths.
+    /// Directory extraction rejects targets outside the destination directory and targets with
+    /// ".." after a named path component. It does not follow links or reparse points in later
+    /// entry paths. For single-file extraction, the handler must validate the target.
     /// </remarks>
     public Action<string, string>? SymbolicLinkHandler { get; set; }
 
