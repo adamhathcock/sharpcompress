@@ -78,19 +78,12 @@ internal static class DirectoryManagement
             return;
         }
 
-        var relativeDestinationPath = destinationPath.Substring(
-            fullDestinationDirectoryPath.Length
-        );
+        var remaining = destinationPath.AsSpan(fullDestinationDirectoryPath.Length);
         var path = destinationDirectoryPath;
 
-        foreach (
-            var pathPart in relativeDestinationPath.Split(
-                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                StringSplitOptions.RemoveEmptyEntries
-            )
-        )
+        while (TryReadPathComponent(ref remaining, out var pathPart))
         {
-            path = Path.Combine(path, pathPart);
+            path = Path.Combine(path, pathPart.ToString());
 
             if (!PathExistsAndIsNotReparsePoint(path))
             {
