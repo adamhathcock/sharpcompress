@@ -70,6 +70,7 @@
 
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using SharpCompress.Algorithms;
 using SharpCompress.Common;
 
@@ -304,6 +305,7 @@ internal sealed partial class DeflateManager
     // An index in this array is thus a window index modulo 32K.
 
     private short[] head; // Heads of the hash chains or NIL.
+    private bool hashChainsPopulated;
 
     private int ins_h; // hash index of string to be inserted
     private int hash_size; // number of elements in hash table
@@ -340,7 +342,7 @@ internal sealed partial class DeflateManager
     private CompressionLevel compressionLevel; // compression level (1..9)
     private CompressionStrategy compressionStrategy; // favor or force Huffman coding
 
-    private readonly short[] dyn_ltree; // literal and length tree
+    private short[] dyn_ltree; // literal and length tree
     private readonly short[] dyn_dtree; // distance tree
     private readonly short[] bl_tree; // Huffman tree for bit lengths
 
@@ -352,7 +354,7 @@ internal sealed partial class DeflateManager
     private readonly short[] bl_count = new short[InternalConstants.MAX_BITS + 1];
 
     // heap used to build the Huffman trees
-    private readonly int[] heap = new int[(2 * InternalConstants.L_CODES) + 1];
+    private int[] heap;
 
     private int heap_len; // number of elements in the heap
     private int heap_max; // element of largest frequency
@@ -361,7 +363,7 @@ internal sealed partial class DeflateManager
     // The same heap array is used to build all trees.
 
     // Depth of each subtree used as tie breaker for trees of equal frequency
-    private readonly sbyte[] depth = new sbyte[(2 * InternalConstants.L_CODES) + 1];
+    private sbyte[] depth;
 
     private int _lengthOffset; // index for literals or lengths
 
@@ -407,7 +409,6 @@ internal sealed partial class DeflateManager
 
     internal DeflateManager()
     {
-        dyn_ltree = new short[HEAP_SIZE * 2];
         dyn_dtree = new short[((2 * InternalConstants.D_CODES) + 1) * 2]; // distance tree
         bl_tree = new short[((2 * InternalConstants.BL_CODES) + 1) * 2]; // Huffman tree for bit lengths
     }
@@ -419,6 +420,7 @@ internal sealed partial class DeflateManager
 
         // clear the hash - workitem 9063
         Array.Clear(head, 0, hash_size);
+        hashChainsPopulated = false;
 
         //for (int i = 0; i < hash_size; i++) head[i] = 0;
 
@@ -1176,9 +1178,7 @@ internal sealed partial class DeflateManager
     //    option -- not supported here).
     private void _fillWindow()
     {
-        int n,
-            m;
-        int p;
+        int n;
         int more; // Amount of free space at the end of the window.
 
         do
@@ -1206,30 +1206,16 @@ internal sealed partial class DeflateManager
                 strstart -= w_size; // we now have strstart >= MAX_DIST
                 blockStart -= w_size;
 
-                // Slide the hash table (could be avoided with 32 bit values
-                // at the expense of memory usage). We slide even when level == 0
-                // to keep the hash table consistent if we switch back to level > 0
-                // later. (Using level 0 permanently is not an optimal usage of
-                // zlib, so we don't care about this pathological case.)
-
-                n = hash_size;
-                p = n;
-                do
+                // Stored blocks never add hash entries. Until a dictionary or a
+                // matching deflater has used the tables, head remains all NIL and
+                // prev is unreachable, so sliding either table is wasted work.
+                // Once populated, keep sliding even at level 0: SetParams may
+                // switch back to matching and must see the same history.
+                if (hashChainsPopulated)
                 {
-                    m = (head[--p] & 0xffff);
-                    head[p] = (short)((m >= w_size) ? (m - w_size) : 0);
-                } while (--n != 0);
-
-                n = w_size;
-                p = n;
-                do
-                {
-                    m = (prev[--p] & 0xffff);
-                    prev[p] = (short)((m >= w_size) ? (m - w_size) : 0);
-
-                    // If n is not on any hash chain, prev[n] is garbage but
-                    // its value will never be used.
-                } while (--n != 0);
+                    SlideHashTable(head, hash_size, w_size);
+                    SlideHashTable(prev, w_size, w_size);
+                }
                 more += w_size;
             }
 
@@ -1271,6 +1257,7 @@ internal sealed partial class DeflateManager
     // matches. It is used only for the fast compression options.
     internal BlockState DeflateFast(FlushType flush)
     {
+        hashChainsPopulated = true;
         //    short hash_head = 0; // head of the hash chain
         var hash_head = 0; // head of the hash chain
         bool bflush; // set if current block must be flushed
@@ -1401,6 +1388,7 @@ internal sealed partial class DeflateManager
     // no better match at the next window position.
     internal BlockState DeflateSlow(FlushType flush)
     {
+        hashChainsPopulated = true;
         //    short hash_head = 0;    // head of hash chain
         var hash_head = 0; // head of hash chain
         bool bflush; // set if current block must be flushed
@@ -1578,7 +1566,6 @@ internal sealed partial class DeflateManager
     {
         var chain_length = config.MaxChainLength; // max hash chain length
         var scan = strstart; // current string
-        int match; // matched string
         int len; // length of current match
         var best_len = prev_length; // best match length so far
         var limit = strstart > (w_size - MIN_LOOKAHEAD) ? strstart - (w_size - MIN_LOOKAHEAD) : 0;
@@ -1590,12 +1577,10 @@ internal sealed partial class DeflateManager
 
         var wmask = w_mask;
 
-        var strend = strstart + MAX_MATCH;
-        var scan_end1 = window[scan + best_len - 1];
-        var scan_end = window[scan + best_len];
-
-        // The code is optimized for HASH_BITS >= 8 and MAX_MATCH-2 multiple of 16.
-        // It is easy to get rid of this optimization if necessary.
+        var scanStart = BinaryPrimitives.ReadUInt16LittleEndian(window.AsSpan(scan, 2));
+        var scanEnd = BinaryPrimitives.ReadUInt16LittleEndian(
+            window.AsSpan(scan + best_len - 1, 2)
+        );
 
         // Do not waste too much time if we already have a good match:
         if (prev_length >= config.GoodLength)
@@ -1612,15 +1597,12 @@ internal sealed partial class DeflateManager
 
         do
         {
-            match = cur_match;
-
             // Skip to next match if the match length cannot increase
             // or if the match length is less than 2:
             if (
-                window[match + best_len] != scan_end
-                || window[match + best_len - 1] != scan_end1
-                || window[match] != window[scan]
-                || window[++match] != window[scan + 1]
+                BinaryPrimitives.ReadUInt16LittleEndian(window.AsSpan(cur_match + best_len - 1, 2))
+                    != scanEnd
+                || BinaryPrimitives.ReadUInt16LittleEndian(window.AsSpan(cur_match, 2)) != scanStart
             )
             {
                 continue;
@@ -1631,25 +1613,14 @@ internal sealed partial class DeflateManager
             // It is not necessary to compare scan[2] and match[2] since they
             // are always equal when the other bytes match, given that
             // the hash keys are equal and that HASH_BITS >= 8.
-            scan += 2;
-            match++;
-
-            // We check for insufficient lookahead only every 8th comparison;
-            // the 256th check will be made at strstart+258.
-            do { } while (
-                window[++scan] == window[++match]
-                && window[++scan] == window[++match]
-                && window[++scan] == window[++match]
-                && window[++scan] == window[++match]
-                && window[++scan] == window[++match]
-                && window[++scan] == window[++match]
-                && window[++scan] == window[++match]
-                && window[++scan] == window[++match]
-                && scan < strend
-            );
-
-            len = MAX_MATCH - (strend - scan);
-            scan = strend - MAX_MATCH;
+            // Keep the original chain order, MAX_MATCH cap, and final lookahead
+            // clamp. Only the byte comparison changes; match selection does not.
+            len =
+                MIN_MATCH
+                + CountMatchBytes(
+                    window.AsSpan(scan + MIN_MATCH, MAX_MATCH - MIN_MATCH),
+                    window.AsSpan(cur_match + MIN_MATCH, MAX_MATCH - MIN_MATCH)
+                );
 
             if (len > best_len)
             {
@@ -1659,8 +1630,9 @@ internal sealed partial class DeflateManager
                 {
                     break;
                 }
-                scan_end1 = window[scan + best_len - 1];
-                scan_end = window[scan + best_len];
+                scanEnd = BinaryPrimitives.ReadUInt16LittleEndian(
+                    window.AsSpan(scan + best_len - 1, 2)
+                );
             }
         } while ((cur_match = (prev[cur_match & wmask] & 0xffff)) > limit && --chain_length != 0);
 
@@ -1727,22 +1699,39 @@ internal sealed partial class DeflateManager
         hash_mask = hash_size - 1;
         hash_shift = ((hash_bits + MIN_MATCH - 1) / MIN_MATCH);
 
-        window = ArrayPool<byte>.Shared.Rent(w_size * 2);
-        prev = ArrayPool<short>.Shared.Rent(w_size);
-        head = ArrayPool<short>.Shared.Rent(hash_size);
-        Array.Clear(window, 0, w_size * 2);
-        Array.Clear(prev, 0, w_size);
-        Array.Clear(head, 0, hash_size);
-
         // for memLevel==8, this will be 16384, 16k
         lit_bufsize = 1 << (memLevel + 6);
 
-        // Use a single array as the buffer for data pending compression,
-        // the output distance codes, and the output length codes (aka tree).
-        // orig comment: This works just fine since the average
-        // output size for (length,distance) codes is <= 24 bits.
-        pending = ArrayPool<byte>.Shared.Rent(lit_bufsize * 4);
-        Array.Clear(pending, 0, lit_bufsize * 4);
+        try
+        {
+            window = RentCleared<byte>(w_size * 2);
+            prev = RentCleared<short>(w_size);
+            // Reset initializes head in _InitializeLazyMatch before the first lookup.
+            head = ArrayPool<short>.Shared.Rent(hash_size);
+            pending = RentCleared<byte>(lit_bufsize * 4);
+            // Include internal nodes and the sentinel, not the pool's bucket padding.
+            dyn_ltree = RentCleared<short>(HEAP_SIZE * 2);
+            heap = RentCleared<int>(HEAP_SIZE);
+            depth = RentCleared<sbyte>(HEAP_SIZE);
+            InitializeStream(level, strategy);
+        }
+        catch
+        {
+            ReturnBuffers();
+            throw;
+        }
+        return ZlibConstants.Z_OK;
+    }
+
+    private static T[] RentCleared<T>(int length)
+    {
+        var buffer = ArrayPool<T>.Shared.Rent(length);
+        Array.Clear(buffer, 0, length);
+        return buffer;
+    }
+
+    private void InitializeStream(CompressionLevel level, CompressionStrategy strategy)
+    {
         _distanceOffset = lit_bufsize;
         _lengthOffset = (1 + 2) * lit_bufsize;
 
@@ -1755,7 +1744,6 @@ internal sealed partial class DeflateManager
         compressionStrategy = strategy;
 
         Reset();
-        return ZlibConstants.Z_OK;
     }
 
     internal void Reset()
@@ -1801,6 +1789,22 @@ internal sealed partial class DeflateManager
 
     private void ReturnBuffers()
     {
+        treeLiterals.dyn_tree = null;
+        if (depth is not null)
+        {
+            ArrayPool<sbyte>.Shared.Return(depth, clearArray: true);
+            depth = null;
+        }
+        if (heap is not null)
+        {
+            ArrayPool<int>.Shared.Return(heap, clearArray: true);
+            heap = null;
+        }
+        if (dyn_ltree is not null)
+        {
+            ArrayPool<short>.Shared.Return(dyn_ltree, clearArray: true);
+            dyn_ltree = null;
+        }
         if (pending is not null)
         {
             ArrayPool<byte>.Shared.Return(pending, clearArray: true);
@@ -1887,6 +1891,7 @@ internal sealed partial class DeflateManager
         // s->lookahead stays null, so s->ins_h will be recomputed at the next
         // call of fill_window.
 
+        hashChainsPopulated = true;
         ins_h = window[0] & 0xff;
         ins_h = (((ins_h) << hash_shift) ^ (window[1] & 0xff)) & hash_mask;
 

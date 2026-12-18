@@ -103,13 +103,11 @@ public class BufferPoolLifetimeTests
         Assert.Equal(1, pool.ReturnCount);
         Assert.Single(pool.Active);
 
-#if !LEGACY_DOTNET
         if (asyncDispose)
         {
-            await stream.DisposeAsync();
+            await using (stream.DisposeAsyncScope().ConfigureAwait(false)) { }
         }
         else
-#endif
         {
             stream.Dispose();
         }
@@ -238,7 +236,7 @@ public class BufferPoolLifetimeTests
             stream.Dispose();
         }
         stream.Dispose();
-#if !LEGACY_DOTNET
+#if STREAM_DISPOSEASYNC
         await stream.DisposeAsync();
 #else
         await Task.CompletedTask;
@@ -479,6 +477,7 @@ public class BufferPoolLifetimeTests
     [Fact]
     public async Task TarHeader_ReadAsync_ParsesBeforeReturningBuffer()
     {
+        using var scope = TestTime.Freeze();
         var pool = new TrackingPool<byte>();
         using var source = new MemoryStream();
         var expected = new TarHeader(new ArchiveEncoding())
@@ -497,7 +496,7 @@ public class BufferPoolLifetimeTests
         Assert.Equal(expected.Name, actual.Name);
         Assert.Equal(expected.Size, actual.Size);
         Assert.Equal(expected.EntryType, actual.EntryType);
-        Assert.Equal(expected.LastModifiedTime, actual.LastModifiedTime.ToUniversalTime());
+        Assert.Equal(expected.LastModifiedTime, actual.LastModifiedTime);
         Assert.Equal(1, pool.ReturnCount);
         Assert.Empty(pool.Active);
         Assert.True(source.CanRead);

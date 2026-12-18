@@ -1,27 +1,18 @@
 using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.Compressors.Filters;
 
 namespace SharpCompress.Compressors.Xz.Filters;
 
 public partial class X86Filter
 {
-    public override async Task<int> ReadAsync(
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    public override Task<int> ReadAsync(
         byte[] buffer,
         int offset,
         int count,
         CancellationToken cancellationToken
-    )
-    {
-        var bytesRead = await BaseStream
-            .ReadAsync(buffer, offset, count, cancellationToken)
-            .ConfigureAwait(false);
-        BranchExecFilter.X86Converter(buffer, _ip, ref _state);
-        _ip += (uint)bytesRead;
-        return bytesRead;
-    }
+    ) => ReadBaseAsync(buffer, offset, count, cancellationToken);
 
 #if !LEGACY_DOTNET
     public override async ValueTask<int> ReadAsync(
@@ -29,13 +20,14 @@ public partial class X86Filter
         CancellationToken cancellationToken = default
     )
     {
-        var bytesRead = await BaseStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        // X86Converter requires byte[], so we need to copy to an array
-        var arrayBuffer = buffer.Slice(0, bytesRead).ToArray();
-        BranchExecFilter.X86Converter(arrayBuffer, _ip, ref _state);
-        arrayBuffer.AsSpan(0, bytesRead).CopyTo(buffer.Span);
-        _ip += (uint)bytesRead;
-        return bytesRead;
+        if (
+            BaseStream is BcjFilterStream filter
+            && filter.TryReadBuffered(buffer, cancellationToken, out var read)
+        )
+        {
+            return read;
+        }
+        return await BaseStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
     }
 #endif
 }

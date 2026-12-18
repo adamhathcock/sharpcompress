@@ -27,17 +27,21 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
     {
         if (!_disposed)
         {
-            if (UnpackV1.IsValueCreated && UnpackV1.Value is IDisposable unpackV1)
-            {
-                unpackV1.Dispose();
-            }
-            if (UnpackV2017.IsValueCreated && UnpackV2017.Value is IDisposable unpackV2017)
-            {
-                unpackV2017.Dispose();
-            }
-
+            DisposeUnpackers();
             _disposed = true;
             base.Dispose();
+        }
+    }
+
+    private void DisposeUnpackers()
+    {
+        if (UnpackV1.IsValueCreated && UnpackV1.Value is IDisposable unpackV1)
+        {
+            unpackV1.Dispose();
+        }
+        if (UnpackV2017.IsValueCreated && UnpackV2017.Value is IDisposable unpackV2017)
+        {
+            unpackV2017.Dispose();
         }
     }
 
@@ -92,13 +96,20 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
         return new MultiVolumeRarReader(streamArray, options ?? ReaderOptions.ForExternalStream);
     }
 
+    /// <summary>
+    /// Names and whole-file CRCs of the files split across volumes, in archive order. Set by
+    /// <c>RarArchive.ExtractAllEntries()</c>: the archive has already read the last part of each
+    /// split file, which a forward-only reader only reaches while it reads the data.
+    /// </summary>
+    internal Queue<(string? Key, long? Crc)>? SplitFileCrcs { get; set; }
+
     protected override IEnumerable<RarReaderEntry> GetEntries(Stream stream)
     {
         volume = new RarReaderVolume(stream, Options, 0);
         foreach (var fp in volume.ReadFileParts())
         {
             ValidateArchive(volume);
-            yield return new RarReaderEntry(volume.IsSolidArchive, fp, Options);
+            yield return CreateEntry(volume, fp);
         }
     }
 
@@ -108,8 +119,27 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
         await foreach (var fp in volume.ReadFilePartsAsync().ConfigureAwait(false))
         {
             ValidateArchive(volume);
-            yield return new RarReaderEntry(volume.IsSolidArchive, fp, Options);
+            yield return CreateEntry(volume, fp);
         }
+    }
+
+    private RarReaderEntry CreateEntry(RarVolume rarVolume, RarFilePart filePart)
+    {
+        var entry = new RarReaderEntry(rarVolume.IsSolidArchive, filePart, Options);
+        if (
+            SplitFileCrcs is { Count: > 0 }
+            && filePart.FileHeader.IsSplitAfter
+            && !filePart.FileHeader.IsSplitBefore
+        )
+        {
+            // The archive read the same headers in the same order; the name check guards that.
+            var (key, crc) = SplitFileCrcs.Dequeue();
+            if (key == entry.Key)
+            {
+                entry.SplitFileCrc = crc;
+            }
+        }
+        return entry;
     }
 
     protected virtual IEnumerable<FilePart> CreateFilePartEnumerableForCurrentEntry() =>

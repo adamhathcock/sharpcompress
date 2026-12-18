@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -59,7 +60,11 @@ public partial class SevenZipWriter
         ArchiveHeaderWriter.WriteRawHeader(headerStream, mainStreamsInfo, filesInfo);
 
         // Optionally compress the header
-        if (sevenZipOptions.CompressHeader && headerStream.Length > 0)
+        // An encrypted header travels as an encoded (compressed) header.
+        if (
+            (sevenZipOptions.CompressHeader || sevenZipOptions.EncryptHeader)
+            && headerStream.Length > 0
+        )
         {
             await WriteCompressedHeaderAsync(headerStream, endOfPackedData).ConfigureAwait(false);
         }
@@ -80,7 +85,12 @@ public partial class SevenZipWriter
         rawHeaderStream.Position = 0;
         var headerCompressor = new SevenZipStreamsCompressor(output);
         var headerPacked = await headerCompressor
-            .CompressAsync(rawHeaderStream, CompressionType.LZMA, sevenZipOptions.LzmaProperties)
+            .CompressAsync(
+                rawHeaderStream,
+                CompressionType.LZMA,
+                sevenZipOptions.LzmaProperties,
+                HeaderEncryption
+            )
             .ConfigureAwait(false);
 
         // Build EncodedHeader StreamsInfo (describes how to decompress the header)
@@ -102,22 +112,18 @@ public partial class SevenZipWriter
 
         // Write the encoded header to the output
         var headerStartPos = output.Position;
-        encodedHeaderStream.Position = 0;
-        await encodedHeaderStream.CopyToAsync(output).ConfigureAwait(false);
-
-        // Compute CRC of the encoded header
-        var headerCrc = Crc32Stream.Compute(
-            Crc32Stream.DEFAULT_POLYNOMIAL,
-            Crc32Stream.DEFAULT_SEED,
-            encodedHeaderStream.GetBuffer().AsSpan(0, (int)encodedHeaderStream.Length)
-        );
+        // Compute the CRC during the copy without materializing the pooled header.
+        using var crcStream = new Crc32Stream(output);
+        await encodedHeaderStream
+            .WriteToAsync(crcStream, CancellationToken.None)
+            .ConfigureAwait(false);
 
         // Back-patch signature header
         var nextHeaderOffset = (ulong)(headerStartPos - SevenZipSignatureHeaderWriter.HeaderSize);
         var nextHeaderSize = (ulong)encodedHeaderStream.Length;
 
         await SevenZipSignatureHeaderWriter
-            .WriteFinalAsync(output, nextHeaderOffset, nextHeaderSize, headerCrc)
+            .WriteFinalAsync(output, nextHeaderOffset, nextHeaderSize, crcStream.Crc)
             .ConfigureAwait(false);
 
         // Seek to end
@@ -133,22 +139,16 @@ public partial class SevenZipWriter
 
         // Write raw header directly
         var headerStartPos = output.Position;
-        rawHeaderStream.Position = 0;
-        await rawHeaderStream.CopyToAsync(output).ConfigureAwait(false);
-
-        // Compute CRC of the raw header
-        var headerCrc = Crc32Stream.Compute(
-            Crc32Stream.DEFAULT_POLYNOMIAL,
-            Crc32Stream.DEFAULT_SEED,
-            rawHeaderStream.GetBuffer().AsSpan(0, (int)rawHeaderStream.Length)
-        );
+        // Compute the CRC during the copy without materializing the pooled header.
+        using var crcStream = new Crc32Stream(output);
+        await rawHeaderStream.WriteToAsync(crcStream, CancellationToken.None).ConfigureAwait(false);
 
         // Back-patch signature header
         var nextHeaderOffset = (ulong)(headerStartPos - SevenZipSignatureHeaderWriter.HeaderSize);
         var nextHeaderSize = (ulong)rawHeaderStream.Length;
 
         await SevenZipSignatureHeaderWriter
-            .WriteFinalAsync(output, nextHeaderOffset, nextHeaderSize, headerCrc)
+            .WriteFinalAsync(output, nextHeaderOffset, nextHeaderSize, crcStream.Crc)
             .ConfigureAwait(false);
 
         // Seek to end
@@ -158,6 +158,7 @@ public partial class SevenZipWriter
     /// <summary>
     /// Asynchronously writes a file entry to the 7z archive.
     /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public override async ValueTask WriteAsync(
         string filename,
         Stream source,
@@ -203,6 +204,7 @@ public partial class SevenZipWriter
                 progressStream,
                 sevenZipOptions.CompressionType,
                 sevenZipOptions.LzmaProperties,
+                Encryption,
                 cancellationToken
             )
             .ConfigureAwait(false);

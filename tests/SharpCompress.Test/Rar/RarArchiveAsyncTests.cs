@@ -1,10 +1,13 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Rar;
 using SharpCompress.Common;
+using SharpCompress.Common.Rar;
 using SharpCompress.Compressors.LZMA.Utilities;
+using SharpCompress.Compressors.Rar;
 using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using Xunit;
@@ -13,6 +16,52 @@ namespace SharpCompress.Test.Rar;
 
 public class RarArchiveAsyncTests : ArchiveTests
 {
+    [Fact]
+    public async Task Rar_Entry_Stream_Awaits_Volume_Enumerator_Disposal_Once()
+    {
+        using var archive = (RarArchive)
+            RarArchive.OpenArchive(Path.Combine(TEST_ARCHIVES_PATH, "Rar.rar"));
+        var part = archive
+            .Entries.OfType<RarArchiveEntry>()
+            .First(entry => !entry.IsDirectory)
+            .Parts.Cast<RarFilePart>()
+            .First();
+        var allowDisposal = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var disposalCount = 0;
+
+        async IAsyncEnumerable<RarFilePart> GetParts()
+        {
+            try
+            {
+                yield return part;
+            }
+            finally
+            {
+                await allowDisposal.Task.ConfigureAwait(false);
+                disposalCount++;
+            }
+        }
+
+        var volumes = await MultiVolumeReadOnlyAsyncStream.Create(GetParts());
+        await using var stream = new RarStream(archive.UnpackV1.Value, part.FileHeader, volumes);
+        var disposal = stream.DisposeAsync();
+        try
+        {
+            Assert.False(disposal.IsCompleted);
+        }
+        finally
+        {
+            allowDisposal.SetResult(true);
+            await disposal;
+        }
+
+        stream.Dispose();
+        await volumes.DisposeAsync();
+        Assert.Equal(1, disposalCount);
+    }
+
     [Theory]
     [InlineData("Rar15.rar")]
     [InlineData("Rar2.rar")]
@@ -44,9 +93,8 @@ public class RarArchiveAsyncTests : ArchiveTests
 
     [Fact]
     public async ValueTask Rar_EncryptedFileAndHeader_NoPasswordExceptionTest_Async() =>
-        await Assert.ThrowsAsync(
-            typeof(CryptographicException),
-            async () => await ReadRarPasswordAsync("Rar.encrypted_filesAndHeader.rar", null)
+        await Assert.ThrowsAsync(typeof(CryptographicException), async () =>
+            await ReadRarPasswordAsync("Rar.encrypted_filesAndHeader.rar", null)
         );
 
     [Fact]
@@ -55,16 +103,14 @@ public class RarArchiveAsyncTests : ArchiveTests
 
     [Fact]
     public async ValueTask Rar5_EncryptedFileAndHeader_Archive_Err_Async() =>
-        await Assert.ThrowsAsync(
-            typeof(CryptographicException),
-            async () => await ReadRarPasswordAsync("Rar5.encrypted_filesAndHeader.rar", "failed")
+        await Assert.ThrowsAsync(typeof(CryptographicException), async () =>
+            await ReadRarPasswordAsync("Rar5.encrypted_filesAndHeader.rar", "failed")
         );
 
     [Fact]
     public async ValueTask Rar5_EncryptedFileAndHeader_NoPasswordExceptionTest_Async() =>
-        await Assert.ThrowsAsync(
-            typeof(CryptographicException),
-            async () => await ReadRarPasswordAsync("Rar5.encrypted_filesAndHeader.rar", null)
+        await Assert.ThrowsAsync(typeof(CryptographicException), async () =>
+            await ReadRarPasswordAsync("Rar5.encrypted_filesAndHeader.rar", null)
         );
 
     [Fact]
@@ -73,9 +119,8 @@ public class RarArchiveAsyncTests : ArchiveTests
 
     [Fact]
     public async ValueTask Rar_EncryptedFileOnly_Archive_Err_Async() =>
-        await Assert.ThrowsAsync(
-            typeof(CryptographicException),
-            async () => await ReadRarPasswordAsync("Rar5.encrypted_filesOnly.rar", "failed")
+        await Assert.ThrowsAsync(typeof(CryptographicException), async () =>
+            await ReadRarPasswordAsync("Rar5.encrypted_filesOnly.rar", "failed")
         );
 
     [Fact]
@@ -317,6 +362,57 @@ public class RarArchiveAsyncTests : ArchiveTests
             ],
             true
         );
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async ValueTask Rar5_MultiSolid_ExtractAllEntries_Crc_Matches_Entries_Async(bool extract)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var archive = await RarArchive.OpenAsyncArchive(
+            Enumerable
+                .Range(1, 6)
+                .Select(i => new FileInfo(
+                    Path.Combine(TEST_ARCHIVES_PATH, $"Rar.multi.solid.part{i:00}.rar")
+                ))
+                .ToArray(),
+            cancellationToken: cancellationToken
+        );
+        var expected = new List<(string?, long)>();
+        var hasSplitEntry = false;
+        await foreach (var entry in archive.EntriesAsync.WithCancellation(cancellationToken))
+        {
+            hasSplitEntry |= entry.IsSplitAfter;
+            if (!entry.IsDirectory)
+            {
+                expected.Add((entry.Key, entry.Crc));
+            }
+        }
+        Assert.True(hasSplitEntry);
+
+        // The archive has already read every volume, so the CRC is right before extraction too.
+        var beforeExtraction = new List<(string?, long)>();
+        var entries = new List<IEntry>();
+        await using (var reader = await archive.ExtractAllEntriesAsync())
+        {
+            while (await reader.MoveToNextEntryAsync(cancellationToken))
+            {
+                var entry = reader.Entry;
+                if (!entry.IsDirectory)
+                {
+                    beforeExtraction.Add((entry.Key, entry.Crc));
+                    entries.Add(entry);
+                    if (extract)
+                    {
+                        await reader.WriteEntryToAsync(Stream.Null, cancellationToken);
+                    }
+                }
+            }
+        }
+
+        Assert.Equal(expected, beforeExtraction);
+        Assert.Equal(expected, entries.Select(entry => (entry.Key, entry.Crc)).ToList());
+    }
 
     [Fact]
     public async ValueTask RarNoneArchiveFileRead_Async() =>
@@ -783,5 +879,42 @@ public class RarArchiveAsyncTests : ArchiveTests
             await entry.WriteToDirectoryAsync(SCRATCH_FILES_PATH);
         }
         VerifyFiles();
+    }
+
+    /// <summary>
+    /// Older WinRAR versions declared the extra record in the RAR5 recovery
+    /// service header ("RR") one byte too short. The parser must not treat
+    /// the trailing byte as the start of another record.
+    /// </summary>
+    [Fact]
+    public async ValueTask Rar5_Short_Extra_Record_Archive_Async()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.short_extra_record.rar")
+        );
+        await using var archive = await RarArchive.OpenAsyncArchive(new AsyncOnlyStream(stream));
+
+        var entries = await archive.EntriesAsync.ToListAsync();
+        var entry = Assert.Single(entries);
+        Assert.Equal("a.txt", entry.Key);
+        using var output = new MemoryStream();
+        await entry.WriteToAsync(output);
+        Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+    }
+
+    [Fact]
+    public async ValueTask Rar2_Main_Header_Comment_Archive_Async()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar2.main_header_comment.rar")
+        );
+        await using var archive = await RarArchive.OpenAsyncArchive(new AsyncOnlyStream(stream));
+
+        var entries = await archive.EntriesAsync.ToListAsync();
+        var entry = Assert.Single(entries);
+        Assert.Equal("a.txt", entry.Key);
+        using var output = new MemoryStream();
+        await entry.WriteToAsync(output);
+        Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
     }
 }

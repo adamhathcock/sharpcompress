@@ -11,6 +11,21 @@ namespace SharpCompress.Test.Zip;
 
 public class ZipArchiveDuplicateTests
 {
+    [Fact]
+    public void Zip_Foreign_Removal_Does_Not_Release_Key_Or_Take_Ownership()
+    {
+        using var other = ZipArchive.CreateArchive();
+        using var source = new MemoryStream();
+        var foreign = other.AddEntry("same", source, true);
+        using (var archive = ZipArchive.CreateArchive())
+        {
+            archive.AddDirectoryEntry("same");
+            archive.RemoveEntry(foreign);
+            Assert.Throws<ArchiveException>(() => archive.AddDirectoryEntry("SAME"));
+        }
+        Assert.True(source.CanRead);
+    }
+
     [Theory]
     [InlineData("dir/file.txt", "DIR/FILE.TXT")]
     [InlineData("dir/file.txt", "dir\\file.txt")]

@@ -160,11 +160,8 @@ public class PpmdStream : Stream, IAsyncDisposable
         }
         catch
         {
-#if LEGACY_DOTNET && !NETSTANDARD2_1
-            instance.Dispose();
-#else
-            await instance.DisposeAsync().ConfigureAwait(false);
-#endif
+            // An encoder that failed to start must not flush a partial stream.
+            instance._modelH?.Dispose();
             throw;
         }
     }
@@ -190,13 +187,14 @@ public class PpmdStream : Stream, IAsyncDisposable
             {
                 _model.EncodeBlock(_stream, Stream.Null, true);
             }
+            _model = null;
             _modelH?.Dispose();
             _modelH = null;
         }
         base.Dispose(disposing);
     }
 
-#if !LEGACY_DOTNET || NETSTANDARD2_1
+#if STREAM_DISPOSEASYNC
     public override async ValueTask DisposeAsync()
 #else
     public async ValueTask DisposeAsync()
@@ -213,10 +211,11 @@ public class PpmdStream : Stream, IAsyncDisposable
             using var input = new PooledMemoryStream();
             await _model.EncodeBlockAsync(_stream, input, true).ConfigureAwait(false);
         }
+        _model = null;
         _modelH?.Dispose();
         _modelH = null;
 
-#if !LEGACY_DOTNET || NETSTANDARD2_1
+#if STREAM_DISPOSEASYNC
         await base.DisposeAsync().ConfigureAwait(false);
 #endif
     }
@@ -229,6 +228,8 @@ public class PpmdStream : Stream, IAsyncDisposable
         set => throw new NotSupportedException();
     }
 
+    private Model ActiveModel => _model ?? throw new ObjectDisposedException(nameof(PpmdStream));
+
     public override int Read(byte[] buffer, int offset, int count)
     {
         if (_compress)
@@ -238,7 +239,7 @@ public class PpmdStream : Stream, IAsyncDisposable
         var size = 0;
         if (_properties.Version == PpmdVersion.I1)
         {
-            size = _model.DecodeBlock(_stream, buffer, offset, count);
+            size = ActiveModel.DecodeBlock(_stream, buffer, offset, count);
         }
         if (_properties.Version == PpmdVersion.H)
         {
@@ -283,8 +284,8 @@ public class PpmdStream : Stream, IAsyncDisposable
         var size = 0;
         if (_properties.Version == PpmdVersion.I1)
         {
-            size = await _model
-                .DecodeBlockAsync(_stream, buffer, offset, count, cancellationToken)
+            size = await ActiveModel
+                .DecodeBlockAsync(_stream, buffer.AsMemory(offset, count), cancellationToken)
                 .ConfigureAwait(false);
         }
         if (_properties.Version == PpmdVersion.H)
@@ -338,12 +339,9 @@ public class PpmdStream : Stream, IAsyncDisposable
 
         if (_properties.Version == PpmdVersion.I1)
         {
-            // Need to use a temporary buffer since DecodeBlockAsync works with byte[]
-            var tempBuffer = new byte[count];
-            size = await _model
-                .DecodeBlockAsync(_stream, tempBuffer, 0, count, cancellationToken)
+            size = await ActiveModel
+                .DecodeBlockAsync(_stream, buffer, cancellationToken)
                 .ConfigureAwait(false);
-            tempBuffer.AsMemory(0, size).CopyTo(buffer);
         }
         if (_properties.Version == PpmdVersion.H)
         {
@@ -382,7 +380,7 @@ public class PpmdStream : Stream, IAsyncDisposable
     {
         if (_compress)
         {
-            _model.EncodeBlock(_stream, new MemoryStream(buffer, offset, count), false);
+            ActiveModel.EncodeBlock(_stream, new MemoryStream(buffer, offset, count), false);
         }
     }
 
@@ -396,7 +394,7 @@ public class PpmdStream : Stream, IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (_compress)
         {
-            await _model
+            await ActiveModel
                 .EncodeBlockAsync(
                     _stream,
                     new MemoryStream(buffer, offset, count),
@@ -416,13 +414,9 @@ public class PpmdStream : Stream, IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (_compress)
         {
-            await _model
-                .EncodeBlockAsync(
-                    _stream,
-                    new MemoryStream(buffer.ToArray()),
-                    false,
-                    cancellationToken
-                )
+            using var input = new ReadOnlyMemoryStream(buffer);
+            await ActiveModel
+                .EncodeBlockAsync(_stream, input, false, cancellationToken)
                 .ConfigureAwait(false);
         }
     }

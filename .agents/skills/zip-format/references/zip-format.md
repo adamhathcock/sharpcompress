@@ -190,8 +190,7 @@ Important SharpCompress behavior:
 
 - `StreamingZipHeaderFactory` reads post-data descriptors after the previous entry stream has been consumed.
 - Streaming descriptor parsing has compatibility logic for 32-bit and 64-bit sizes.
-- `ZipWriter` writes a descriptor with signature for non-seekable output when Zip64 is not required.
-- `ZipWriter` intentionally rejects Zip64 on non-seekable streams.
+- `ZipWriter` writes post-data descriptors for non-seekable output; when `ZipWriterOptions.UseZip64` is enabled, it writes the ZIP64 headers and 64-bit descriptors required by that mode.
 
 ## General Purpose Bit Flags
 
@@ -229,7 +228,7 @@ APPNOTE compression method IDs relevant to SharpCompress and nearby unsupported 
 | 93 | Zstandard | Read/write |
 | 95 | XZ | Read |
 | 98 | PPMd version I, Rev 1 | Read/write |
-| 99 | AE-x encryption marker | Read for WinZip AES handling |
+| 99 | AE-x encryption marker | Read AE-1/AE-2, write AE-2 |
 
 SharpCompress declares these in `ZipCompressionMethod.cs`:
 
@@ -309,7 +308,7 @@ SharpCompress write behavior:
 
 - `ZipWriterOptions.UseZip64` controls whether local headers reserve Zip64 extra data for entries.
 - `ZipWriter` emits Zip64 EOCD and locator when entry counts, central directory size, or offsets require them.
-- Non-seekable Zip64 writing is rejected because current post-data descriptor handling cannot safely represent the required Zip64 values in all cases.
+- Non-seekable output supports Zip64 when `ZipWriterOptions.UseZip64` is enabled before writing entries; the writer emits the required 64-bit data descriptors.
 
 ## Names, Comments, And Encoding
 
@@ -329,7 +328,9 @@ APPNOTE defines traditional PKWARE encryption, strong encryption features, centr
 
 SharpCompress behavior:
 
-- Traditional PKWARE-encrypted ZIP entries can be read when a password is supplied.
+- `ZipWriterOptions.Password` enables WinZip AES-256 by default. `EncryptionType` also supports AES-128 and traditional PKWARE encryption. File names and directories remain visible.
+- Traditional PKWARE writing uses bit 3 and a data descriptor, including on seekable output, so the password check byte comes from the high byte of the DOS modification time.
+- WinZip AES writing uses AE-2 with zero CRC and a 10-byte authentication tag. Compressed sizes include all encryption overhead.
 - WinZip AES entries use method 99 (`WinzipAes`) and extra field `0x9901`; SharpCompress reads the actual compression method from that extra data.
 - `ZipHeaderFactory.LoadHeader` rejects encrypted ZIP data that requires unsupported non-seekable handling.
 - Central directory encryption and broad strong encryption records are not general-purpose supported features. Keep this explicit in support claims.
@@ -372,10 +373,10 @@ Current ZIP support summary from `docs/FORMATS.md` and implementation:
 | Shrink | Yes | No | Legacy method 1 |
 | Reduce | Yes | No | Legacy methods 2-5 |
 | Implode | Yes | No | Legacy method 6 |
-| Zip64 | Yes | Yes | Writing requires seekable stream for Zip64 |
-| Data descriptors | Yes | Yes | Writer uses them for non-seekable non-Zip64 output |
-| Traditional PKWARE encryption | Yes | No | Password required |
-| WinZip AES | Yes | No | Method 99 + extra field `0x9901` |
+| Zip64 | Yes | Yes | Non-seekable writing is supported when enabled with `ZipWriterOptions.UseZip64` |
+| Data descriptors | Yes | Yes | Non-seekable output uses descriptors; Zip64 mode uses 64-bit descriptors |
+| Traditional PKWARE encryption | Yes | Yes | ZipCrypto; encrypted LZMA unsupported |
+| WinZip AES | Yes | Yes | Method 99 + extra field `0x9901`; write AES-128/256, encrypted LZMA unsupported |
 | Split/multi-volume ZIP | Yes | No | Use Archive API |
 
 ## SharpCompress Write Behavior
@@ -397,8 +398,7 @@ Important writer rules:
 
 - Local headers are written before payload data.
 - Seekable output lets SharpCompress patch CRC and size fields after compression.
-- Non-seekable output uses post-data descriptors for non-Zip64 entries.
-- Zip64 on non-seekable output is rejected.
+- Non-seekable output uses post-data descriptors. Set `ZipWriterOptions.UseZip64` before writing entries that may exceed classic ZIP limits; Zip64 mode emits 64-bit descriptors.
 - Zero-byte file entries are normalized to stored/no compression in the central directory.
 - Central directory entries are written on `Dispose` / `DisposeAsync`; callers must dispose writers to finalize archives.
 
@@ -410,8 +410,7 @@ Keep these limitations explicit in code comments, docs, and tests:
 - No XZ writing for ZIP entries.
 - No Deflate64, Shrink, Reduce, or Implode writing.
 - No general-purpose central directory encryption support.
-- No broad APPNOTE strong encryption record support beyond current traditional PKWARE and WinZip AES read paths.
-- No non-seekable Zip64 writing.
+- No broad APPNOTE strong encryption record support beyond traditional PKWARE and WinZip AES.
 - Unknown extra fields are not semantically modeled unless explicitly implemented.
 - ZipReader cannot seek across multi-volume/split archive parts; use ZipArchive for split archives.
 
@@ -449,6 +448,7 @@ Representative test files:
 - `tests/SharpCompress.Test/Zip/ZipReaderTests.cs`
 - `tests/SharpCompress.Test/Zip/ZipReaderAsyncTests.cs`
 - `tests/SharpCompress.Test/Zip/ZipWriterTests.cs`
+- `tests/SharpCompress.Test/Zip/ZipEncryptedWriterTests.cs`
 - `tests/SharpCompress.Test/Zip/ZipWriterAsyncTests.cs`
 - `tests/SharpCompress.Test/Zip/Zip64Tests.cs`
 - `tests/SharpCompress.Test/Zip/Zip64AsyncTests.cs`

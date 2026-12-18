@@ -39,8 +39,9 @@ public interface IExtractionOptions
     /// Delegate for writing symbolic links to disk.
     /// The first parameter is the source path (where the symlink is created).
     /// The second parameter is the target path (what the symlink refers to).
-    /// Directory extraction rejects link targets outside the destination directory and does not
-    /// follow symbolic links or reparse points in later entry paths.
+    /// Directory extraction rejects targets outside the destination directory and targets with
+    /// ".." after a named path component. It does not follow links or reparse points in later
+    /// entry paths. For single-file extraction, the handler must validate the target.
     /// </summary>
     Action<string, string>? SymbolicLinkHandler { get; set; }
 }

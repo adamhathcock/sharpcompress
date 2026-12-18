@@ -18,8 +18,8 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     private readonly bool _leaveOpen;
 
     private readonly int _dictionarySize;
-    private readonly OutWindow _outWindow = new();
-    private readonly RangeCoder.Decoder _rangeDecoder = new();
+    private readonly OutWindow _outWindow;
+    private RangeCoder.Decoder? _rangeDecoder;
     private Decoder? _decoder;
 
     private long _position;
@@ -33,10 +33,21 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     private bool _uncompressedChunk;
     private bool _needDictReset = true;
     private bool _needProps = true;
+#if !LEGACY_DOTNET
+    private bool _bufferedAsyncInputReady;
+#endif
 
     private readonly Encoder? _encoder;
     private byte[]? _asyncHeaderBuffer;
     private bool _isDisposed;
+    private ReadMode _readMode;
+
+    private enum ReadMode
+    {
+        None,
+        Synchronous,
+        Asynchronous,
+    }
 
     private LzmaStream(
         byte[] properties,
@@ -44,7 +55,8 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         long inputSize,
         long outputSize,
         bool isLzma2,
-        bool leaveOpen = false
+        bool leaveOpen = false,
+        OutWindow? reusableWindow = null
     )
     {
         _inputStream = inputStream;
@@ -52,6 +64,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         _outputSize = outputSize;
         _isLzma2 = isLzma2;
         _leaveOpen = leaveOpen;
+        _outWindow = reusableWindow ?? new OutWindow();
         if (!isLzma2)
         {
             _dictionarySize = BinaryPrimitives.ReadInt32LittleEndian(properties.AsSpan(1));
@@ -67,13 +80,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         }
         else
         {
-            // Larger standard dictionaries exceed this decoder's positive Int32 window range.
-            if (properties[0] > 37)
-            {
-                throw new InvalidParamException();
-            }
-            _dictionarySize = 2 | (properties[0] & 1);
-            _dictionarySize <<= (properties[0] >> 1) + 11;
+            _dictionarySize = GetLzma2DictionarySize(properties[0]);
 
             Properties = new byte[1];
             _availableBytes = 0;
@@ -81,6 +88,27 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
             // as history grows. A small stream need not fill its declared window.
             _outWindow.Create(_dictionarySize, DictionarySizeLimits.Lzma2);
         }
+    }
+
+    internal static LzmaStream CreateLzma2WithWindow(
+        byte[] properties,
+        Stream inputStream,
+        long outputSize,
+        OutWindow reusableWindow
+    ) =>
+        new(properties, inputStream, -1, outputSize, isLzma2: true, reusableWindow: reusableWindow);
+
+    // Only the empty window object is reused. Disposal has already returned its dictionary.
+    internal OutWindow? ReusableLzma2Window => _isDisposed && _isLzma2 ? _outWindow : null;
+
+    internal static int GetLzma2DictionarySize(byte property)
+    {
+        // Larger standard dictionaries exceed this decoder's positive Int32 window range.
+        if (property > 37)
+        {
+            throw new InvalidParamException();
+        }
+        return (2 | (property & 1)) << ((property >> 1) + 11);
     }
 
     public static LzmaStream Create(
@@ -140,7 +168,15 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
                     lzma._outWindow.Train(presetDictionary);
                 }
 
-                lzma._rangeDecoder.Init(inputStream);
+                var rangeDecoder = lzma._rangeDecoder = new RangeCoder.Decoder();
+                rangeDecoder.Init(inputStream);
+#if !LEGACY_DOTNET
+                // Bound the fast buffered reader to the known compressed size (when available) so
+                // it never reads past this entry's data even on unbounded/shared streams. When the
+                // size is unknown (e.g. Zip data-descriptor entries), RangeCoder.Decoder falls back
+                // to conservative per-byte reads on streams that cannot report a safe Length.
+                rangeDecoder.SetFastLimit(lzma._rangeDecoderLimit);
+#endif
             }
             else
             {
@@ -161,6 +197,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
     private LzmaStream(LzmaEncoderProperties properties, bool isLzma2)
     {
+        _outWindow = new OutWindow();
         _isLzma2 = isLzma2;
         _availableBytes = 0;
         _endReached = true;
@@ -256,7 +293,14 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     {
         try
         {
-            _encoder?.Dispose();
+            try
+            {
+                _encoder?.Dispose();
+            }
+            finally
+            {
+                _decoder?.Dispose();
+            }
         }
         finally
         {
@@ -266,6 +310,9 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
             }
             finally
             {
+                // Partial reads and failed decodes may not reach the normal
+                // end-of-chunk path that returns the range decoder's fast buffer.
+                _rangeDecoder?.ReleaseStream();
                 ReturnAsyncHeaderBuffer();
             }
         }
@@ -303,6 +350,11 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     public override int Read(byte[] buffer, int offset, int count)
     {
         ThrowIfDisposed();
+        if (count > 0)
+        {
+            EnsureReadMode(ReadMode.Synchronous);
+        }
+
         if (_endReached)
         {
             return 0;
@@ -343,7 +395,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
             {
                 _inputPosition += _outWindow.CopyStream(_inputStream, toProcess);
             }
-            else if (_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder))
+            else if (_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder!))
             {
                 HandleEndMarker();
             }
@@ -361,6 +413,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
             if (_availableBytes == 0 && !_uncompressedChunk)
             {
+                var rangeDecoder = _rangeDecoder!;
                 if (_isLzma2 && _decoder!.HasEndMarker)
                 {
                     throw new DataErrorException();
@@ -368,22 +421,22 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
                 // Check range corruption scenario
                 if (
-                    !_rangeDecoder.IsFinished
-                    || (_rangeDecoderLimit >= 0 && _rangeDecoder._total != _rangeDecoderLimit)
+                    !rangeDecoder.IsFinished
+                    || (_rangeDecoderLimit >= 0 && rangeDecoder._total != _rangeDecoderLimit)
                 )
                 {
                     // Stream might have End Of Stream marker
                     _outWindow.SetLimit(toProcess + 1);
-                    if (!_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder))
+                    if (!_decoder!.Code(_dictionarySize, _outWindow, rangeDecoder))
                     {
-                        _rangeDecoder.ReleaseStream();
+                        rangeDecoder.ReleaseStream();
                         throw new DataErrorException();
                     }
                 }
 
-                _rangeDecoder.ReleaseStream();
+                rangeDecoder.ReleaseStream();
 
-                _inputPosition += _rangeDecoder._total;
+                _inputPosition += rangeDecoder._total;
                 if (_outWindow.HasPending)
                 {
                     throw new DataErrorException();
@@ -409,6 +462,8 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     public override int ReadByte()
     {
         ThrowIfDisposed();
+        EnsureReadMode(ReadMode.Synchronous);
+
         if (_endReached)
         {
             return -1;
@@ -445,7 +500,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         {
             _inputPosition += _outWindow.CopyStream(_inputStream, 1);
         }
-        else if (_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder))
+        else if (_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder!))
         {
             HandleEndMarker();
         }
@@ -456,6 +511,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
         if (_availableBytes == 0 && !_uncompressedChunk)
         {
+            var rangeDecoder = _rangeDecoder!;
             if (_isLzma2 && _decoder!.HasEndMarker)
             {
                 throw new DataErrorException();
@@ -463,22 +519,22 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
             // Check range corruption scenario
             if (
-                !_rangeDecoder.IsFinished
-                || (_rangeDecoderLimit >= 0 && _rangeDecoder._total != _rangeDecoderLimit)
+                !rangeDecoder.IsFinished
+                || (_rangeDecoderLimit >= 0 && rangeDecoder._total != _rangeDecoderLimit)
             )
             {
                 // Stream might have End Of Stream marker
                 _outWindow.SetLimit(2);
-                if (!_decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder))
+                if (!_decoder!.Code(_dictionarySize, _outWindow, rangeDecoder))
                 {
-                    _rangeDecoder.ReleaseStream();
+                    rangeDecoder.ReleaseStream();
                     throw new DataErrorException();
                 }
             }
 
-            _rangeDecoder.ReleaseStream();
+            rangeDecoder.ReleaseStream();
 
-            _inputPosition += _rangeDecoder._total;
+            _inputPosition += rangeDecoder._total;
             if (_outWindow.HasPending)
             {
                 throw new DataErrorException();
@@ -486,6 +542,22 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         }
 
         return value;
+    }
+
+    private void EnsureReadMode(ReadMode readMode)
+    {
+        if (_readMode == ReadMode.None)
+        {
+            _readMode = readMode;
+            return;
+        }
+
+        if (_readMode != readMode)
+        {
+            throw new InvalidOperationException(
+                "A LzmaStream cannot mix synchronous and asynchronous reads."
+            );
+        }
     }
 
     private int ReadChunkHeaderByte()
@@ -498,6 +570,21 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         }
         _inputPosition++;
         return value;
+    }
+
+    private void SetChunkProperties(byte properties)
+    {
+        // A properties byte encodes (pb * 5 + lp) * 9 + lc with pb <= 4; a larger value is
+        // corrupt stream data, not an invalid caller argument.
+        if (properties >= 9 * 5 * 5)
+        {
+            throw new DataErrorException();
+        }
+        Properties[0] = properties;
+
+        // Properties initialization resets every probability and match-state field.
+        _decoder ??= new Decoder();
+        _decoder.SetDecoderProperties(Properties);
     }
 
     private void DecodeChunkHeader()
@@ -528,6 +615,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
         if (control >= 0x80)
         {
+            var rangeDecoder = _rangeDecoder ??= new RangeCoder.Decoder();
             _uncompressedChunk = false;
 
             _availableBytes = (control & 0x1F) << 16;
@@ -538,10 +626,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
             if (control >= 0xC0)
             {
                 _needProps = false;
-                Properties[0] = (byte)ReadChunkHeaderByte();
-
-                _decoder = new Decoder();
-                _decoder.SetDecoderProperties(Properties);
+                SetChunkProperties((byte)ReadChunkHeaderByte());
             }
             else if (_needProps)
             {
@@ -549,11 +634,18 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
             }
             else if (control >= 0xA0)
             {
-                _decoder = new Decoder();
+                _decoder ??= new Decoder();
                 _decoder.SetDecoderProperties(Properties);
             }
 
-            _rangeDecoder.Init(_inputStream);
+            rangeDecoder.Init(_inputStream);
+#if !LEGACY_DOTNET
+            // LZMA2 chunks share one underlying stream with the raw chunk-header bytes read
+            // above/below, so the buffered fast-read path (see RangeCoder.Decoder's fast
+            // buffer) must never physically read past this chunk's compressed size, or it
+            // would desynchronize the stream position for the next chunk header.
+            rangeDecoder.SetFastLimit(_rangeDecoderLimit);
+#endif
         }
         else if (control > 0x02)
         {
@@ -588,7 +680,8 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         ThrowIfDisposed();
         if (_encoder != null)
         {
-            _position = _encoder.Code(new MemoryStream(buffer, offset, count), false);
+            using var input = _encoder.BorrowInput(buffer, offset, count);
+            _position = _encoder.Code(input.Stream, false);
         }
     }
 

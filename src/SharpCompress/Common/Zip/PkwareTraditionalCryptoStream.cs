@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 
 namespace SharpCompress.Common.Zip;
@@ -11,27 +12,32 @@ internal enum CryptoMode
 
 internal partial class PkwareTraditionalCryptoStream : Stream
 {
+    private const int WriteBufferSize = 8192;
     private readonly PkwareTraditionalEncryptionData _encryptor;
     private readonly CryptoMode _mode;
     private readonly Stream _stream;
+    private readonly ArrayPool<byte> _pool;
+    private byte[]? _writeBuffer;
     private bool _isDisposed;
 
     public PkwareTraditionalCryptoStream(
         Stream stream,
         PkwareTraditionalEncryptionData encryptor,
-        CryptoMode mode
+        CryptoMode mode,
+        ArrayPool<byte>? pool = null
     )
     {
         _encryptor = encryptor;
         _stream = stream;
         _mode = mode;
+        _pool = pool ?? ArrayPool<byte>.Shared;
     }
 
-    public override bool CanRead => (_mode == CryptoMode.Decrypt);
+    public override bool CanRead => !_isDisposed && _mode == CryptoMode.Decrypt;
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => (_mode == CryptoMode.Encrypt);
+    public override bool CanWrite => !_isDisposed && _mode == CryptoMode.Encrypt;
 
     public override long Length => throw new NotSupportedException();
 
@@ -41,63 +47,38 @@ internal partial class PkwareTraditionalCryptoStream : Stream
         set => throw new NotSupportedException();
     }
 
-    public override int Read(byte[] buffer, int offset, int count)
+    public override void Flush()
     {
-        if (_mode == CryptoMode.Encrypt)
+        if (CanWrite)
         {
-            throw new NotSupportedException("This stream does not encrypt via Read()");
+            _stream.Flush();
         }
-
-        ThrowHelper.ThrowIfNull(buffer);
-
-        var temp = new byte[count];
-        var readBytes = _stream.Read(temp, 0, count);
-        var decrypted = _encryptor.Decrypt(temp, readBytes);
-        Buffer.BlockCopy(decrypted, 0, buffer, offset, readBytes);
-        return readBytes;
     }
-
-    public override void Write(byte[] buffer, int offset, int count)
-    {
-        if (_mode == CryptoMode.Decrypt)
-        {
-            throw new NotSupportedException("This stream does not Decrypt via Write()");
-        }
-
-        if (count == 0)
-        {
-            return;
-        }
-
-        byte[] plaintext;
-        if (offset != 0)
-        {
-            plaintext = new byte[count];
-            Buffer.BlockCopy(buffer, offset, plaintext, 0, count);
-        }
-        else
-        {
-            plaintext = buffer;
-        }
-
-        var encrypted = _encryptor.Encrypt(plaintext, count);
-        _stream.Write(encrypted, 0, encrypted.Length);
-    }
-
-    public override void Flush() { }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     public override void SetLength(long value) => throw new NotSupportedException();
 
-    protected override void Dispose(bool disposing)
+    private void ThrowIfDisposed()
     {
         if (_isDisposed)
         {
-            return;
+            throw new ObjectDisposedException(nameof(PkwareTraditionalCryptoStream));
         }
-        _isDisposed = true;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_isDisposed)
+        {
+            _isDisposed = true;
+            if (_writeBuffer is not null)
+            {
+                _pool.Return(_writeBuffer, clearArray: true);
+                _writeBuffer = null;
+            }
+            _stream.Dispose();
+        }
         base.Dispose(disposing);
-        _stream.Dispose();
     }
 }

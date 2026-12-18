@@ -12,6 +12,21 @@ namespace SharpCompress.Archives.SevenZip;
 
 public partial class SevenZipArchive
 {
+    public override async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_database is not null)
+            {
+                await _database.DisposeCachedFolderStreamAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     private async ValueTask LoadFactoryAsync(
         Stream stream,
         CancellationToken cancellationToken = default
@@ -40,27 +55,7 @@ public partial class SevenZipArchive
         {
             yield break;
         }
-        var entries = new SevenZipArchiveEntry[_database._files.Count];
-        for (var i = 0; i < _database._files.Count; i++)
-        {
-            var file = _database._files[i];
-            entries[i] = new SevenZipArchiveEntry(
-                this,
-                new SevenZipFilePart(stream, _database, i, file, ReaderOptions.ArchiveEncoding),
-                ReaderOptions
-            );
-        }
-        foreach (var group in entries.Where(x => !x.IsDirectory).GroupBy(x => x.FilePart.Folder))
-        {
-            var isSolid = false;
-            foreach (var entry in group)
-            {
-                entry.IsSolid = isSolid;
-                isSolid = true;
-            }
-        }
-
-        foreach (var entry in entries)
+        foreach (var entry in CreateEntries(stream, _database))
         {
             yield return entry;
         }

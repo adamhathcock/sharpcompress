@@ -1,34 +1,61 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
+using System.Numerics;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using SharpCompress.IO;
 
 namespace SharpCompress.Common.Zip;
 
-internal partial class WinzipAesCryptoStream : Stream
+internal partial class WinzipAesCryptoStream : AsyncDisposableStream
 {
     private const int BLOCK_SIZE_IN_BYTES = 16;
+
+    // Counter blocks are encrypted in batches: one native call per 4 KB instead of per 16 bytes.
+    private const int KEYSTREAM_BLOCKS = 256;
+    private const int BatchSize = BLOCK_SIZE_IN_BYTES * KEYSTREAM_BLOCKS;
     private readonly Aes _cipher;
-    private readonly byte[] _counter = new byte[BLOCK_SIZE_IN_BYTES];
+    private readonly ArrayPool<byte> _pool;
+    private readonly bool _writing;
+    private byte[]? _ctrBuffer;
+    private byte[]? _ioBuffer;
+    private int _keystreamOffset;
+    private int _keystreamLength;
     private readonly Stream _stream;
     private readonly ICryptoTransform _transform;
     private readonly HMACSHA1 _authentication;
     private bool _authRead;
+
+    // Retain tag progress across canceled reads, including a subsequent synchronous disposal.
+    private readonly byte[] _authenticationTag = new byte[10];
+    private int _authenticationTagBytesRead;
     private ExceptionDispatchInfo? _authenticationFailure;
-    private int _nonce = 1;
-    private byte[] _counterOut = new byte[BLOCK_SIZE_IN_BYTES];
-    private int _counterOutOffset = BLOCK_SIZE_IN_BYTES;
+    private ulong _nonce = 1;
     private long _totalBytesLeftToRead;
     private bool _isDisposed;
 
     internal WinzipAesCryptoStream(
         Stream stream,
+        WinzipAesEncryptionData encryptionData,
+        ArrayPool<byte>? pool = null
+    )
+        : this(stream, encryptionData, 0, pool)
+    {
+        _writing = true;
+    }
+
+    internal WinzipAesCryptoStream(
+        Stream stream,
         WinzipAesEncryptionData winzipAesEncryptionData,
-        long length
+        long length,
+        ArrayPool<byte>? pool = null
     )
     {
         _stream = stream;
+        _pool = pool ?? ArrayPool<byte>.Shared;
         _totalBytesLeftToRead = length;
         if (length < 0)
         {
@@ -50,16 +77,17 @@ internal partial class WinzipAesCryptoStream : Stream
         var cipher = Aes.Create();
         cipher.BlockSize = BLOCK_SIZE_IN_BYTES * 8;
         cipher.KeySize = winzipAesEncryptionData.KeyBytes.Length * 8;
+        // ECB is only the AES block primitive for CTR; it encrypts counters, never file data.
         cipher.Mode = CipherMode.ECB;
         cipher.Padding = PaddingMode.None;
         return cipher;
     }
 
-    public override bool CanRead => true;
+    public override bool CanRead => !_isDisposed && !_writing;
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => false;
+    public override bool CanWrite => !_isDisposed && _writing;
 
     public override long Length => throw new NotSupportedException();
 
@@ -81,33 +109,53 @@ internal partial class WinzipAesCryptoStream : Stream
         {
             try
             {
-                if (!_authRead && Utility.UseSyncOverAsyncDispose())
+                if (_writing)
                 {
+                    _stream.Write(FinishAuthentication(), 0, _authenticationTag.Length);
+                }
+                else if (!_authRead)
+                {
+#if !STREAM_DISPOSEASYNC
+                    // Legacy Stream lacks DisposeAsync, including for async-only inputs.
 #pragma warning disable VSTHRD002 // Avoid problematic synchronous waits
 #pragma warning disable CA2012
                     DrainAndVerifyAsync().GetAwaiter().GetResult();
 #pragma warning restore CA2012
 #pragma warning restore VSTHRD002 // Avoid problematic synchronous waits
-                }
-                else if (!_authRead)
-                {
-                    var buffer = new byte[4096];
-                    while (_totalBytesLeftToRead > 0)
-                    {
-                        Read(buffer, 0, buffer.Length);
-                    }
-                    VerifyAuthentication();
+#else
+                    DrainAndVerify();
+#endif
                 }
             }
             finally
             {
-                _authentication.Dispose();
-                _transform.Dispose();
-                _cipher.Dispose();
+                ReleaseResources();
                 _stream.Dispose();
             }
         }
         base.Dispose(disposing);
+    }
+
+    private void ReleaseResources()
+    {
+        if (_ioBuffer is not null)
+        {
+            _pool.Return(_ioBuffer, clearArray: true);
+            _ioBuffer = null;
+        }
+        ReleaseKeystream();
+        _authentication.Dispose();
+        _transform.Dispose();
+        _cipher.Dispose();
+    }
+
+    private void ReleaseKeystream()
+    {
+        if (_ctrBuffer is not null)
+        {
+            _pool.Return(_ctrBuffer, clearArray: true);
+            _ctrBuffer = null;
+        }
     }
 
     private void VerifyAuthentication()
@@ -117,24 +165,47 @@ internal partial class WinzipAesCryptoStream : Stream
         {
             return;
         }
-        _authRead = true;
-        var tag = new byte[10];
         try
         {
-            _stream.ReadExact(tag, 0, tag.Length);
-            ValidateAuthentication(tag);
+            while (_authenticationTagBytesRead < _authenticationTag.Length)
+            {
+                var read = _stream.Read(
+                    _authenticationTag,
+                    _authenticationTagBytesRead,
+                    _authenticationTag.Length - _authenticationTagBytesRead
+                );
+                if (read == 0)
+                {
+                    throw new IncompleteArchiveException(
+                        "Unexpected end of WinZip AES authentication tag."
+                    );
+                }
+                _authenticationTagBytesRead += read;
+            }
+            ValidateAuthentication(_authenticationTag);
+            _authRead = true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception exception)
         {
+            _authRead = true;
             _authenticationFailure = ExceptionDispatchInfo.Capture(exception);
             throw;
         }
     }
 
-    private void ValidateAuthentication(byte[] tag)
+    private byte[] FinishAuthentication()
     {
         _authentication.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        var expected = _authentication.Hash!;
+        return _authentication.Hash!;
+    }
+
+    private void ValidateAuthentication(byte[] tag)
+    {
+        var expected = FinishAuthentication();
         var difference = 0;
         for (var i = 0; i < tag.Length; i++)
         {
@@ -146,89 +217,84 @@ internal partial class WinzipAesCryptoStream : Stream
         }
     }
 
-    public override void Flush() { }
-
-    public override int Read(byte[] buffer, int offset, int count)
+    public override void Flush()
     {
-        _authenticationFailure?.Throw();
-        if (count == 0)
+        if (CanWrite)
         {
-            return 0;
-        }
-        if (_totalBytesLeftToRead == 0)
-        {
-            VerifyAuthentication();
-            return 0;
-        }
-        var bytesToRead = count;
-        if (count > _totalBytesLeftToRead)
-        {
-            bytesToRead = (int)_totalBytesLeftToRead;
-        }
-        var read = _stream.Read(buffer, offset, bytesToRead);
-        if (read == 0)
-        {
-            _authRead = true;
-            throw new IncompleteArchiveException("Unexpected end of WinZip AES ciphertext.");
-        }
-        _authentication.TransformBlock(buffer, offset, read, null, 0);
-        _totalBytesLeftToRead -= read;
-        if (_totalBytesLeftToRead == 0)
-        {
-            VerifyAuthentication();
-        }
-
-        ReadTransformBlocks(buffer, offset, read);
-
-        return read;
-    }
-
-    private void FillCounterOut()
-    {
-        // update the counter
-        BinaryPrimitives.WriteInt32LittleEndian(_counter, _nonce++);
-        _transform.TransformBlock(
-            _counter,
-            0, // offset
-            BLOCK_SIZE_IN_BYTES,
-            _counterOut,
-            0
-        ); // offset
-        _counterOutOffset = 0;
-    }
-
-    private void XorInPlace(byte[] buffer, int offset, int count, int counterOffset)
-    {
-        for (var i = 0; i < count; i++)
-        {
-            buffer[offset + i] = (byte)(_counterOut[counterOffset + i] ^ buffer[offset + i]);
+            _stream.Flush();
         }
     }
 
-    private void ReadTransformBlocks(byte[] buffer, int offset, int count)
+    private void FillKeystream(byte[] ctrBuffer, int bytesNeeded)
     {
-        var posn = offset;
-        var remaining = count;
-
-        while (posn < buffer.Length && remaining > 0)
+        // A partial last block carries over across calls, regardless of I/O boundaries.
+        var blocks = Math.Min(
+            KEYSTREAM_BLOCKS,
+            (bytesNeeded + BLOCK_SIZE_IN_BYTES - 1) / BLOCK_SIZE_IN_BYTES
+        );
+        for (var i = 0; i < blocks; i++)
         {
-            if (_counterOutOffset == BLOCK_SIZE_IN_BYTES)
+            // WinZip AES counter: little-endian block number in the first bytes, the rest stays zero
+            BinaryPrimitives.WriteUInt64LittleEndian(
+                ctrBuffer.AsSpan(i * BLOCK_SIZE_IN_BYTES),
+                _nonce++
+            );
+        }
+
+        var length = blocks * BLOCK_SIZE_IN_BYTES;
+        _transform.TransformBlock(ctrBuffer, 0, length, ctrBuffer, BatchSize);
+        _keystreamOffset = 0;
+        _keystreamLength = length;
+    }
+
+    private static void XorInPlace(Span<byte> data, ReadOnlySpan<byte> keystream)
+    {
+        var i = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            var dataVectors = MemoryMarshal.Cast<byte, Vector<byte>>(data);
+            var keystreamVectors = MemoryMarshal.Cast<byte, Vector<byte>>(keystream);
+            for (var v = 0; v < dataVectors.Length; v++)
             {
-                FillCounterOut();
+                dataVectors[v] ^= keystreamVectors[v];
+            }
+            i = dataVectors.Length * Vector<byte>.Count;
+        }
+
+        for (; i < data.Length; i++)
+        {
+            data[i] ^= keystream[i];
+        }
+    }
+
+    private void TransformBlocks(byte[] buffer, int offset, int count)
+    {
+        if (_ctrBuffer is null)
+        {
+            // Keep counters and keystream in private, non-overlapping halves. Rented
+            // memory may be dirty, but the high half of each counter must be zero.
+            _ctrBuffer = _pool.Rent(2 * BatchSize);
+            Array.Clear(_ctrBuffer, 0, BatchSize);
+        }
+        while (count > 0)
+        {
+            if (_keystreamOffset == _keystreamLength)
+            {
+                FillKeystream(_ctrBuffer, count);
             }
 
-            var bytesToXor = Math.Min(BLOCK_SIZE_IN_BYTES - _counterOutOffset, remaining);
-            XorInPlace(buffer, posn, bytesToXor, _counterOutOffset);
-            _counterOutOffset += bytesToXor;
-            posn += bytesToXor;
-            remaining -= bytesToXor;
+            var bytesToXor = Math.Min(count, _keystreamLength - _keystreamOffset);
+            XorInPlace(
+                buffer.AsSpan(offset, bytesToXor),
+                _ctrBuffer.AsSpan(BatchSize + _keystreamOffset, bytesToXor)
+            );
+            _keystreamOffset += bytesToXor;
+            offset += bytesToXor;
+            count -= bytesToXor;
         }
     }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     public override void SetLength(long value) => throw new NotSupportedException();
-
-    public override void Write(byte[] buffer, int offset, int count) =>
-        throw new NotSupportedException();
 }

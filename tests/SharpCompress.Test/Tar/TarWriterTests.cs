@@ -11,14 +11,6 @@ namespace SharpCompress.Test.Tar;
 
 public class TarWriterTests : WriterTests
 {
-    static TarWriterTests()
-    {
-#if !NETFRAMEWORK
-        //fix issue where these tests could not be ran in isolation
-        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-#endif
-    }
-
     public TarWriterTests()
         : base(ArchiveType.Tar) => UseExtensionInsteadOfNameToVerify = true;
 
@@ -116,6 +108,68 @@ public class TarWriterTests : WriterTests
         using var content = new MemoryStream(Encoding.UTF8.GetBytes("hello"));
 
         Assert.Throws<InvalidFormatException>(() => writer.Write(longName, content, null));
+    }
+
+    [Theory]
+    [InlineData('/')]
+    [InlineData('\\')]
+    public void Tar_Ustar_HeaderFormat_WritesLongPathUsingPrefix(char separator)
+    {
+        // 186 bytes: too long for the 100 byte name field, but splittable into prefix + name
+        var longName =
+            new string('a', 60)
+            + separator
+            + new string('b', 60)
+            + separator
+            + new string('c', 60)
+            + ".txt";
+
+        using var stream = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true, TarHeaderWriteFormat.USTAR);
+        using (var writer = new TarWriter(stream, options))
+        using (var content = new MemoryStream(Encoding.UTF8.GetBytes("hello")))
+        {
+            writer.Write(longName, content, null);
+        }
+
+        stream.Position = 0;
+        using var archive = TarArchive.OpenArchive(stream);
+        Assert.Single(archive.Entries);
+        Assert.Equal(longName.Replace('\\', '/'), archive.Entries.Single().Key);
+    }
+
+    [Theory]
+    [InlineData(155, 10)]
+    [InlineData(50, 100)]
+    [InlineData(155, 100)]
+    public void Tar_Ustar_HeaderFormat_FillsPrefixAndNameFields(int prefixLength, int nameLength)
+    {
+        // POSIX lets the 155 byte prefix and the 100 byte name use every byte
+        // without a terminating NUL.
+        var longName = new string('a', prefixLength) + "/" + new string('b', nameLength);
+
+        using var stream = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true, TarHeaderWriteFormat.USTAR);
+        using (var writer = new TarWriter(stream, options))
+        using (var content = new MemoryStream(Encoding.UTF8.GetBytes("hello")))
+        {
+            writer.Write(longName, content, null);
+        }
+
+        var header = stream.ToArray();
+        Assert.Equal(
+            new string('b', nameLength),
+            Encoding.ASCII.GetString(header, 0, 100).TrimEnd('\0')
+        );
+        Assert.Equal(
+            new string('a', prefixLength),
+            Encoding.ASCII.GetString(header, 345, 155).TrimEnd('\0')
+        );
+
+        stream.Position = 0;
+        using var archive = TarArchive.OpenArchive(stream);
+        Assert.Single(archive.Entries);
+        Assert.Equal(longName, archive.Entries.Single().Key);
     }
 
     [Fact]

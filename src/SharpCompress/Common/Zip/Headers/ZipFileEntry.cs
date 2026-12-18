@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -30,6 +31,10 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
 
     internal HeaderFlags Flags { get; set; }
 
+    internal bool IsEncrypted => (Flags & HeaderFlags.Encrypted) != 0;
+
+    internal bool UsesDataDescriptor => (Flags & HeaderFlags.UsePostDataDescriptor) != 0;
+
     internal ZipCompressionMethod CompressionMethod { get; set; }
 
     internal long CompressedSize { get; set; }
@@ -38,21 +43,11 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
 
     internal long UncompressedSize { get; set; }
 
-    internal List<ExtraData> Extra { get; set; } = new();
+    private List<ExtraData>? _extra;
+
+    internal IReadOnlyList<ExtraData> Extra => _extra is null ? Array.Empty<ExtraData>() : _extra;
 
     public string? Password { get; set; }
-
-    internal PkwareTraditionalEncryptionData ComposeEncryptionData(Stream archiveStream)
-    {
-        ThrowHelper.ThrowIfNull(archiveStream);
-
-        var buffer = new byte[12];
-        archiveStream.ReadFully(buffer);
-
-        var encryptionData = PkwareTraditionalEncryptionData.ForRead(Password!, this, buffer);
-
-        return encryptionData;
-    }
 
     internal WinzipAesEncryptionData? WinzipAesEncryptionData { get; set; }
 
@@ -62,68 +57,166 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
     internal ushort OriginalLastModifiedDate { get; set; }
 
     /// <summary>
-    /// The last modified date from the UnixTimeExtraField, if present, or the
-    /// Local or Cental Directory header, if not.
-    /// </summary>
-    internal ushort LastModifiedDate { get; set; }
-
-    /// <summary>
     /// The last modified time as read from the Local or Central Directory header.
     /// </summary>
     internal ushort OriginalLastModifiedTime { get; set; }
-
-    /// <summary>
-    /// The last modified time from the UnixTimeExtraField, if present, or the
-    /// Local or Cental Directory header, if not.
-    /// </summary>
-    internal ushort LastModifiedTime { get; set; }
 
     internal uint Crc { get; set; }
 
     internal bool IsCrcAvailable { get; set; }
 
-    protected void LoadExtra(byte[] extra)
+    protected static void ReadFixedHeader(BinaryReader reader, Span<byte> destination)
     {
-        for (var i = 0; i < extra.Length; )
+#if LEGACY_DOTNET
+        var buffer = ArrayPool<byte>.Shared.Rent(destination.Length);
+        try
         {
-            // Ensure we have at least a header (2-byte ID + 2-byte length)
-            if (i + 4 > extra.Length)
+            var offset = 0;
+            while (offset < destination.Length)
             {
-                // Incomplete header — stop parsing extras
+                var read = reader.Read(buffer, offset, destination.Length - offset);
+                if (read == 0)
+                {
+                    throw new EndOfStreamException();
+                }
+                offset += read;
+            }
+            buffer.AsSpan(0, destination.Length).CopyTo(destination);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+#else
+        while (!destination.IsEmpty)
+        {
+            var read = reader.Read(destination);
+            if (read == 0)
+            {
+                throw new EndOfStreamException();
+            }
+            destination = destination[read..];
+        }
+#endif
+    }
+
+    protected const int ScratchSize = 512;
+
+    protected void ReadVariableFields(
+        BinaryReader reader,
+        int nameLength,
+        int extraLength,
+        int commentLength = 0
+    )
+    {
+        var length = nameLength + extraLength + commentLength;
+#if LEGACY_DOTNET
+        var fields = reader.ReadBytes(length);
+        DecodeFields(fields, nameLength, extraLength, fields);
+#else
+        Span<byte> fields = length <= ScratchSize ? stackalloc byte[length] : new byte[length];
+        var offset = 0;
+        while (offset < length)
+        {
+            var read = reader.Read(fields.Slice(offset));
+            if (read == 0)
+            {
+                break;
+            }
+            offset += read;
+        }
+        // BinaryReader.ReadBytes returned a short array at EOF. Never decode
+        // uninitialized scratch or borrow bytes from another field.
+        DecodeFields(fields.Slice(0, offset), nameLength, extraLength);
+#endif
+    }
+
+    private void DecodeFields(
+        ReadOnlySpan<byte> fields,
+        int nameLength,
+        int extraLength,
+        byte[]? backing = null
+    )
+    {
+        var name = fields.Slice(0, Math.Min(nameLength, fields.Length));
+        fields = fields.Slice(name.Length);
+        var extra = fields.Slice(0, Math.Min(extraLength, fields.Length));
+        Name = DecodeText(name, backing, 0);
+        if (ZipHeaderType == ZipHeaderType.DirectoryEntry)
+        {
+            Comment = DecodeText(fields.Slice(extra.Length), backing, name.Length + extra.Length);
+        }
+
+        LoadExtra(extra, name);
+    }
+
+    private string DecodeText(ReadOnlySpan<byte> bytes, byte[]? backing, int offset)
+    {
+        // APPNOTE bit 11 applies to both the filename and the comment.
+        var utf8 = (Flags & HeaderFlags.Efs) != 0;
+        if (ArchiveEncoding.CustomDecoder is null)
+        {
+#if !LEGACY_DOTNET
+            if (backing is null)
+            {
+                return ArchiveEncoding.GetEncoding(utf8).GetString(bytes);
+            }
+#endif
+            return ArchiveEncoding.GetEncoding(utf8).GetString(backing!, offset, bytes.Length);
+        }
+        // A custom decoder may retain its input after the header is parsed.
+        return ArchiveEncoding.Decode(
+            bytes.ToArray(),
+            utf8 ? EncodingType.UTF8 : EncodingType.Default
+        );
+    }
+
+    protected abstract void ApplyZip64(ReadOnlySpan<byte> data);
+
+    private void LoadExtra(ReadOnlySpan<byte> extra, ReadOnlySpan<byte> name)
+    {
+        var seenPath = false;
+        var seenZip64 = false;
+        while (extra.Length >= 4)
+        {
+            var type = (ExtraDataType)BinaryPrimitives.ReadUInt16LittleEndian(extra);
+            var length = BinaryPrimitives.ReadUInt16LittleEndian(extra.Slice(2));
+            extra = extra.Slice(4);
+            // A malformed vendor field ends the scan without invalidating earlier fields.
+            if (length > extra.Length)
+            {
                 break;
             }
 
-            var type = (ExtraDataType)BinaryPrimitives.ReadUInt16LittleEndian(extra.AsSpan(i));
-            if (!IsDefined(type))
+            var data = extra.Slice(0, length);
+            extra = extra.Slice(length);
+            switch (type)
             {
-                type = ExtraDataType.NotImplementedExtraData;
+                case ExtraDataType.UnicodePathExtraField when !seenPath:
+                    seenPath = true;
+                    if (
+                        ArchiveEncoding.Forced is null
+                        && UnicodePathExtraField.TryGetUnicodeName(data, name, out var unicodeName)
+                    )
+                    {
+                        Name = unicodeName;
+                    }
+                    break;
+                case ExtraDataType.Zip64ExtendedInformationExtraField when !seenZip64:
+                    seenZip64 = true;
+                    ApplyZip64(data);
+                    break;
+                case ExtraDataType.WinZipAes:
+                    // Encryption is resolved later. Keep every occurrence for duplicate validation.
+                    (_extra ??= new()).Add(new ExtraData(type, length, data.ToArray()));
+                    break;
+                case ExtraDataType.NtfsExtraField:
+                    (_extra ??= new()).Add(new NtfsExtraField(data));
+                    break;
+                case ExtraDataType.UnixTimeExtraField:
+                    (_extra ??= new()).Add(new UnixTimeExtraField(data));
+                    break;
             }
-
-            var length = BinaryPrimitives.ReadUInt16LittleEndian(extra.AsSpan(i + 2));
-
-            // 7zip has this same kind of check to ignore extras blocks that don't conform to the standard 2-byte ID, 2-byte length, N-byte value.
-            // CPP/7Zip/Zip/ZipIn.cpp: CInArchive::ReadExtra
-            if (length > extra.Length)
-            {
-                // bad extras block
-                break; // allow processing optional other blocks
-            }
-            // Some ZIP files contain vendor-specific or malformed extra fields where the declared
-            // data length extends beyond the remaining buffer. This adjustment ensures that
-            // we only read data within bounds (i + 4 + length <= extra.Length)
-            // The example here is: 41 43 18 00 41 52 43 30 46 EB FF FF 51 29 03 C6 03 00 00 00 00 00 00 00 00
-            // No existing zip utility uses 0x4341 ('AC')
-            if (i + 4 + length > extra.Length)
-            {
-                // incomplete or corrupt field
-                break; // allow processing other blocks
-            }
-
-            var data = new byte[length];
-            Buffer.BlockCopy(extra, i + 4, data, 0, length);
-            Extra.Add(LocalEntryHeaderExtraFactory.Create(type, length, data));
-
-            i += length + 4;
         }
     }
 
@@ -134,13 +227,4 @@ internal abstract partial class ZipFileEntry(ZipHeaderType type, IArchiveEncodin
     internal uint ExternalFileAttributes { get; set; }
 
     internal string? Comment { get; set; }
-
-    private static bool IsDefined(ExtraDataType type)
-    {
-#if LEGACY_DOTNET
-        return Enum.IsDefined(typeof(ExtraDataType), type);
-#else
-        return Enum.IsDefined(type);
-#endif
-    }
 }

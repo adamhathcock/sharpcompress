@@ -40,7 +40,8 @@ public class ZipWriterNonSeekableTests
         ];
 
     private static async Task<byte[]> WriteArchiveToNonSeekableAsync(
-        (string Name, byte[] Content)[] entries
+        (string Name, byte[] Content)[] entries,
+        bool useZip64 = false
     )
     {
         using var ms = new MemoryStream();
@@ -48,7 +49,7 @@ public class ZipWriterNonSeekableTests
             var writer = await WriterFactory.OpenAsyncWriter(
                 new ForwardOnlyStream(ms),
                 ArchiveType.Zip,
-                new ZipWriterOptions(CompressionType.Deflate)
+                new ZipWriterOptions(CompressionType.Deflate) { UseZip64 = useZip64 }
             )
         )
         {
@@ -61,14 +62,17 @@ public class ZipWriterNonSeekableTests
         return ms.ToArray();
     }
 
-    private static byte[] WriteArchiveToNonSeekableSync((string Name, byte[] Content)[] entries)
+    private static byte[] WriteArchiveToNonSeekableSync(
+        (string Name, byte[] Content)[] entries,
+        bool useZip64 = false
+    )
     {
         using var ms = new MemoryStream();
         using (
             var writer = WriterFactory.OpenWriter(
                 new ForwardOnlyStream(ms),
                 ArchiveType.Zip,
-                new ZipWriterOptions(CompressionType.Deflate)
+                new ZipWriterOptions(CompressionType.Deflate) { UseZip64 = useZip64 }
             )
         )
         {
@@ -131,6 +135,7 @@ public class ZipWriterNonSeekableTests
                 $"entry {i}: local header flags 0x{localFlags:x4} lack the data-descriptor bit"
             );
             Assert.Equal(cdFlags, localFlags);
+            Assert.Equal(ReadUInt16(zip, pos + 10), ReadUInt16(zip, localHeaderOffset + 8)); // method
             Assert.Equal(0u, ReadUInt32(zip, localHeaderOffset + 14)); // deferred CRC
             Assert.Equal(0u, ReadUInt32(zip, localHeaderOffset + 18)); // deferred compressed size
             Assert.Equal(0u, ReadUInt32(zip, localHeaderOffset + 22)); // deferred uncompressed size
@@ -163,15 +168,45 @@ public class ZipWriterNonSeekableTests
         {
             var entry = archive.Entries.Single(e => e.Key == name);
             using var extracted = new MemoryStream();
-#if LEGACY_DOTNET
-            using (var entryStream = await entry.OpenEntryStreamAsync())
-#else
-            await using (var entryStream = await entry.OpenEntryStreamAsync())
-#endif
+            var entryStream = await entry.OpenEntryStreamAsync();
+            await using (entryStream.DisposeAsyncScope())
             {
                 await entryStream.CopyToAsync(extracted);
             }
             Assert.Equal(content, extracted.ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task Zip_NonSeekable_Writes_Empty_Entry()
+    {
+        (string Name, byte[] Content)[] entries =
+        [
+            ("empty.txt", []),
+            ("after.txt", Encoding.UTF8.GetBytes("after the empty entry")),
+        ];
+
+        foreach (
+            var zip in new[]
+            {
+                WriteArchiveToNonSeekableSync(entries),
+                await WriteArchiveToNonSeekableAsync(entries),
+            }
+        )
+        {
+            AssertStreamedZipLayout(zip, entries.Length);
+
+            using var archive = ZipArchive.OpenArchive(new MemoryStream(zip));
+            foreach (var (name, content) in entries)
+            {
+                var entry = archive.Entries.Single(e => e.Key == name);
+                using var extracted = new MemoryStream();
+                using (var entryStream = entry.OpenEntryStream())
+                {
+                    entryStream.CopyTo(extracted);
+                }
+                Assert.Equal(content, extracted.ToArray());
+            }
         }
     }
 
@@ -183,6 +218,16 @@ public class ZipWriterNonSeekableTests
         var syncZip = WriteArchiveToNonSeekableSync(entries);
 
         // The sync writer produces a correct streamed layout; the async writer must match it
+        Assert.Equal(syncZip, asyncZip);
+    }
+
+    [Fact]
+    public async Task Zip64_Async_NonSeekable_Matches_Sync_Output()
+    {
+        var entries = CreateStreamingTestEntries();
+        var asyncZip = await WriteArchiveToNonSeekableAsync(entries, useZip64: true);
+        var syncZip = WriteArchiveToNonSeekableSync(entries, useZip64: true);
+
         Assert.Equal(syncZip, asyncZip);
     }
 }

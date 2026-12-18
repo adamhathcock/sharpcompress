@@ -20,18 +20,89 @@ namespace SharpCompress.Readers.Tar;
 public partial class TarReader : AbstractReader<TarEntry, TarVolume>
 {
     private readonly CompressionType compressionType;
+    private readonly Stream? ownedSource;
+    private readonly Stream? decodedProbe;
+    private bool disposed;
 
-    internal TarReader(Stream stream, ReaderOptions options, CompressionType compressionType)
+    internal TarReader(
+        Stream stream,
+        ReaderOptions options,
+        CompressionType compressionType,
+        Stream? ownedSource = null,
+        Stream? decodedProbe = null
+    )
         : base(options, ArchiveType.Tar)
     {
         this.compressionType = compressionType;
-        Volume = new TarVolume(stream, options);
+        this.ownedSource = ownedSource;
+        this.decodedProbe = decodedProbe;
+        // A live decoder may have read ahead. Only its decoded header is replayed.
+        Volume = new TarVolume(stream, options, rewind: decodedProbe is null);
     }
 
     public override TarVolume Volume { get; }
+    internal bool ReusesProbe => decodedProbe is not null;
+
+    public override void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+        disposed = true;
+        try
+        {
+            try
+            {
+                decodedProbe?.Dispose();
+            }
+            finally
+            {
+                base.Dispose();
+            }
+        }
+        finally
+        {
+            ownedSource?.Dispose();
+        }
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (disposed)
+        {
+            return;
+        }
+        disposed = true;
+        try
+        {
+            try
+            {
+                if (decodedProbe is not null)
+                {
+                    await decodedProbe.DisposeAsyncCompat().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await base.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (ownedSource is not null)
+            {
+                await ownedSource.DisposeAsyncCompat().ConfigureAwait(false);
+            }
+        }
+    }
 
     protected override Stream RequestInitialStream()
     {
+        if (decodedProbe is not null)
+        {
+            return decodedProbe;
+        }
         var stream = base.RequestInitialStream();
 
         var providers = Options.Providers;
@@ -63,6 +134,12 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         CancellationToken cancellationToken = default
     )
     {
+        if (decodedProbe is not null)
+        {
+            // Replaying the buffered header can complete without any cancellable I/O.
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ValueTask<Stream>(decodedProbe);
+        }
         var stream = base.RequestInitialStream();
         var providers = Options.Providers;
 

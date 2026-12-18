@@ -17,6 +17,9 @@ namespace SharpCompress.IO;
 /// stream and usage scenario.
 /// </remarks>
 public partial class SharpCompressStream : Stream, IStreamStack
+#if !STREAM_DISPOSEASYNC
+        , IAsyncDisposable
+#endif
 {
     public virtual Stream BaseStream() => stream;
 
@@ -83,6 +86,8 @@ public partial class SharpCompressStream : Stream, IStreamStack
     /// Gets whether the stream is actively recording reads to the ring buffer.
     /// </summary>
     internal virtual bool IsRecording => _isRecording;
+
+    internal int? RecordingBufferCapacity => IsRecording ? _ringBuffer?.Capacity : null;
 
     protected override void Dispose(bool disposing)
     {
@@ -327,6 +332,14 @@ public partial class SharpCompressStream : Stream, IStreamStack
 
         // No buffering available
         throw new NotSupportedException("Cannot seek on non-buffered stream.");
+    }
+
+    private byte[]? singleByte;
+
+    public override int ReadByte()
+    {
+        singleByte ??= new byte[1];
+        return Read(singleByte, 0, 1) == 0 ? -1 : singleByte[0];
     }
 
     public override int Read(byte[] buffer, int offset, int count)

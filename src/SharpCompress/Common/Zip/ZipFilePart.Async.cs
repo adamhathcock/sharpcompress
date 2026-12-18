@@ -13,6 +13,7 @@ namespace SharpCompress.Common.Zip;
 
 internal abstract partial class ZipFilePart
 {
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     internal override async ValueTask<Stream?> GetCompressedStreamAsync(
         CancellationToken cancellationToken = default
     )
@@ -35,22 +36,20 @@ internal abstract partial class ZipFilePart
         return decompressionStream;
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     protected async ValueTask<Stream> GetCryptoStreamAsync(
         Stream plainStream,
         CancellationToken cancellationToken = default
     )
     {
-        var isFileEncrypted = FlagUtility.HasFlag(Header.Flags, HeaderFlags.Encrypted);
+        var isFileEncrypted = Header.IsEncrypted;
 
         if (Header.CompressedSize == 0 && isFileEncrypted)
         {
             throw new NotSupportedException("Cannot encrypt file with unknown size at start.");
         }
 
-        if (
-            Header.CompressedSize == 0
-            && FlagUtility.HasFlag(Header.Flags, HeaderFlags.UsePostDataDescriptor)
-        )
+        if (Header.CompressedSize == 0 && Header.UsesDataDescriptor)
         {
             plainStream = SharpCompressStream.CreateNonDisposing(plainStream); //make sure AES doesn't close
         }
@@ -74,6 +73,7 @@ internal abstract partial class ZipFilePart
                 case ZipCompressionMethod.BZip2:
                 case ZipCompressionMethod.LZMA:
                 case ZipCompressionMethod.PPMd:
+                case ZipCompressionMethod.ZStandard:
                 {
                     return new PkwareTraditionalCryptoStream(
                         plainStream,
@@ -144,7 +144,7 @@ internal abstract partial class ZipFilePart
         {
             case ZipCompressionMethod.LZMA:
             {
-                if (FlagUtility.HasFlag(Header.Flags, HeaderFlags.Encrypted))
+                if (Header.IsEncrypted)
                 {
                     throw new NotSupportedException("LZMA with pkware encryption.");
                 }
@@ -242,6 +242,7 @@ internal abstract partial class ZipFilePart
         }
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<Stream> CreateWinzipAesDecompressionStreamAsync(
         Stream stream,
         CancellationToken cancellationToken = default

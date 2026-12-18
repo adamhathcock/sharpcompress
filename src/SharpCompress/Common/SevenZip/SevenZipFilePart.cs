@@ -1,5 +1,4 @@
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
@@ -11,27 +10,28 @@ internal class SevenZipFilePart : FilePart
     private CompressionType? _type;
     private readonly Stream _stream;
     private readonly ArchiveDatabase _database;
+    private readonly bool _enableParallelism;
 
     internal SevenZipFilePart(
         Stream stream,
         ArchiveDatabase database,
         int index,
-        CFileItem fileEntry,
-        IArchiveEncoding archiveEncoding
+        IArchiveEncoding archiveEncoding,
+        bool enableParallelism = false
     )
         : base(archiveEncoding)
     {
         _stream = stream;
         _database = database;
+        _enableParallelism = enableParallelism;
         Index = index;
-        Header = fileEntry;
         if (Header.HasStream)
         {
             Folder = database._folders[database._fileIndexToFolderIndexMap[index]];
         }
     }
 
-    internal CFileItem Header { get; }
+    internal ref CFileItem Header => ref _database._files[Index];
     internal CFolder? Folder { get; }
 
     internal override string FilePartName => Header.Name;
@@ -44,7 +44,6 @@ internal class SevenZipFilePart : FilePart
         {
             return Stream.Null;
         }
-        var folderStream = _database.GetFolderStream(_stream, Folder!, _database.PasswordProvider);
 
         var firstFileIndex = _database._folderStartFileIndex[_database._folders.IndexOf(Folder!)];
         var skipCount = Index - firstFileIndex;
@@ -53,11 +52,16 @@ internal class SevenZipFilePart : FilePart
         {
             skipSize += _database._files[firstFileIndex + i].Size;
         }
-        if (skipSize > 0)
-        {
-            folderStream.Skip(skipSize);
-        }
-        return new ReadOnlySubStream(folderStream, Header.Size, leaveOpen: false);
+
+        var folderStream = _database.GetFolderStream(
+            _stream,
+            Folder!,
+            _database.PasswordProvider,
+            skipSize,
+            Header.Size,
+            _enableParallelism
+        );
+        return new ReadOnlySubStream(folderStream, Header.Size, leaveOpen: true);
     }
 
     internal override async ValueTask<Stream?> GetCompressedStreamAsync(
@@ -68,9 +72,6 @@ internal class SevenZipFilePart : FilePart
         {
             return Stream.Null;
         }
-        var folderStream = await _database
-            .GetFolderStreamAsync(_stream, Folder!, _database.PasswordProvider, cancellationToken)
-            .ConfigureAwait(false);
 
         var firstFileIndex = _database._folderStartFileIndex[_database._folders.IndexOf(Folder!)];
         var skipCount = Index - firstFileIndex;
@@ -79,11 +80,18 @@ internal class SevenZipFilePart : FilePart
         {
             skipSize += _database._files[firstFileIndex + i].Size;
         }
-        if (skipSize > 0)
-        {
-            await folderStream.SkipAsync(skipSize, cancellationToken).ConfigureAwait(false);
-        }
-        return new ReadOnlySubStream(folderStream, Header.Size, leaveOpen: false);
+
+        var folderStream = await _database
+            .GetFolderStreamAsync(
+                _stream,
+                Folder!,
+                _database.PasswordProvider,
+                skipSize,
+                Header.Size,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return new ReadOnlySubStream(folderStream, Header.Size, leaveOpen: true);
     }
 
     public CompressionType CompressionType
@@ -108,15 +116,27 @@ internal class SevenZipFilePart : FilePart
             return CompressionType.None;
         }
 
-        var coder = Folder.NotNull()._coders.First();
-        return coder._methodId._id switch
+        // 7zAES is a filter in front of the codec (7-Zip writes it as coder 0), so it says
+        // nothing about the compression; report the first real coder instead.
+        var coders = Folder.NotNull()._coders;
+        // Predicate-based LINQ boxes List's enumerator on older supported runtimes.
+        for (var i = 0; i < coders.Count; i++)
         {
-            K_COPY => CompressionType.None,
-            K_LZMA or K_LZMA2 => CompressionType.LZMA,
-            K_PPMD => CompressionType.PPMd,
-            K_B_ZIP2 => CompressionType.BZip2,
-            _ => throw new InvalidFormatException(),
-        };
+            var methodId = coders[i]._methodId._id;
+            if (methodId == CMethodId.K_AES_ID)
+            {
+                continue;
+            }
+            return methodId switch
+            {
+                K_COPY => CompressionType.None,
+                K_LZMA or K_LZMA2 => CompressionType.LZMA,
+                K_PPMD => CompressionType.PPMd,
+                K_B_ZIP2 => CompressionType.BZip2,
+                _ => throw new InvalidFormatException(),
+            };
+        }
+        throw new InvalidFormatException();
     }
 
     internal bool IsEncrypted => !Header.IsDir && Folder?.IsEncrypted() == true;

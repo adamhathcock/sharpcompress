@@ -33,8 +33,8 @@ public partial class ArjMainHeader : ArjHeader
     public ArjMainHeader(ArchiveEncoding archiveEncoding)
         : base(ArjHeaderType.MainHeader)
     {
-        ArchiveEncoding =
-            archiveEncoding ?? throw new ArgumentNullException(nameof(archiveEncoding));
+        ArchiveEncoding = archiveEncoding
+            ?? throw new ArgumentNullException(nameof(archiveEncoding));
     }
 
     public override ArjHeader? Read(Stream reader)
@@ -119,7 +119,7 @@ public partial class ArjMainHeader : ArjHeader
 
         offset++; // skip reserved
 
-        CreationDateTime = new DosDateTime((int)ReadInt32());
+        CreationDateTime = new DosDateTime(ReadInt32(), HostOs);
         CompressedSize = ReadInt32();
         ArchiveSize = ReadInt32();
 

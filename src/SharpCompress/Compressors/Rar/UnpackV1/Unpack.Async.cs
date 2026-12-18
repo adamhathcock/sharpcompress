@@ -80,7 +80,11 @@ internal sealed partial class Unpack
             do
             {
                 var code = await readStream
+#if !LEGACY_DOTNET || NETSTANDARD2_1
+                    .ReadAsync(buffer.AsMemory(), cancellationToken)
+#else
                     .ReadAsync(buffer, 0, buffer.Length, cancellationToken)
+#endif
                     .ConfigureAwait(false);
                 if (code == 0 || code == -1)
                 {

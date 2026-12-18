@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 
 namespace SharpCompress.IO;
@@ -9,18 +10,17 @@ public class DataDescriptorStream : Stream, IStreamStack
 
     private readonly Stream _stream;
     private long _start;
-    private int _searchPosition;
     private bool _isDisposed;
     private bool _done;
+    private byte[]? _descriptor;
 
     private static byte[] _dataDescriptorMarker = new byte[] { 0x50, 0x4b, 0x07, 0x08 };
-    private static long _dataDescriptorSize = 24;
+    private const int _dataDescriptorSize = 24;
 
     public DataDescriptorStream(Stream stream)
     {
         _stream = stream;
         _start = _stream.Position;
-        _searchPosition = 0;
         _done = false;
     }
 
@@ -54,30 +54,75 @@ public class DataDescriptorStream : Stream, IStreamStack
         set => _stream.Position = value;
     }
 
-    private bool validate_data_descriptor(Stream stream, long size)
+    private static bool validate_data_descriptor(byte[] buffer, int offset, int length, long size)
     {
-        var br = new BinaryReader(stream);
-        br.ReadUInt32();
-        br.ReadUInt32(); // CRC32 can be checked if we calculate it
-        var compressedSize = br.ReadUInt32();
-        var uncompressedSize = br.ReadUInt32();
-        var uncompressed64Bit = br.ReadInt64();
-
-        stream.Position -= _dataDescriptorSize;
-
-        var test64Bit = ((long)uncompressedSize << 32) | compressedSize;
-
-        if (test64Bit == size && test64Bit == uncompressed64Bit)
+        if (length < 16)
         {
-            return true;
+            return false;
         }
 
-        if (compressedSize == size && compressedSize == uncompressedSize)
+        for (var i = 0; i < _dataDescriptorMarker.Length; i++)
         {
-            return true;
+            if (buffer[offset + i] != _dataDescriptorMarker[i])
+            {
+                return false;
+            }
         }
 
-        return false;
+        // CRC32 (at offset + 4) can be checked if we calculate it
+        var compressedSize = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(offset + 8, 4));
+        var uncompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(
+            buffer.AsSpan(offset + 12, 4)
+        );
+
+        if (length >= _dataDescriptorSize)
+        {
+            var uncompressed64Bit = BinaryPrimitives.ReadInt64LittleEndian(
+                buffer.AsSpan(offset + 16, 8)
+            );
+            var test64Bit = ((long)uncompressedSize << 32) | compressedSize;
+
+            if (test64Bit == size && test64Bit == uncompressed64Bit)
+            {
+                return true;
+            }
+        }
+
+        return compressedSize == size && compressedSize == uncompressedSize;
+    }
+
+    // Reads the descriptor that would start at position, then returns to where the stream was.
+    private bool IsDataDescriptorAt(long position)
+    {
+        var current = _stream.Position;
+        _stream.Position = position;
+        // Most descriptors fit in the caller's buffer. Only split markers need scratch.
+        var descriptor = _descriptor ??= new byte[_dataDescriptorSize];
+        var length = 0;
+        int read;
+        while (
+            length < descriptor.Length
+            && (read = _stream.Read(descriptor, length, descriptor.Length - length)) > 0
+        )
+        {
+            length += read;
+        }
+        _stream.Position = current;
+
+        return validate_data_descriptor(descriptor, 0, length, position - _start);
+    }
+
+    private static bool StartsLikeMarker(byte[] buffer, int offset, int length)
+    {
+        var compare = Math.Min(length, _dataDescriptorMarker.Length);
+        for (var i = 0; i < compare; i++)
+        {
+            if (buffer[offset + i] != _dataDescriptorMarker[i])
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public override int Read(byte[] buffer, int offset, int count)
@@ -91,54 +136,48 @@ public class DataDescriptorStream : Stream, IStreamStack
 
         for (var i = 0; i < read; i++)
         {
-            if (buffer[offset + i] == _dataDescriptorMarker[_searchPosition])
+            var remaining = read - i;
+            if (!StartsLikeMarker(buffer, offset + i, remaining))
             {
-                _searchPosition++;
+                continue;
+            }
 
-                if (_searchPosition == 4)
+            if (remaining >= _dataDescriptorSize)
+            {
+                // The whole descriptor is in this buffer: decide here.
+                if (
+                    validate_data_descriptor(
+                        buffer,
+                        offset + i,
+                        remaining,
+                        _stream.Position - remaining - _start
+                    )
+                )
                 {
-                    _searchPosition = 0;
-
-                    if (read - i > _dataDescriptorSize)
-                    {
-                        var check = new MemoryStream(
-                            buffer,
-                            offset + i - 3,
-                            (int)_dataDescriptorSize
-                        );
-                        _done = validate_data_descriptor(
-                            check,
-                            _stream.Position - read + i - 3 - _start
-                        );
-
-                        if (_done)
-                        {
-                            _stream.Position = _stream.Position - read + i - 3;
-
-                            return i - 3;
-                        }
-                    }
-                    else
-                    {
-                        _stream.Position = _stream.Position - read + i - 3;
-
-                        _done = validate_data_descriptor(_stream, _stream.Position - _start);
-
-                        return i - 3;
-                    }
+                    _stream.Position -= remaining;
+                    _done = true;
+                    return i;
                 }
+                continue;
             }
-            else
-            {
-                _searchPosition = 0;
-            }
-        }
 
-        if (_searchPosition > 0)
-        {
-            read -= _searchPosition;
-            _stream.Position -= _searchPosition;
-            _searchPosition = 0;
+            if (i > 0)
+            {
+                // A marker may start here but runs past this buffer. Return the data before
+                // it, so that the next read starts at the possible marker.
+                _stream.Position -= remaining;
+                return i;
+            }
+
+            // The possible marker starts this read. Look at its bytes in the stream, so that
+            // a read never returns 0 for data that only looks like the start of a marker.
+            var position = _stream.Position - remaining;
+            if (IsDataDescriptorAt(position))
+            {
+                _stream.Position = position;
+                _done = true;
+                return 0;
+            }
         }
 
         return read;

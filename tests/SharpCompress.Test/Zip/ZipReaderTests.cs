@@ -17,6 +17,38 @@ public class ZipReaderTests : ReaderTests
 {
     public ZipReaderTests() => UseExtensionInsteadOfNameToVerify = true;
 
+    [Theory]
+    [InlineData("reduce1")]
+    [InlineData("reduce2")]
+    [InlineData("reduce3")]
+    [InlineData("reduce4")]
+    [InlineData("implode")]
+    [InlineData("ppmd")]
+    [InlineData("deflate")]
+    public void Zip_Early_Disposal_Preserves_Next_Entry(string codec)
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, $"Zip.{codec}.zip");
+        using var input = new ForwardOnlyStream(File.OpenRead(path));
+        using var reader = ReaderFactory.OpenReader(input);
+        var files = 0;
+        while (reader.MoveToNextEntry())
+        {
+            if (reader.Entry.IsDirectory)
+            {
+                continue;
+            }
+            using var payload = reader.OpenEntryStream();
+            Assert.NotEqual(-1, payload.ReadByte());
+            if (++files == 3)
+            {
+                using var tail = new MemoryStream();
+                payload.CopyTo(tail);
+                Assert.Equal(reader.Entry.Size - 1, tail.Length);
+            }
+        }
+        Assert.Equal(3, files);
+    }
+
     [Fact]
     public void Issue_269_Double_Skip()
     {

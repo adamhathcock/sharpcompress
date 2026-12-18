@@ -13,7 +13,7 @@ public class GZipArchiveDirectoryTests : TestBase
         using var archive = GZipArchive.CreateArchive();
 
         Assert.Throws<NotSupportedException>(() =>
-            archive.AddDirectoryEntry("test-dir", DateTime.Now)
+            archive.AddDirectoryEntry("test-dir", TestTime.Local)
         );
     }
 }

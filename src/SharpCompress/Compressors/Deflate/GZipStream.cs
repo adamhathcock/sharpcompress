@@ -34,6 +34,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
+using SharpCompress.Services;
 
 namespace SharpCompress.Compressors.Deflate;
 
@@ -43,6 +44,10 @@ public partial class GZipStream : Stream
 #endif
 {
     internal static readonly DateTime UNIX_EPOCH = new(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    // RFC 1952 reserves zero for an unavailable modification time.
+    internal static DateTime? DecodeMtime(uint seconds) =>
+        seconds == 0 ? null : LibraryDefaults.Time.ToLocalTime(UNIX_EPOCH.AddSeconds(seconds));
 
     private string? _comment;
     private string? _fileName;
@@ -238,6 +243,14 @@ public partial class GZipStream : Stream
             {
                 if (disposing && (BaseStream != null))
                 {
+                    if (
+                        BaseStream._wantCompress
+                        && BaseStream._streamMode == ZlibBaseStream.StreamMode.Undefined
+                    )
+                    {
+                        // Nothing was written: still emit the header of an empty GZIP stream
+                        Write(Array.Empty<byte>(), 0, 0);
+                    }
                     BaseStream.Dispose();
                     Crc32 = BaseStream.Crc32;
                 }
@@ -248,70 +261,6 @@ public partial class GZipStream : Stream
         {
             base.Dispose(disposing);
         }
-    }
-
-    /// <summary>
-    /// Flush the stream.
-    /// </summary>
-    public override void Flush()
-    {
-        if (_disposed)
-        {
-            throw new ObjectDisposedException("GZipStream");
-        }
-        BaseStream.Flush();
-    }
-
-    /// <summary>
-    ///   Read and decompress data from the source stream.
-    /// </summary>
-    ///
-    /// <remarks>
-    ///   With a <c>GZipStream</c>, decompression is done through reading.
-    /// </remarks>
-    ///
-    /// <example>
-    /// <code>
-    /// byte[] working = new byte[WORKING_BUFFER_SIZE];
-    /// using (System.IO.Stream input = System.IO.File.OpenRead(_CompressedFile))
-    /// {
-    ///     using (Stream decompressor= new Ionic.Zlib.GZipStream(input, CompressionMode.Decompress, true))
-    ///     {
-    ///         using (var output = System.IO.File.Create(_DecompressedFile))
-    ///         {
-    ///             int n;
-    ///             while ((n= decompressor.Read(working, 0, working.Length)) !=0)
-    ///             {
-    ///                 output.Write(working, 0, n);
-    ///             }
-    ///         }
-    ///     }
-    /// }
-    /// </code>
-    /// </example>
-    /// <param name="buffer">The buffer into which the decompressed data should be placed.</param>
-    /// <param name="offset">the offset within that data array to put the first byte read.</param>
-    /// <param name="count">the number of bytes to read.</param>
-    /// <returns>the number of bytes actually read</returns>
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        if (_disposed)
-        {
-            throw new ObjectDisposedException("GZipStream");
-        }
-        var n = BaseStream.Read(buffer, offset, count);
-
-        // Console.WriteLine("GZipStream::Read(buffer, off({0}), c({1}) = {2}", offset, count, n);
-        // Console.WriteLine( Util.FormatByteArray(buffer, offset, n) );
-
-        if (!_firstReadDone)
-        {
-            _firstReadDone = true;
-            FileName = BaseStream._GzipFileName;
-            Comment = BaseStream._GzipComment;
-            LastModified = BaseStream._GzipMtime;
-        }
-        return n;
     }
 
     /// <summary>
@@ -328,51 +277,6 @@ public partial class GZipStream : Stream
     /// <param name="value">irrelevant; this method will always throw!</param>
     public override void SetLength(long value) => throw new NotSupportedException();
 
-    /// <summary>
-    ///   Write data to the stream.
-    /// </summary>
-    ///
-    /// <remarks>
-    /// <para>
-    ///   If you wish to use the <c>GZipStream</c> to compress data while writing,
-    ///   you can create a <c>GZipStream</c> with <c>CompressionMode.Compress</c>, and a
-    ///   writable output stream.  Then call <c>Write()</c> on that <c>GZipStream</c>,
-    ///   providing uncompressed data as input.  The data sent to the output stream
-    ///   will be the compressed form of the data written.
-    /// </para>
-    ///
-    /// <para>
-    ///   A <c>GZipStream</c> can be used for <c>Read()</c> or <c>Write()</c>, but not
-    ///   both. Writing implies compression.  Reading implies decompression.
-    /// </para>
-    ///
-    /// </remarks>
-    /// <param name="buffer">The buffer holding data to write to the stream.</param>
-    /// <param name="offset">the offset within that data array to find the first byte to write.</param>
-    /// <param name="count">the number of bytes to write.</param>
-    public override void Write(byte[] buffer, int offset, int count)
-    {
-        if (_disposed)
-        {
-            throw new ObjectDisposedException("GZipStream");
-        }
-        if (BaseStream._streamMode == ZlibBaseStream.StreamMode.Undefined)
-        {
-            //Console.WriteLine("GZipStream: First write");
-            if (BaseStream._wantCompress)
-            {
-                // first write in compression, therefore, emit the GZIP header
-                _headerByteCount = EmitHeader();
-            }
-            else
-            {
-                throw new ArchiveOperationException();
-            }
-        }
-
-        BaseStream.Write(buffer, offset, count);
-    }
-
     #endregion Stream methods
 
     public string? Comment
@@ -388,6 +292,9 @@ public partial class GZipStream : Stream
         }
     }
 
+    /// <summary>
+    /// On decompression, the local modification time or null if MTIME is zero.
+    /// </summary>
     public DateTime? LastModified
     {
         get => _lastModified;
@@ -474,10 +381,14 @@ public partial class GZipStream : Stream
         header[i++] = flag;
 
         // mtime
-        LastModified ??= DateTime.Now;
-        var delta = LastModified.Value - UNIX_EPOCH;
-        var timet = (int)delta.TotalSeconds;
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(i), timet);
+        var clock = LibraryDefaults.Time;
+        LastModified ??= clock.GetUtcNow().UtcDateTime;
+        // MTIME is an unsigned 32-bit count of seconds since the Unix epoch in UTC;
+        // 0 means no time stamp is available. Unspecified inputs are local wall times.
+        var modified = clock.ToUniversalTime(LastModified.Value);
+        var seconds = (modified - UNIX_EPOCH).Ticks / TimeSpan.TicksPerSecond;
+        var timet = seconds is >= 0 and <= uint.MaxValue ? (uint)seconds : 0u;
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(i), timet);
         i += 4;
 
         // xflg
@@ -509,13 +420,7 @@ public partial class GZipStream : Stream
         return header;
     }
 
-    private int EmitHeader()
-    {
-        var header = BuildHeader();
-        BaseStream._stream.Write(header, 0, header.Length);
-        return header.Length; // bytes written
-    }
-
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<int> EmitHeaderAsync(CancellationToken cancellationToken)
     {
         var header = BuildHeader();

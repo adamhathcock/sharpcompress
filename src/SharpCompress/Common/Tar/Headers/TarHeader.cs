@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading.Tasks;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common.Tar.Headers;
 
@@ -27,9 +28,7 @@ internal sealed partial class TarHeader
     internal string? Name { get; set; }
     internal string? LinkName { get; set; }
 
-    internal long Mode { get; set; }
-    internal long UserId { get; set; }
-    internal long GroupId { get; set; }
+    internal TarEntryMetadata? Metadata { get; set; }
     internal long Size { get; set; }
     internal DateTime LastModifiedTime { get; set; }
     internal EntryType EntryType { get; set; }
@@ -43,6 +42,15 @@ internal sealed partial class TarHeader
     // This is generous enough for most real-world scenarios (32KB)
     private const int MAX_LONG_NAME_SIZE = 32768;
     private const int MAX_PAX_HEADER_SIZE = 65536;
+    private const long MAX_USTAR_OWNER_ID = 2_097_151;
+    private const long MIN_GNU_OWNER_ID = -4_611_686_018_427_387_904;
+    private const long MAX_GNU_OWNER_ID = 4_611_686_018_427_387_903;
+    private const byte BASE256_MARKER = 128;
+    private const byte BASE256_SIGN_BIT = 64;
+
+    // Largest value of a twelve-byte numeric field written as eleven octal digits
+    // plus a terminator (077777777777).
+    private const long MAX_OCTAL_FIELD_VALUE = 0x1FFFFFFFF;
 
     internal sealed class PaxMetadata
     {
@@ -66,17 +74,11 @@ internal sealed partial class TarHeader
                 LastModifiedTime = LastModifiedTime,
             };
 
-        internal void ApplyTo(TarHeader header)
+        internal void ApplyTo(TarHeader header, string? longName = null, string? longLink = null)
         {
-            if (Name is not null)
-            {
-                header.Name = Name;
-            }
-
-            if (LinkName is not null)
-            {
-                header.LinkName = LinkName;
-            }
+            // Clearing a PAX override leaves a preceding GNU extension available as a fallback.
+            header.Name = Name ?? longName ?? header.Name;
+            header.LinkName = LinkName ?? longLink ?? header.LinkName;
 
             if (Size.HasValue)
             {
@@ -88,45 +90,40 @@ internal sealed partial class TarHeader
                 header.LastModifiedTime = LastModifiedTime.Value;
             }
 
-            if (Mode.HasValue)
+            if (Mode.HasValue || UserId.HasValue || GroupId.HasValue)
             {
-                header.Mode = Mode.Value;
-            }
-
-            if (UserId.HasValue)
-            {
-                header.UserId = UserId.Value;
-            }
-
-            if (GroupId.HasValue)
-            {
-                header.GroupId = GroupId.Value;
+                header.Metadata = new TarEntryMetadata
+                {
+                    Mode = Mode ?? header.Metadata?.Mode,
+                    UserId = UserId ?? header.Metadata?.UserId,
+                    GroupId = GroupId ?? header.Metadata?.GroupId,
+                };
             }
         }
     }
 
-    internal void Write(Stream output)
+    internal static readonly byte[] ZeroPadding = new byte[2 * BLOCK_SIZE];
+
+    internal void Write(Stream output, byte[]? buffer = null)
     {
+        buffer ??= new byte[BLOCK_SIZE];
         switch (WriteFormat)
         {
             case TarHeaderWriteFormat.GNU_TAR_LONG_LINK:
-                WriteGnuTarLongLink(output);
+                WriteGnuTarLongLink(output, buffer);
                 break;
             case TarHeaderWriteFormat.USTAR:
-                WriteUstar(output);
+                WriteUstar(output, buffer);
                 break;
             default:
                 throw new ArchiveOperationException("This should be impossible...");
         }
     }
 
-    internal void WriteUstar(Stream output)
+    private void WriteUstar(Stream output, byte[] buffer)
     {
-        var buffer = new byte[BLOCK_SIZE];
-
-        WriteOctalBytes(511, buffer, 100, 8); // file mode
-        WriteOctalBytes(0, buffer, 108, 8); // owner ID
-        WriteOctalBytes(0, buffer, 116, 8); // group ID
+        Array.Clear(buffer, 0, buffer.Length);
+        WriteMetadata(buffer);
 
         //ArchiveEncoding.UTF8.GetBytes("magic").CopyTo(buffer, 257);
         var nameByteCount = ArchiveEncoding
@@ -140,10 +137,11 @@ internal sealed partial class TarHeader
             string fullName = Name.NotNull("Name is null");
 
             // find all directory separators
+            // NOTE: tar entry names always use '/', TarWriter normalizes them, so don't use Path.DirectorySeparatorChar
             List<int> dirSeps = new List<int>();
             for (int i = 0; i < fullName.Length; i++)
             {
-                if (fullName[i] == Path.DirectorySeparatorChar)
+                if (fullName[i] == '/')
                 {
                     dirSeps.Add(i);
                 }
@@ -162,7 +160,7 @@ internal sealed partial class TarHeader
                     .GetEncoding()
                     .GetByteCount(fullName.Substring(0, dirSeps[i]));
 #endif
-                if (count < 155)
+                if (count <= 155)
                 {
                     splitIndex = dirSeps[i];
                 }
@@ -182,14 +180,14 @@ internal sealed partial class TarHeader
             string namePrefix = fullName.Substring(0, splitIndex);
             string name = fullName.Substring(splitIndex + 1);
 
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) >= 155)
+            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) > 155)
             {
                 throw new InvalidFormatException(
                     $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
                 );
             }
 
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) >= 100)
+            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) > 100)
             {
                 throw new InvalidFormatException(
                     $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
@@ -197,7 +195,7 @@ internal sealed partial class TarHeader
             }
 
             // write name prefix
-            WriteStringBytes(ArchiveEncoding.Encode(namePrefix), buffer, 345, 100);
+            WriteStringBytes(ArchiveEncoding.Encode(namePrefix), buffer, 345, 155);
             // write partial name
             WriteStringBytes(ArchiveEncoding.Encode(name), buffer, 100);
         }
@@ -206,9 +204,8 @@ internal sealed partial class TarHeader
             WriteStringBytes(ArchiveEncoding.Encode(Name.NotNull("Name is null")), buffer, 100);
         }
 
-        WriteOctalBytes(Size, buffer, 124, 12);
-        var time = (long)(LastModifiedTime.ToUniversalTime() - EPOCH).TotalSeconds;
-        WriteOctalBytes(time, buffer, 136, 12);
+        WriteSize(buffer);
+        WriteModificationTime(buffer);
         buffer[156] = (byte)EntryType;
 
         // write ustar magic field
@@ -223,40 +220,26 @@ internal sealed partial class TarHeader
         output.Write(buffer, 0, buffer.Length);
     }
 
-    internal void WriteGnuTarLongLink(Stream output)
+    private void WriteGnuTarLongLink(Stream output, byte[] buffer)
     {
-        var buffer = new byte[BLOCK_SIZE];
+        Array.Clear(buffer, 0, buffer.Length);
+        WriteMetadata(buffer);
 
-        WriteOctalBytes(511, buffer, 100, 8); // file mode
-        WriteOctalBytes(0, buffer, 108, 8); // owner ID
-        WriteOctalBytes(0, buffer, 116, 8); // group ID
-
-        //ArchiveEncoding.UTF8.GetBytes("magic").CopyTo(buffer, 257);
-        var nameByteCount = ArchiveEncoding
-            .GetEncoding()
-            .GetByteCount(Name.NotNull("Name is null"));
-        if (nameByteCount > 100)
+        var name = Name.NotNull("Name is null");
+        var longNamePayload = GetGnuLongNamePayload(name);
+        if (longNamePayload is not null)
         {
             // Set mock filename and filetype to indicate the next block is the actual name of the file
             WriteStringBytes("././@LongLink", buffer, 0, 100);
             buffer[156] = (byte)EntryType.LongName;
-            WriteOctalBytes(nameByteCount + 1, buffer, 124, 12);
+            WriteOctalBytes(longNamePayload.Length, buffer, 124, 12);
         }
         else
         {
-            WriteStringBytes(ArchiveEncoding.Encode(Name.NotNull("Name is null")), buffer, 100);
-            WriteOctalBytes(Size, buffer, 124, 12);
-            var time = (long)(LastModifiedTime.ToUniversalTime() - EPOCH).TotalSeconds;
-            WriteOctalBytes(time, buffer, 136, 12);
+            WriteStringBytes(ArchiveEncoding.Encode(name), buffer, 100);
+            WriteSize(buffer);
+            WriteModificationTime(buffer);
             buffer[156] = (byte)EntryType;
-
-            if (Size >= 0x1FFFFFFFF)
-            {
-                Span<byte> bytes12 = stackalloc byte[12];
-                BinaryPrimitives.WriteInt64BigEndian(bytes12.Slice(4), Size);
-                bytes12[0] |= 0x80;
-                bytes12.CopyTo(buffer.AsSpan(124));
-            }
         }
 
         var crc = RecalculateChecksum(buffer);
@@ -264,43 +247,43 @@ internal sealed partial class TarHeader
 
         output.Write(buffer, 0, buffer.Length);
 
-        if (nameByteCount > 100)
+        if (longNamePayload is not null)
         {
-            WriteLongFilenameHeader(output);
-            // update to short name lower than 100 - [max bytes of one character].
-            // subtracting bytes is needed because preventing infinite loop(example code is here).
-            //
-            // var bytes = Encoding.UTF8.GetBytes(new string(0x3042, 100));
-            // var truncated = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes, 0, 100));
-            //
-            // and then infinite recursion is occured in WriteLongFilenameHeader because truncated.Length is 102.
+            WriteLongNamePayload(output, longNamePayload);
+            // Leave room for a replacement character if truncation splits a multibyte
+            // sequence, so the fallback fits without another long-name record.
             Name = ArchiveEncoding.Decode(
-                ArchiveEncoding.Encode(Name.NotNull("Name is null")),
+                ArchiveEncoding.Encode(name),
                 0,
                 100 - ArchiveEncoding.GetEncoding().GetMaxByteCount(1)
             );
-            WriteGnuTarLongLink(output);
+            WriteGnuTarLongLink(output, buffer);
         }
     }
 
-    private void WriteLongFilenameHeader(Stream output)
-    {
-        var nameBytes = ArchiveEncoding.Encode(Name.NotNull("Name is null"));
-        output.Write(nameBytes, 0, nameBytes.Length);
+    // The declared payload includes the encoded NUL, which can use more than one byte.
+    private byte[]? GetGnuLongNamePayload(string name) =>
+        ArchiveEncoding.GetEncoding().GetByteCount(name) > 100
+            ? ArchiveEncoding.Encode(name + '\0')
+            : null;
 
-        // pad to multiple of BlockSize bytes, and make sure a terminating null is added
-        var numPaddingBytes = BLOCK_SIZE - (nameBytes.Length % BLOCK_SIZE);
-        if (numPaddingBytes == 0)
+    private static void WriteLongNamePayload(Stream output, byte[] payload)
+    {
+        output.Write(payload, 0, payload.Length);
+
+        var paddingLength = GetPaddingLength(payload.Length);
+        if (paddingLength > 0)
         {
-            numPaddingBytes = BLOCK_SIZE;
+            output.Write(ZeroPadding, 0, paddingLength);
         }
-        output.Write(stackalloc byte[numPaddingBytes]);
     }
 
     internal bool Read(BinaryReader reader, PaxMetadata? globalPaxMetadata = null)
     {
         globalPaxMetadata ??= new PaxMetadata();
         var pendingMetadata = globalPaxMetadata.Clone();
+        string? longName = null;
+        string? longLink = null;
         byte[] buffer;
         EntryType entryType;
 
@@ -319,13 +302,15 @@ internal sealed partial class TarHeader
             // to apply to the header that follows them.
             if (entryType == EntryType.LongName)
             {
-                pendingMetadata.Name = ReadLongName(reader, buffer);
+                longName = ReadLongName(reader, buffer);
+                pendingMetadata.Name = longName;
                 continue;
             }
 
             if (entryType == EntryType.LongLink)
             {
-                pendingMetadata.LinkName = ReadLongName(reader, buffer);
+                longLink = ReadLongName(reader, buffer);
+                pendingMetadata.LinkName = longLink;
                 continue;
             }
 
@@ -351,7 +336,7 @@ internal sealed partial class TarHeader
             return false;
         }
 
-        Name = ArchiveEncoding.Decode(buffer, 0, 100).TrimNulls();
+        Name = DecodeNullTerminated(buffer, 0, 100);
         EntryType = entryType;
         Size = ReadSize(buffer);
         LinkName = null;
@@ -359,21 +344,22 @@ internal sealed partial class TarHeader
         // for symlinks, additionally read the linkname
         if (entryType == EntryType.SymLink || entryType == EntryType.HardLink)
         {
-            LinkName = ArchiveEncoding.Decode(buffer, 157, 100).TrimNulls();
+            LinkName = DecodeNullTerminated(buffer, 157, 100);
         }
 
-        Mode = ReadAsciiInt64Base8(buffer, 100, 7);
-        UserId = ReadAsciiInt64Base8oldGnu(buffer, 108, 7);
-        GroupId = ReadAsciiInt64Base8oldGnu(buffer, 116, 7);
+        Metadata = new TarEntryMetadata
+        {
+            Mode = ReadAsciiInt64Base8(buffer, 100, 7),
+            UserId = ReadOwnerId(buffer, 108),
+            GroupId = ReadOwnerId(buffer, 116),
+        };
 
-        var unixTimeStamp = ReadAsciiInt64Base8(buffer, 136, 11);
-
-        LastModifiedTime = EPOCH.AddSeconds(unixTimeStamp).ToLocalTime();
+        LastModifiedTime = ReadModificationTime(buffer);
         Magic = ArchiveEncoding.Decode(buffer, 257, 6).TrimNulls();
 
         if (!string.IsNullOrEmpty(Magic) && "ustar".Equals(Magic, StringComparison.Ordinal))
         {
-            var namePrefix = ArchiveEncoding.Decode(buffer, 345, 157).TrimNulls();
+            var namePrefix = DecodeNullTerminated(buffer, 345, 157);
 
             if (!string.IsNullOrEmpty(namePrefix))
             {
@@ -381,12 +367,7 @@ internal sealed partial class TarHeader
             }
         }
 
-        pendingMetadata.ApplyTo(this);
-
-        if (entryType == EntryType.Directory)
-        {
-            Mode |= 0b1_000_000_000;
-        }
+        pendingMetadata.ApplyTo(this, longName, longLink);
 
         if (entryType != EntryType.LongName && Name.Length == 0)
         {
@@ -399,7 +380,28 @@ internal sealed partial class TarHeader
     private string ReadLongName(BinaryReader reader, byte[] buffer)
     {
         var nameBytes = ReadMetadataPayload(reader, buffer, MAX_LONG_NAME_SIZE, "Long name");
-        return ArchiveEncoding.Decode(nameBytes, 0, nameBytes.Length).TrimNulls();
+        return DecodeNullTerminated(nameBytes, 0, nameBytes.Length);
+    }
+
+    // Name fields end at the first NUL (or fill the field). Spaces are part of
+    // the name, so do not trim them. The field is decoded before looking for
+    // the NUL, so encodings such as UTF-16 are not split mid-character. A
+    // field that starts with NUL keeps the lenient reading, so damaged headers
+    // are not mistaken for the end of the archive.
+    private string DecodeNullTerminated(byte[] buffer, int offset, int count)
+    {
+        var decoded = ArchiveEncoding.Decode(buffer, offset, count);
+#if LEGACY_DOTNET
+        var end = decoded.IndexOf('\0');
+#else
+        var end = decoded.IndexOf('\0', StringComparison.Ordinal);
+#endif
+        if (end == 0)
+        {
+            return decoded.TrimNulls();
+        }
+
+        return end < 0 ? decoded : decoded.Substring(0, end);
     }
 
     private void ReadPaxMetadata(BinaryReader reader, byte[] buffer, PaxMetadata pendingMetadata)
@@ -532,11 +534,13 @@ internal sealed partial class TarHeader
     {
         switch (key)
         {
+            // For interoperability, empty PAX names clear the override and
+            // fall back to a GNU extension or the base header.
             case "path":
-                pendingMetadata.Name = value;
+                pendingMetadata.Name = value.Length == 0 ? null : value;
                 break;
             case "linkpath":
-                pendingMetadata.LinkName = value;
+                pendingMetadata.LinkName = value.Length == 0 ? null : value;
                 break;
             case "size":
                 pendingMetadata.Size = ParsePaxInt64(value, key, allowNegative: false);
@@ -622,7 +626,7 @@ internal sealed partial class TarHeader
 
         try
         {
-            return EPOCH.AddSeconds(seconds).ToLocalTime();
+            return LibraryDefaults.Time.ToLocalTime(EPOCH.AddSeconds(seconds));
         }
         catch (ArgumentOutOfRangeException ex)
         {
@@ -741,22 +745,138 @@ internal sealed partial class TarHeader
         return Convert.ToInt64(s, 8);
     }
 
-    private static long ReadAsciiInt64Base8oldGnu(byte[] buffer, int offset, int count)
+    private void WriteMetadata(byte[] buffer)
     {
-        if (buffer[offset] == 0x80 && buffer[offset + 1] == 0x00)
-        {
-            return buffer[offset + 4] << 24
-                | buffer[offset + 5] << 16
-                | buffer[offset + 6] << 8
-                | buffer[offset + 7];
-        }
-        var s = Encoding.UTF8.GetString(buffer, offset, count).TrimNulls();
+        // Apply defaults only when serializing. Explicit zero values must not be
+        // confused with metadata that was never supplied.
+        var metadata = Metadata.GetValueOrDefault();
+        WriteOctalBytes(metadata.GetModeForWriting(), buffer, 100, 8);
+        WriteOwnerId(metadata.UserId ?? 0, buffer, 108);
+        WriteOwnerId(metadata.GroupId ?? 0, buffer, 116);
+    }
 
-        if (string.IsNullOrEmpty(s))
+    private void WriteOwnerId(long value, byte[] buffer, int offset)
+    {
+        if (value is >= 0 and <= MAX_USTAR_OWNER_ID)
         {
-            return 0;
+            WriteOctalBytes(value, buffer, offset, 8);
+            return;
         }
-        return Convert.ToInt64(s, 8);
+
+        if (WriteFormat == TarHeaderWriteFormat.USTAR)
+        {
+            throw new InvalidFormatException(
+                $"TAR owner/group ID {value} does not fit USTAR's seven octal digits. Try using GNU Tar format instead."
+            );
+        }
+
+        // The marker consumes one bit; the remaining 63 bits hold a signed value.
+        if (value is < MIN_GNU_OWNER_ID or > MAX_GNU_OWNER_ID)
+        {
+            throw new InvalidFormatException(
+                $"TAR owner/group ID {value} does not fit GNU base-256."
+            );
+        }
+        BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset, 8), value);
+        buffer[offset] |= BASE256_MARKER;
+    }
+
+    private void WriteSize(byte[] buffer)
+    {
+        if (Size <= MAX_OCTAL_FIELD_VALUE)
+        {
+            WriteOctalBytes(Size, buffer, 124, 12);
+            return;
+        }
+
+        if (WriteFormat == TarHeaderWriteFormat.USTAR)
+        {
+            throw new InvalidFormatException(
+                $"TAR entry size {Size} does not fit USTAR's eleven octal digits. Try using GNU Tar format instead."
+            );
+        }
+
+        WriteBase256(Size, buffer, 124);
+    }
+
+    private void WriteModificationTime(byte[] buffer)
+    {
+        var modifiedUtc = LibraryDefaults.Time.ToUniversalTime(LastModifiedTime);
+        var time = (long)(modifiedUtc - EPOCH).TotalSeconds;
+        if (time is >= 0 and <= MAX_OCTAL_FIELD_VALUE)
+        {
+            WriteOctalBytes(time, buffer, 136, 12);
+            return;
+        }
+
+        // Octal cannot hold times before 1970 or after 2242-03-16; writing them
+        // anyway spills into the size and checksum fields.
+        if (WriteFormat == TarHeaderWriteFormat.USTAR)
+        {
+            throw new InvalidFormatException(
+                $"TAR modification time {modifiedUtc:u} does not fit USTAR's eleven octal digits. Try using GNU Tar format instead."
+            );
+        }
+
+        WriteBase256(time, buffer, 136);
+    }
+
+    // GNU base-256: a twelve-byte big-endian two's complement value with the top
+    // bit set as a marker. Negative values already have the top bit set.
+    private static void WriteBase256(long value, byte[] buffer, int offset)
+    {
+        var field = buffer.AsSpan(offset, 12);
+        field.Slice(0, 4).Fill(value < 0 ? (byte)0xFF : (byte)0);
+        BinaryPrimitives.WriteInt64BigEndian(field.Slice(4), value);
+        field[0] |= BASE256_MARKER;
+    }
+
+    private static DateTime ReadModificationTime(byte[] buffer)
+    {
+        long seconds;
+        if ((buffer[136] & BASE256_MARKER) == 0)
+        {
+            seconds = ReadAsciiInt64Base8(buffer, 136, 11);
+        }
+        else
+        {
+            // GNU tar writes times before 1970 (and after 2242) in base-256.
+            var negative = (buffer[136] & BASE256_SIGN_BIT) != 0;
+            var extension = negative ? (byte)0xFF : (byte)0;
+            seconds = BinaryPrimitives.ReadInt64BigEndian(buffer.AsSpan(140, 8));
+            if (
+                buffer[136] != (negative ? (byte)0xFF : BASE256_MARKER)
+                || buffer[137] != extension
+                || buffer[138] != extension
+                || buffer[139] != extension
+                || seconds < 0 != negative
+            )
+            {
+                throw new InvalidFormatException("TAR modification time does not fit in 64 bits.");
+            }
+        }
+
+        try
+        {
+            return LibraryDefaults.Time.ToLocalTime(EPOCH.AddSeconds(seconds));
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            throw new InvalidFormatException($"Invalid TAR modification time: {seconds}.", ex);
+        }
+    }
+
+    private static long ReadOwnerId(byte[] buffer, int offset)
+    {
+        if ((buffer[offset] & BASE256_MARKER) == 0)
+        {
+            return ReadAsciiInt64Base8(buffer, offset, 7);
+        }
+
+        var value = BinaryPrimitives.ReadInt64BigEndian(buffer.AsSpan(offset, 8));
+        // Negative values are already sign-extended; positive values only need the
+        // base-256 marker cleared. Do not truncate large IDs to a signed 32-bit int.
+        return (buffer[offset] & BASE256_SIGN_BIT) != 0 ? value : value & long.MaxValue;
     }
 
     private static long ReadAsciiInt64(byte[] buffer, int offset, int count)

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using SharpCompress;
 using SharpCompress.Common.Zip.Headers;
@@ -10,6 +11,7 @@ namespace SharpCompress.Common.Zip;
 
 internal partial class ZipHeaderFactory
 {
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     protected async ValueTask<ZipHeader?> ReadHeader(
         uint headerBytes,
         AsyncBinaryReader reader,
@@ -20,8 +22,7 @@ internal partial class ZipHeaderFactory
         {
             case ENTRY_HEADER_BYTES:
             {
-                var entryHeader = new LocalEntryHeader(_archiveEncoding);
-                await entryHeader.Read(reader).ConfigureAwait(false);
+                var entryHeader = await ReadLocalHeader(reader).ConfigureAwait(false);
                 await LoadHeaderAsync(entryHeader, reader.BaseStream).ConfigureAwait(false);
 
                 _lastEntryHeader = entryHeader;
@@ -87,17 +88,54 @@ internal partial class ZipHeaderFactory
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    protected async ValueTask<LocalEntryHeader> ReadLocalHeader(AsyncBinaryReader reader)
+    {
+        var entryHeader = new LocalEntryHeader(_archiveEncoding);
+        await entryHeader.Read(reader).ConfigureAwait(false);
+        return entryHeader;
+    }
+
+    /// <summary>
+    /// Asynchronous counterpart of <see cref="TryResolveDescriptorSizes"/>.
+    /// </summary>
+    protected virtual ValueTask<bool> TryResolveDescriptorSizesAsync(
+        ZipFileEntry entryHeader,
+        Stream stream
+    ) => new(false);
+
+    /// <summary>
+    /// Asynchronous counterpart of <see cref="CreateWinzipAesEncryptionData"/>.
+    /// </summary>
+    protected virtual ValueTask<WinzipAesEncryptionData> CreateWinzipAesEncryptionDataAsync(
+        ZipFileEntry entryHeader,
+        WinzipAesKeySize keySize,
+        byte[] salt,
+        byte[] passwordVerifyValue,
+        string password
+    ) =>
+        new(
+            CreateWinzipAesEncryptionData(entryHeader, keySize, salt, passwordVerifyValue, password)
+        );
+
     /// <summary>
     /// Loads encryption metadata and stream positioning for a header using async reads where needed.
     /// </summary>
-    private async ValueTask LoadHeaderAsync(ZipFileEntry entryHeader, Stream stream)
+    protected async ValueTask LoadHeaderAsync(ZipFileEntry entryHeader, Stream stream)
     {
-        if (FlagUtility.HasFlag(entryHeader.Flags, HeaderFlags.Encrypted))
+        if (entryHeader.IsEncrypted)
         {
+            if (entryHeader.CompressedSize == 0 && entryHeader.UsesDataDescriptor)
+            {
+                // The sizes are only in the data descriptor, which cannot be located by scanning
+                // encrypted data; a seekable stream can take them from the central directory.
+                await TryResolveDescriptorSizesAsync(entryHeader, stream).ConfigureAwait(false);
+            }
+
             if (
                 !entryHeader.IsDirectory
                 && entryHeader.CompressedSize == 0
-                && FlagUtility.HasFlag(entryHeader.Flags, HeaderFlags.UsePostDataDescriptor)
+                && entryHeader.UsesDataDescriptor
             )
             {
                 throw new NotSupportedException(
@@ -126,21 +164,18 @@ internal partial class ZipHeaderFactory
                     await stream.ReadExactAsync(salt, 0, salt.Length).ConfigureAwait(false);
                     await stream.ReadExactAsync(passwordVerifyValue, 0, 2).ConfigureAwait(false);
 
-                    entryHeader.WinzipAesEncryptionData = new WinzipAesEncryptionData(
-                        keySize,
-                        salt,
-                        passwordVerifyValue,
-                        _password
-                    );
+                    entryHeader.WinzipAesEncryptionData = await CreateWinzipAesEncryptionDataAsync(
+                            entryHeader,
+                            keySize,
+                            salt,
+                            passwordVerifyValue,
+                            _password
+                        )
+                        .ConfigureAwait(false);
 
                     entryHeader.CompressedSize -= (uint)(salt.Length + 2);
                 }
             }
-        }
-
-        if (entryHeader.IsDirectory)
-        {
-            return;
         }
 
         switch (_mode)

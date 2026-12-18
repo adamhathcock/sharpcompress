@@ -15,11 +15,19 @@ internal partial class BufferedSubStream : Stream, IStreamStack
     public BufferedSubStream(Stream stream, long origin, long bytesToRead)
         : this(stream, origin, bytesToRead, ArrayPool<byte>.Shared) { }
 
-    internal BufferedSubStream(Stream stream, long origin, long bytesToRead, ArrayPool<byte> pool)
+    internal BufferedSubStream(
+        Stream stream,
+        long origin,
+        long bytesToRead,
+        ArrayPool<byte> pool,
+        bool leaveOpen = true,
+        int bufferSize = 81920
+    )
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _pool = pool;
-        _cache = pool.Rent(81920);
+        _cache = pool.Rent(bufferSize);
+        _leaveOpen = leaveOpen;
         this.origin = origin;
         this.BytesLeftToRead = bytesToRead;
     }
@@ -37,12 +45,17 @@ internal partial class BufferedSubStream : Stream, IStreamStack
             _pool.Return(_cache);
             _cache = null;
         }
+        if (disposing && !_leaveOpen)
+        {
+            _stream.Dispose();
+        }
         base.Dispose(disposing);
     }
 
     private int _cacheOffset;
     private int _cacheLength;
     private readonly ArrayPool<byte> _pool;
+    private readonly bool _leaveOpen;
     private byte[]? _cache;
     private long origin;
     private bool _isDisposed;
@@ -65,31 +78,18 @@ internal partial class BufferedSubStream : Stream, IStreamStack
         set => throw new NotSupportedException();
     }
 
-    private void RefillCache()
+    public override int ReadByte()
     {
-        if (_isDisposed)
+        if (_cacheOffset == _cacheLength)
         {
-            throw new ObjectDisposedException(nameof(BufferedSubStream));
+            RefillCache();
+            if (_cacheLength == 0)
+            {
+                return -1;
+            }
         }
 
-        var count = (int)Math.Min(BytesLeftToRead, _cache!.Length);
-        _cacheOffset = 0;
-        if (count == 0)
-        {
-            _cacheLength = 0;
-            return;
-        }
-
-        // Only seek if we're not already at the correct position
-        // This avoids expensive seek operations when reading sequentially
-        if (_stream.CanSeek && _stream.Position != origin)
-        {
-            _stream.Position = origin;
-        }
-
-        _cacheLength = _stream.Read(_cache, 0, count);
-        origin += _cacheLength;
-        BytesLeftToRead -= _cacheLength;
+        return _cache![_cacheOffset++];
     }
 
     public override int Read(byte[] buffer, int offset, int count)
@@ -112,20 +112,6 @@ internal partial class BufferedSubStream : Stream, IStreamStack
         }
 
         return count;
-    }
-
-    public override int ReadByte()
-    {
-        if (_cacheOffset == _cacheLength)
-        {
-            RefillCache();
-            if (_cacheLength == 0)
-            {
-                return -1;
-            }
-        }
-
-        return _cache![_cacheOffset++];
     }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();

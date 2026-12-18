@@ -5,8 +5,30 @@ using SharpCompress.Common;
 
 namespace SharpCompress.Compressors.Xz.Filters;
 
-public abstract class BlockFilter : ReadOnlyStream
+public abstract partial class BlockFilter : ReadOnlyStream
 {
+    private Stream? _ownedStream;
+
+    internal void SetOwnedStream(Stream stream)
+    {
+        _ownedStream?.Dispose();
+        BaseStream = _ownedStream = stream;
+    }
+
+    internal int ReadBase(byte[] buffer, int offset, int count) =>
+        BaseStream.Read(buffer, offset, count);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            var stream = _ownedStream;
+            _ownedStream = null;
+            stream?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
     private enum FilterTypes : ulong
     {
         //Delta = 0x03,

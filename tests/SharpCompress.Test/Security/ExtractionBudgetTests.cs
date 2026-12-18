@@ -171,9 +171,8 @@ public class ExtractionBudgetTests : TestBase
         );
         var options = new ExtractionOptions { MaxEntryBytes = maxEntry, MaxTotalBytes = maxTotal };
 
-        var exception = Assert.Throws<ArgumentOutOfRangeException>(
-            "options",
-            () => archive.WriteToDirectory(SCRATCH_FILES_PATH, options)
+        var exception = Assert.Throws<ArgumentOutOfRangeException>("options", () =>
+            archive.WriteToDirectory(SCRATCH_FILES_PATH, options)
         );
         Assert.Contains(property, exception.Message);
         Assert.Empty(Directory.EnumerateFileSystemEntries(SCRATCH_FILES_PATH));

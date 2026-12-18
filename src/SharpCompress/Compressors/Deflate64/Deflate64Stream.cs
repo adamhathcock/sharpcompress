@@ -3,12 +3,11 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using System.Threading.Tasks;
 using SharpCompress.Common;
-using SharpCompress.Common.Zip;
 
 namespace SharpCompress.Compressors.Deflate64;
 
@@ -16,9 +15,9 @@ public sealed partial class Deflate64Stream : Stream
 {
     private const int DEFAULT_BUFFER_SIZE = 8192;
 
-    private Stream _stream;
-    private InflaterManaged _inflater;
-    private byte[] _buffer;
+    private Stream? _stream;
+    private readonly InflaterManaged _inflater;
+    private readonly byte[] _buffer;
 
     public Deflate64Stream(Stream stream, CompressionMode mode)
     {
@@ -41,13 +40,12 @@ public sealed partial class Deflate64Stream : Stream
             throw new ArgumentException("Deflate64: input stream is not readable", nameof(stream));
         }
 
-        _inflater = new InflaterManaged(true);
-
         _stream = stream;
         _buffer = new byte[DEFAULT_BUFFER_SIZE];
+        _inflater = new InflaterManaged(true);
     }
 
-    public override bool CanRead => _stream.CanRead;
+    public override bool CanRead => _stream?.CanRead ?? false;
 
     public override bool CanWrite => false;
 
@@ -69,50 +67,6 @@ public sealed partial class Deflate64Stream : Stream
     public override void SetLength(long value) =>
         throw new NotSupportedException("Deflate64: not supported");
 
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        ValidateParameters(buffer, offset, count);
-        EnsureNotDisposed();
-
-        int bytesRead;
-        var currentOffset = offset;
-        var remainingCount = count;
-
-        while (true)
-        {
-            bytesRead = _inflater.Inflate(buffer, currentOffset, remainingCount);
-            currentOffset += bytesRead;
-            remainingCount -= bytesRead;
-
-            if (remainingCount == 0)
-            {
-                break;
-            }
-
-            if (_inflater.Finished())
-            {
-                // if we finished decompressing, we can't have anything left in the outputwindow.
-                break;
-            }
-
-            var bytes = _stream.Read(_buffer, 0, _buffer.Length);
-            if (bytes <= 0)
-            {
-                break;
-            }
-            else if (bytes > _buffer.Length)
-            {
-                // The stream is either malicious or poorly implemented and returned a number of
-                // bytes larger than the buffer supplied to it.
-                throw new InvalidFormatException("Deflate64: invalid data");
-            }
-
-            _inflater.SetInput(_buffer, 0, bytes);
-        }
-
-        return count - remainingCount;
-    }
-
     private void ValidateParameters(byte[] array, int offset, int count)
     {
         ThrowHelper.ThrowIfNull(array);
@@ -127,6 +81,7 @@ public sealed partial class Deflate64Stream : Stream
         }
     }
 
+    [MemberNotNull(nameof(_stream))]
     private void EnsureNotDisposed()
     {
         if (_stream is null)
@@ -135,6 +90,7 @@ public sealed partial class Deflate64Stream : Stream
         }
     }
 
+    [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowStreamClosedException() =>
         throw new ObjectDisposedException(null, "Deflate64: stream has been disposed");
@@ -146,51 +102,26 @@ public sealed partial class Deflate64Stream : Stream
     public override void Write(byte[] buffer, int offset, int count) =>
         ThrowCannotWriteToDeflateManagedStreamException();
 
-    // This is called by Dispose:
-    private void PurgeBuffers(bool disposing)
-    {
-        if (!disposing)
-        {
-            return;
-        }
-
-        if (_stream is null)
-        {
-            return;
-        }
-
-        Flush();
-    }
-
     protected override void Dispose(bool disposing)
     {
+        var stream = disposing ? Interlocked.Exchange(ref _stream, null) : null;
         try
         {
-            PurgeBuffers(disposing);
-        }
-        finally
-        {
-            // Close the underlying stream even if PurgeBuffers threw.
-            // Stream.Close() may throw here (may or may not be due to the same error).
-            // In this case, we still need to clean up internal resources, hence the inner finally blocks.
-            try
-            {
-                if (disposing)
-                {
-                    _stream.Dispose();
-                }
-            }
-            finally
+            if (stream is not null)
             {
                 try
                 {
-                    _inflater.Dispose();
+                    stream.Dispose();
                 }
                 finally
                 {
-                    base.Dispose(disposing);
+                    _inflater.Dispose();
                 }
             }
+        }
+        finally
+        {
+            base.Dispose(disposing);
         }
     }
 }

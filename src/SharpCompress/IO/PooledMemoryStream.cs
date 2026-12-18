@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -359,6 +360,36 @@ public sealed class PooledMemoryStream : MemoryStream
         }
     }
 
+    // Like WriteTo, write the whole stream without moving its position.
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask WriteToAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        ThrowHelper.ThrowIfNull(stream, nameof(stream));
+        EnsureNotClosed();
+
+        var remaining = _length;
+        var blockIndex = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (remaining == 0)
+            {
+                return;
+            }
+
+            var count = Math.Min(remaining, _blockSize);
+            var block = _blocks![blockIndex++];
+            await stream
+#if LEGACY_DOTNET
+                .WriteAsync(block, 0, count, cancellationToken)
+#else
+                .WriteAsync(block.AsMemory(0, count), cancellationToken)
+#endif
+                .ConfigureAwait(false);
+            remaining -= count;
+        }
+    }
+
     public override Task<int> ReadAsync(
         byte[] buffer,
         int offset,
@@ -629,6 +660,48 @@ public sealed class PooledMemoryStream : MemoryStream
             position += toClear;
             remaining -= toClear;
         }
+    }
+
+    // Metadata readers keep independent offsets over the same pooled storage.
+    internal byte ReadByteAt(int position)
+    {
+        EnsureNotClosed();
+        if ((uint)position >= (uint)_length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(position));
+        }
+        return _blocks![position / _blockSize][position % _blockSize];
+    }
+
+    internal void ReadAt(int position, byte[] buffer, int offset, int count)
+    {
+        EnsureNotClosed();
+        ValidateReadWriteBufferArguments(buffer, offset, count);
+        if (position < 0 || position > _length || count > _length - position)
+        {
+            throw new ArgumentOutOfRangeException(nameof(position));
+        }
+        CopyFromSegmented(position, buffer, offset, count);
+    }
+
+    // The segment is borrowed and is only valid while this stream owns the block.
+    internal bool TryGetContiguousRange(int position, int count, out ArraySegment<byte> segment)
+    {
+        EnsureNotClosed();
+        if (position < 0 || position > _length || count < 0 || count > _length - position)
+        {
+            throw new ArgumentOutOfRangeException(nameof(position));
+        }
+
+        var blockOffset = position % _blockSize;
+        if (count == 0 || count > _blockSize - blockOffset)
+        {
+            segment = default;
+            return false;
+        }
+
+        segment = new ArraySegment<byte>(_blocks![position / _blockSize], blockOffset, count);
+        return true;
     }
 
     private void CopyFromSegmented(

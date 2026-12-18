@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -34,8 +35,9 @@ internal partial class RarCrcStream : RarStream
         }
         else if (
             !_disableCrc
-            && GetCrc() != BitConverter.ToUInt32(_readStream.NotNull().CurrentCrc.NotNull(), 0)
             && count != 0
+            && _readStream.CurrentCrc is { } crc
+            && GetCrc() != BitConverter.ToUInt32(crc, 0)
         )
         {
             // NOTE: we use the last FileHeader in a multipart volume to check CRC
@@ -46,6 +48,7 @@ internal partial class RarCrcStream : RarStream
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default
@@ -59,8 +62,9 @@ internal partial class RarCrcStream : RarStream
         }
         else if (
             !_disableCrc
-            && GetCrc() != BitConverter.ToUInt32(_readStream.NotNull().CurrentCrc.NotNull(), 0)
             && buffer.Length != 0
+            && _readStream.CurrentCrc is { } crc
+            && GetCrc() != BitConverter.ToUInt32(crc, 0)
         )
         {
             // NOTE: we use the last FileHeader in a multipart volume to check CRC

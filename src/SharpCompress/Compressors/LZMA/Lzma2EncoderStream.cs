@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
@@ -10,7 +11,7 @@ namespace SharpCompress.Compressors.LZMA;
 /// <summary>
 /// Write-only stream that compresses data using the LZMA2 framing format.
 /// Buffers input, compresses in chunks, and writes LZMA2-framed output to the underlying stream.
-/// Each chunk is independently compressed with a fresh LZMA encoder.
+/// Each chunk is independently compressed with reset LZMA state and reusable workspaces.
 /// </summary>
 internal sealed class Lzma2EncoderStream : Stream
 {
@@ -30,6 +31,9 @@ internal sealed class Lzma2EncoderStream : Stream
     private readonly ArrayPool<byte> _bufferPool;
     private readonly byte[] _properties;
     private readonly Encoder _encoder;
+    private PooledMemoryStream? _compressedOutput;
+    private Decoder? _trialDecoder;
+    private RangeCoder.Decoder? _trialRangeDecoder;
     private int _bufferPosition;
     private bool _isFirstChunk = true;
     private bool _isDisposed;
@@ -130,6 +134,7 @@ internal sealed class Lzma2EncoderStream : Stream
     }
 
 #if !LEGACY_DOTNET
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public override async ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
         CancellationToken cancellationToken = default
@@ -200,7 +205,8 @@ internal sealed class Lzma2EncoderStream : Stream
 
     private static readonly byte[] _endMarker = [0x00];
 
-#if !LEGACY_DOTNET || NETSTANDARD2_1
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+#if STREAM_DISPOSEASYNC
     public override async ValueTask DisposeAsync()
 #else
     public async ValueTask DisposeAsync()
@@ -229,7 +235,7 @@ internal sealed class Lzma2EncoderStream : Stream
             }
         }
 
-#if !LEGACY_DOTNET || NETSTANDARD2_1
+#if STREAM_DISPOSEASYNC
         await base.DisposeAsync().ConfigureAwait(false);
 #endif
     }
@@ -239,12 +245,22 @@ internal sealed class Lzma2EncoderStream : Stream
         // Returning the input buffer must not depend on successful output or encoder cleanup.
         try
         {
+            _compressedOutput?.Dispose();
+            _compressedOutput = null;
+            ReleaseTrialBuffers();
             _encoder.Dispose();
         }
         finally
         {
             _bufferPool.Return(_buffer);
         }
+    }
+
+    private void ReleaseTrialBuffers()
+    {
+        _trialRangeDecoder?.ReleaseStream();
+        _trialRangeDecoder = null;
+        _trialDecoder?.Dispose();
     }
 
     private void FlushChunk()
@@ -258,33 +274,25 @@ internal sealed class Lzma2EncoderStream : Stream
         var uncompressedData = _buffer.AsSpan(0, uncompressedSize);
         _bufferPosition = 0;
 
-        // Try compressing the data
-        (byte[] Buffer, int Length) compressed;
         try
         {
-            compressed = CompressBlock(_buffer, uncompressedSize);
+            var compressed = TryCompressBlock(_buffer, uncompressedSize);
+            if (compressed is not null)
+            {
+                WriteCompressedChunk(uncompressedData.Length, compressed, (int)compressed.Length);
+            }
+            else
+            {
+                WriteUncompressedChunks(uncompressedData);
+            }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        finally
         {
-            // If compression fails, write as uncompressed
-            WriteUncompressedChunks(uncompressedData);
-            return;
-        }
-
-        // Check if compressed output fits in a single chunk and is actually smaller
-        if (
-            compressed.Length <= MAX_COMPRESSED_CHUNK_SIZE
-            && compressed.Length < uncompressedData.Length
-        )
-        {
-            WriteCompressedChunk(uncompressedData.Length, compressed.Buffer, compressed.Length);
-        }
-        else
-        {
-            WriteUncompressedChunks(uncompressedData);
+            ResetCompressedOutput();
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask FlushChunkAsync(CancellationToken cancellationToken = default)
     {
         if (_bufferPosition == 0)
@@ -296,55 +304,84 @@ internal sealed class Lzma2EncoderStream : Stream
         var uncompressedData = _buffer.AsMemory(0, uncompressedSize);
         _bufferPosition = 0;
 
-        (byte[] Buffer, int Length) compressed;
         try
         {
-            compressed = CompressBlock(_buffer, uncompressedSize);
+            var compressed = TryCompressBlock(_buffer, uncompressedSize);
+            if (compressed is not null)
+            {
+                await WriteCompressedChunkAsync(
+                        uncompressedData.Length,
+                        compressed,
+                        (int)compressed.Length,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await WriteUncompressedChunksAsync(uncompressedData, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ResetCompressedOutput();
+        }
+    }
+
+    private void ResetCompressedOutput()
+    {
+        if (_compressedOutput is { } output)
+        {
+            output.SetLength(0);
+            // A rejected compression attempt can produce far more than a valid chunk.
+            if (output.Capacity > MAX_COMPRESSED_CHUNK_SIZE)
+            {
+                output.Capacity = MAX_COMPRESSED_CHUNK_SIZE;
+            }
+        }
+    }
+
+    private PooledMemoryStream? TryCompressBlock(byte[] data, int length)
+    {
+        try
+        {
+            using var input = _encoder.BorrowInput(data.AsMemory(0, length));
+            var outputMs = _compressedOutput ??= new PooledMemoryStream(
+                capacity: 0,
+                blockSize: MAX_COMPRESSED_CHUNK_SIZE
+            );
+            _encoder.Code(input.Stream, outputMs, length, -1, null);
+            // This encoder does not emit an end marker. All bytes emitted before
+            // the final range flush are needed to decode the input symbols, so
+            // trimming the flush cannot make this lower bound any smaller.
+            var bytesBeforeFlush = outputMs.Length - _encoder.FinalRangeFlushBytes;
+            if (bytesBeforeFlush > MAX_COMPRESSED_CHUNK_SIZE || bytesBeforeFlush >= length)
+            {
+                return null;
+            }
+
+            // Trial-decode to exclude trailing range-encoder bytes from the chunk size.
+            outputMs.Position = 0;
+            var consumed = FindConsumedBytes(outputMs, length);
+            if (consumed > MAX_COMPRESSED_CHUNK_SIZE || consumed >= length)
+            {
+                return null;
+            }
+            outputMs.SetLength(consumed);
+            outputMs.Position = 0;
+            return outputMs;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
-            await WriteUncompressedChunksAsync(uncompressedData, cancellationToken)
-                .ConfigureAwait(false);
-            return;
-        }
-
-        if (
-            compressed.Length <= MAX_COMPRESSED_CHUNK_SIZE
-            && compressed.Length < uncompressedData.Length
-        )
-        {
-            await WriteCompressedChunkAsync(
-                    uncompressedData.Length,
-                    compressed.Buffer,
-                    compressed.Length,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-        else
-        {
-            await WriteUncompressedChunksAsync(uncompressedData, cancellationToken)
-                .ConfigureAwait(false);
+            // A failed trial must not carry dictionary/output state into the next block.
+            ReleaseTrialBuffers();
+            _trialDecoder = null;
+            return null;
         }
     }
 
-    private (byte[] Buffer, int Length) CompressBlock(byte[] data, int length)
-    {
-        using var inputMs = new MemoryStream(data, 0, length, writable: false);
-        using var outputMs = new PooledMemoryStream();
-
-        _encoder.Code(inputMs, outputMs, length, -1, null);
-
-        var fullCompressed = outputMs.ToArray();
-
-        // The LZMA range encoder flush writes trailing bytes the decoder doesn't consume.
-        // Trial-decode to find the exact byte count the decoder needs, so the LZMA2
-        // chunk header reports a compressed size that matches what the decoder reads.
-        var consumed = FindConsumedBytes(fullCompressed, fullCompressed.Length, length);
-        return (fullCompressed, consumed);
-    }
-
-    private int FindConsumedBytes(byte[] compressedData, int compressedSize, int uncompressedSize)
+    private int FindConsumedBytes(PooledMemoryStream input, int uncompressedSize)
     {
         // Build 5-byte LZMA property header: [pb/lp/lc byte] [dictSize as LE int32]
         Span<byte> props = stackalloc byte[5];
@@ -354,11 +391,12 @@ internal sealed class Lzma2EncoderStream : Stream
         props[3] = (byte)(_dictionarySize >> 16);
         props[4] = (byte)(_dictionarySize >> 24);
 
-        using var decoder = new Decoder();
+        // This decoder verifies our own output using trusted encoder properties.
+        // An independent LZMA input limit must not disable LZMA2 compression.
+        var decoder = _trialDecoder ??= new Decoder(enforceDictionarySizeLimit: false);
         decoder.SetDecoderProperties(props);
-
-        using var input = new MemoryStream(compressedData, 0, compressedSize, writable: false);
-        decoder.Code(input, Stream.Null, compressedSize, uncompressedSize, null);
+        var rangeDecoder = _trialRangeDecoder ??= new RangeCoder.Decoder();
+        decoder.DecodeTrial(input, uncompressedSize, rangeDecoder);
 
         return (int)input.Position;
     }
@@ -369,14 +407,14 @@ internal sealed class Lzma2EncoderStream : Stream
     /// </summary>
     private void WriteCompressedChunk(
         int uncompressedSize,
-        byte[] compressedData,
+        PooledMemoryStream compressedData,
         int compressedSize
     )
     {
         var uncompSizeMinus1 = uncompressedSize - 1;
         var compSizeMinus1 = compressedSize - 1;
 
-        // Each chunk is compressed independently with a fresh LZMA encoder,
+        // Each chunk is compressed independently with reset LZMA encoder state,
         // so we must use 0xE0 (full reset: dictionary + state + properties) every time.
         // The decoder uses outWindow.Total for literal context and posState;
         // 0xE0 triggers outWindow.Reset() which zeros Total, matching the encoder's
@@ -393,12 +431,13 @@ internal sealed class Lzma2EncoderStream : Stream
         // 0xE0 (>= 0xC0) requires properties byte
         _output.WriteByte(_lzmaPropertiesByte);
 
-        _output.Write(compressedData, 0, compressedSize);
+        compressedData.WriteTo(_output);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteCompressedChunkAsync(
         int uncompressedSize,
-        byte[] compressedData,
+        PooledMemoryStream compressedData,
         int compressedSize,
         CancellationToken cancellationToken = default
     )
@@ -423,9 +462,7 @@ internal sealed class Lzma2EncoderStream : Stream
         {
             ArrayPool<byte>.Shared.Return(header);
         }
-        await _output
-            .WriteAsync(compressedData, 0, compressedSize, cancellationToken)
-            .ConfigureAwait(false);
+        await compressedData.WriteToAsync(_output, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -462,6 +499,7 @@ internal sealed class Lzma2EncoderStream : Stream
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteUncompressedChunksAsync(
         ReadOnlyMemory<byte> data,
         CancellationToken cancellationToken = default

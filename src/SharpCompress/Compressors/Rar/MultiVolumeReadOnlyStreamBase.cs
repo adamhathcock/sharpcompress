@@ -1,8 +1,8 @@
-using System.IO;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Rar;
 
-internal abstract class MultiVolumeReadOnlyStreamBase : Stream
+internal abstract class MultiVolumeReadOnlyStreamBase : AsyncDisposableStream
 {
     public byte[]? CurrentCrc { get; protected set; }
 }

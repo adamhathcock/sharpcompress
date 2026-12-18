@@ -5,6 +5,7 @@
 * Archive classes allow random access to a seekable stream.
 * Reader classes allow forward-only reading on a stream.
 * Writer classes allow forward-only Writing on a stream.
+* [Archive timestamps](TIMESTAMPS.md) compares time zones, precision, missing values and writer defaults by format.
 
 ## Supported Format Table
 
@@ -26,26 +27,31 @@
 | 7Zip (4)           | LZMA, LZMA2, BZip2, PPMd, BCJ, BCJ2, Deflate                        | Both                | SevenZipArchive | N/A        | SevenZipWriter  |
 
 1. SOLID Rars are only supported in the RarReader API.
-2. Zip format supports pkware and WinzipAES encryption. However, encrypted LZMA is not supported. Zip64 reading/writing is supported but only with seekable streams as the Zip spec doesn't support Zip64 data in post data descriptors. Deflate64, Shrink, Reduce, Implode, and XZ are only supported for reading. ZStandard is supported for reading and writing. See [Zip Format Notes](#zip-format-notes) for details on multi-volume archives and streaming behavior.
+2. Zip format supports pkware and WinzipAES encryption. However, encrypted LZMA is not supported. Zip64 reading and writing are supported, including writing to non-seekable output streams using 64-bit data descriptors. Set `ZipWriterOptions.UseZip64 = true` (or `ZipWriterEntryOptions.EnableZip64 = true` for individual entries) before writing entries whose compressed or uncompressed sizes may reach 4 GiB. Deflate64, Shrink, Reduce, Implode, and XZ are only supported for reading. ZStandard is supported for reading and writing. See [Zip Format Notes](#zip-format-notes) for details on multi-volume archives and streaming behavior.
 3. The Tar format requires a file size in the header. If no size is specified to the TarWriter and the stream is not seekable, then an exception will be thrown.
 4. The 7Zip format doesn't allow for reading as a forward-only stream, so 7Zip read support is only through the Archive API. Writing is supported through SevenZipWriter for non-solid archives with LZMA/LZMA2 and requires a seekable output stream. See [7Zip Format Notes](#7zip-format-notes) for details on async extraction behavior.
 5. LZip has no support for extra data like the file name or timestamp. There is a default filename used when looking at the entry Key on the archive.
 
-`ArchiveFactory.GetArchiveInformation(...).SupportsRandomAccess` is `true` when the detected format has an Archive API in this table. It is `false` for reader-only formats such as Ace, Arc, Arj, and standalone LZW. Compressed tar wrappers are supported by `ReaderFactory`/`TarReader`, not by `ArchiveFactory`/`TarArchive`; ArchiveFactory detection blocks them instead of opening the outer compression wrapper as a standalone archive.
+`SharpCompress.Detection.ArchiveDetector.DetectArchive(...)` reports which APIs in this table are available through `SharpCompress.Detection.ArchiveDetection.SupportedApis`. Reader-only formats include Ace, Arc, Arj, and standalone LZW. Compressed TAR wrappers are detected as a TAR container with an outer compression type and support the Reader API, not the Archive API. Use `SharpCompress.Detection.ArchiveInspector.InspectArchive(...)` when complete archive metadata is required.
 
 ### Zip Format Notes
 
 - Multi-volume/split ZIP archives require ZipArchive (seekable streams) as ZipReader cannot seek across volume files.
 - ZIP/ZIPX companion volumes are discovered with a case-insensitive filename fallback, including on case-sensitive filesystems. An exact generated filename takes precedence; ambiguous fallback matches throw `InvalidFormatException`.
+- ZIP writing supports WinZip AES-256 (default with a password), AES-128 and traditional PKWARE encryption (ZipCrypto) with stored, Deflate, BZip2, PPMd and ZStandard entries. WinZip AES writes AE-2 with a zero CRC and an authentication tag. File names and the central directory are not encrypted.
+- Encrypted entries written to non-seekable output use data descriptors. ZipCrypto also uses descriptors on seekable output so the password verifier can use the DOS modification time. Reading these entries with `ZipReader` requires seekable input to resolve sizes from the central directory.
 - WinZip AES authentication (HMAC-SHA1-80 over ciphertext) is verified independently of `CheckCrc`. Incorrect tags throw `InvalidFormatException`; truncated ciphertext or tags throw `IncompleteArchiveException`. Reading an entry to completion or disposing its stream verifies authentication.
 - ZipReader processes entries from LocalEntry headers (which include directory entries ending with `/`) and intentionally skips DirectoryEntry headers from the central directory, as they are redundant in streaming mode - all entry data comes from LocalEntry headers which ZipReader has already processed.
+- Streaming reads honor local-header ZIP64 metadata when reading data descriptors, using 8-byte sizes even for small entries or sizes whose low word equals a record signature. When that metadata is absent, legacy 32-/64-bit descriptor detection is retained. Descriptor size words are values, not ZIP64 sentinels.
 - ZIP supports ZStandard for reading and writing. Tar.Zstandard support is read/decompress only.
 
 ### Rar Format Notes
 
+- RAR4 DOS timestamps are local times. Extended records restore odd seconds and fractions to 100 ns precision. RAR5 Unix timestamps and Windows file times are stored in UTC and returned in local time. Nanoseconds are truncated to the nearest lower `DateTime` tick (100 ns).
 - RAR5 encrypted headers and data accept KDF counts from 0 through 24 (the binary logarithm of the PBKDF2 iteration count), matching UnRAR's acceptance limit. Larger counts are rejected before key derivation.
 - RAR companion filenames use the same exact-match-first, case-insensitive fallback as ZIP, with ambiguous fallback matches rejected.
-- Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on synchronous reads or `IncompleteArchiveException` on asynchronous reads.
+- Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on both synchronous and asynchronous reads.
+- For a file split across volumes, the header in the last volume can hold the whole-file CRC; checksums in earlier headers cover only the packed data in their own volume. When the whole-file CRC is present, `RarArchive` entries and the reader returned by `RarArchive.ExtractAllEntries()` report it immediately. A `RarReader` opened on the volume streams can report it once the entry has been extracted or skipped. Before then, or if the last header has no checksum, the reader uses the first part's header.
 
 ### 7Zip Format Notes
 

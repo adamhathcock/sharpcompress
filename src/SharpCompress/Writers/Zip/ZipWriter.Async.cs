@@ -6,11 +6,20 @@ using SharpCompress.Common;
 using SharpCompress.Common.Zip;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.IO;
+using SharpCompress.Services;
 
 namespace SharpCompress.Writers.Zip;
 
 public partial class ZipWriter
 {
+    private const int HeaderBlockSize = 4096;
+    private const int DirectoryBlockSize = 64 * 1024;
+
+    // Leave room for a typical last record so crossing the threshold doesn't
+    // force a second rental and a tiny trailing write for almost every batch.
+    private const int DirectoryBatchSize = DirectoryBlockSize - 1024;
+    private PooledMemoryStream? headerBuffer;
+
     /// <summary>
     /// Asynchronously disposes the writer, writing the ZIP central directory and end record.
     /// </summary>
@@ -23,33 +32,39 @@ public partial class ZipWriter
         GC.SuppressFinalize(this);
         _isDisposed = true;
 
-        // Buffer the entire central directory + end record into memory, then write async.
-        // This avoids synchronous writes to the underlying stream during finalization.
-        using var ms = new PooledMemoryStream();
-        ulong size = 0;
-        foreach (var entry in entries)
+        ReleaseHeaderBuffer();
+        var output = OutputStream.NotNull();
+        try
         {
-            size += entry.Write(ms);
-        }
-        WriteEndRecord(ms, size);
-        ms.Position = 0;
-        await ms.CopyToAsync(OutputStream.NotNull()).ConfigureAwait(false);
+            // Only stage one batch plus the record that crosses the threshold.
+            // The ZIP64 locator and end record still need the full directory size.
+            using var batch = new PooledMemoryStream(0, DirectoryBlockSize);
+            ulong size = 0;
+            foreach (var entry in entries)
+            {
+                size += entry.Write(batch);
+                if (batch.Length >= DirectoryBatchSize)
+                {
+                    await batch.WriteToAsync(output, CancellationToken.None).ConfigureAwait(false);
+                    batch.SetLength(0);
+                }
+            }
 
-        if (OutputStream is IAsyncDisposable asyncDisposable)
-        {
-            await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+            WriteEndRecord(batch, size);
+            await batch.WriteToAsync(output, CancellationToken.None).ConfigureAwait(false);
         }
-        else
+        finally
         {
-            OutputStream?.Dispose();
+            await output.DisposeAsyncCompat().ConfigureAwait(false);
         }
         // base.DisposeAsync() is a no-op since _isDisposed is already set
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Asynchronously writes an entry to the ZIP archive.
+    /// Writes an entry to the ZIP archive.
     /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async ValueTask WriteAsync(
         string filename,
         Stream source,
@@ -57,7 +72,9 @@ public partial class ZipWriter
         CancellationToken cancellationToken = default
     )
     {
+#if !SYNC_ONLY
         cancellationToken.ThrowIfCancellationRequested();
+#endif
         await WriteAsync(
                 filename,
                 source,
@@ -68,8 +85,9 @@ public partial class ZipWriter
     }
 
     /// <summary>
-    /// Asynchronously writes an entry to the ZIP archive with specified options.
+    /// Writes an entry to the ZIP archive with specified options.
     /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public async ValueTask WriteAsync(
         string entryPath,
         Stream source,
@@ -77,7 +95,9 @@ public partial class ZipWriter
         CancellationToken cancellationToken = default
     )
     {
+#if !SYNC_ONLY
         cancellationToken.ThrowIfCancellationRequested();
+#endif
         await using var output = await WriteToStreamAsync(
                 entryPath,
                 zipWriterEntryOptions,
@@ -85,7 +105,9 @@ public partial class ZipWriter
             )
             .ConfigureAwait(false);
         var progressStream = WrapWithProgress(source, entryPath);
-        await progressStream.CopyToAsync(output, 81920, cancellationToken).ConfigureAwait(false);
+        await progressStream
+            .CopyToAsync(output, WriterOptions.BufferSize, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async ValueTask<ZipWritingStream> WriteToStreamAsync(
@@ -99,7 +121,7 @@ public partial class ZipWriter
         var compression = ToZipCompressionMethod(options.CompressionType ?? compressionType);
 
         entryPath = NormalizeFilename(entryPath);
-        options.ModificationDateTime ??= DateTime.Now;
+        options.ModificationDateTime ??= LibraryDefaults.Time.GetLocalDateTime();
         options.EntryComment ??= string.Empty;
         var entry = new ZipCentralDirectoryEntry(
             compression,
@@ -110,6 +132,7 @@ public partial class ZipWriter
         {
             Comment = options.EntryComment,
             ModificationTime = options.ModificationDateTime,
+            EncryptionType = encryptionType,
         };
 
         var useZip64 = isZip64;
@@ -120,8 +143,6 @@ public partial class ZipWriter
 
         var headersize = (uint)
             await WriteHeaderAsync(
-                    entryPath,
-                    options,
                     entry,
                     useZip64,
                     usesDataDescriptor: !OutputStream.NotNull().CanSeek,
@@ -142,43 +163,47 @@ public partial class ZipWriter
     }
 
     private async ValueTask<int> WriteHeaderAsync(
-        string filename,
-        ZipWriterEntryOptions zipWriterEntryOptions,
         ZipCentralDirectoryEntry entry,
         bool useZip64,
         bool usesDataDescriptor,
         CancellationToken cancellationToken
     )
     {
-        // Build the header synchronously into a pooled stream, then async-copy to OutputStream.
-        // This avoids any synchronous writes to the potentially async-only output stream.
-        using var ms = new PooledMemoryStream();
-        var outputStream = OutputStream.NotNull();
-        var result = WriteHeader(
-            ms,
-            filename,
-            zipWriterEntryOptions,
-            entry,
-            useZip64,
-            outputStream.CanSeek,
-            usesDataDescriptor
-        );
-        ms.Position = 0;
-        await ms.CopyToAsync(outputStream, 81920, cancellationToken).ConfigureAwait(false);
-        return result;
+        var buffer = headerBuffer ??= new PooledMemoryStream(0, HeaderBlockSize);
+        try
+        {
+            var result = WriteHeader(buffer, entry, useZip64, usesDataDescriptor);
+            await buffer
+                .WriteToAsync(OutputStream.NotNull(), cancellationToken)
+                .ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            if (buffer.Capacity > HeaderBlockSize)
+            {
+                ReleaseHeaderBuffer();
+            }
+            else
+            {
+                buffer.SetLength(0);
+            }
+        }
     }
 
     /// <summary>
-    /// Asynchronously writes a directory entry to the ZIP archive.
-    /// Uses synchronous implementation for directory entries as they are lightweight.
+    /// Writes a directory entry to the ZIP archive.
     /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async ValueTask WriteDirectoryAsync(
         string directoryName,
         DateTime? modificationTime,
         CancellationToken cancellationToken = default
     )
     {
+#if !SYNC_ONLY
         cancellationToken.ThrowIfCancellationRequested();
+#endif
 
         var normalizedName = NormalizeDirectoryName(directoryName);
         if (string.IsNullOrEmpty(normalizedName))
@@ -186,11 +211,16 @@ public partial class ZipWriter
             return;
         }
 
-        var options = new ZipWriterEntryOptions { ModificationDateTime = modificationTime };
+        var options = new ZipWriterEntryOptions
+        {
+            CompressionType = CompressionType.None,
+            ModificationDateTime = modificationTime,
+        };
         await WriteDirectoryEntryAsync(normalizedName, options, cancellationToken)
             .ConfigureAwait(false);
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask WriteDirectoryEntryAsync(
         string directoryPath,
         ZipWriterEntryOptions options,
@@ -199,7 +229,7 @@ public partial class ZipWriter
     {
         var compression = ZipCompressionMethod.None;
 
-        options.ModificationDateTime ??= DateTime.Now;
+        options.ModificationDateTime ??= LibraryDefaults.Time.GetLocalDateTime();
         options.EntryComment ??= string.Empty;
 
         var entry = new ZipCentralDirectoryEntry(
@@ -223,14 +253,7 @@ public partial class ZipWriter
         }
 
         var headersize = (uint)
-            await WriteHeaderAsync(
-                    directoryPath,
-                    options,
-                    entry,
-                    useZip64,
-                    usesDataDescriptor: false,
-                    cancellationToken
-                )
+            await WriteHeaderAsync(entry, useZip64, usesDataDescriptor: false, cancellationToken)
                 .ConfigureAwait(false);
         streamPosition += headersize;
         entries.Add(entry);

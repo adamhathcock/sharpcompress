@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.IO;
+using SharpCompress.Services;
 
 namespace SharpCompress.Archives.GZip;
 
@@ -26,7 +27,7 @@ internal sealed class GZipWritableArchiveEntry : GZipArchiveEntry, IWritableArch
         this.stream = stream;
         Key = path;
         Size = size;
-        LastModifiedTime = lastModified;
+        LastModifiedTime = LibraryDefaults.Time.ToLocalTime(lastModified);
         this.closeStream = closeStream;
     }
 

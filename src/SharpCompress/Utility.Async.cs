@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -13,6 +14,7 @@ internal static partial class Utility
         /// <summary>
         /// Read exactly the requested number of bytes from a stream asynchronously. Throws EndOfStreamException if not enough data is available.
         /// </summary>
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
         public async ValueTask ReadExactAsync(
             byte[] buffer,
             int offset,
@@ -70,7 +72,8 @@ internal static partial class Utility
         )
         {
             // Use ReadOnlySubStream to limit reading and leverage framework's CopyToAsync
-            using var limitedStream = new IO.ReadOnlySubStream(source, maxLength);
+            var limitedStream = new IO.ReadOnlySubStream(source, maxLength);
+            await using var scope = limitedStream.DisposeAsyncScope().ConfigureAwait(false);
             await limitedStream
                 .CopyToAsync(destination, bufferSize ?? Constants.BufferSize, cancellationToken)
                 .ConfigureAwait(false);

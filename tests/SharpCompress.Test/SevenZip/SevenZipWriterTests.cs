@@ -23,7 +23,7 @@ public class SevenZipWriterTests : TestBase
         using (var writer = new SevenZipWriter(archiveStream, new SevenZipWriterOptions()))
         {
             using var source = new MemoryStream(content);
-            writer.Write("test.txt", source, DateTime.UtcNow);
+            writer.Write("test.txt", source, TestTime.Utc);
         }
 
         // Read back and verify
@@ -62,7 +62,7 @@ public class SevenZipWriterTests : TestBase
             foreach (var (name, text) in files)
             {
                 using var source = new MemoryStream(Encoding.UTF8.GetBytes(text));
-                writer.Write(name, source, DateTime.UtcNow);
+                writer.Write(name, source, TestTime.Utc);
             }
         }
 
@@ -95,10 +95,10 @@ public class SevenZipWriterTests : TestBase
         // Write archive with directory and file
         using (var writer = new SevenZipWriter(archiveStream, new SevenZipWriterOptions()))
         {
-            writer.WriteDirectory("mydir", DateTime.UtcNow);
+            writer.WriteDirectory("mydir", TestTime.Utc);
 
             using var source = new MemoryStream("file inside dir"u8.ToArray());
-            writer.Write("mydir/data.txt", source, DateTime.UtcNow);
+            writer.Write("mydir/data.txt", source, TestTime.Utc);
         }
 
         // Read back and verify
@@ -133,10 +133,10 @@ public class SevenZipWriterTests : TestBase
         using (var writer = new SevenZipWriter(archiveStream, new SevenZipWriterOptions()))
         {
             using var source = new MemoryStream();
-            writer.Write("empty.txt", source, DateTime.UtcNow);
+            writer.Write("empty.txt", source, TestTime.Utc);
 
             using var source2 = new MemoryStream("not empty"u8.ToArray());
-            writer.Write("notempty.txt", source2, DateTime.UtcNow);
+            writer.Write("notempty.txt", source2, TestTime.Utc);
         }
 
         // Read back and verify
@@ -175,7 +175,7 @@ public class SevenZipWriterTests : TestBase
         )
         {
             using var source = new MemoryStream(content);
-            writer.Write("test.txt", source, DateTime.UtcNow);
+            writer.Write("test.txt", source, TestTime.Utc);
         }
 
         archiveStream.Position = 0;
@@ -217,7 +217,7 @@ public class SevenZipWriterTests : TestBase
             foreach (var (name, text) in files)
             {
                 using var source = new MemoryStream(Encoding.UTF8.GetBytes(text));
-                writer.Write(name, source, DateTime.UtcNow);
+                writer.Write(name, source, TestTime.Utc);
             }
         }
 
@@ -264,7 +264,7 @@ public class SevenZipWriterTests : TestBase
         )
         {
             using var source = new MemoryStream(content);
-            writer.Write("large.bin", source, DateTime.UtcNow);
+            writer.Write("large.bin", source, TestTime.Utc);
         }
 
         Assert.True(
@@ -306,7 +306,7 @@ public class SevenZipWriterTests : TestBase
         )
         {
             using var source = new MemoryStream(content);
-            writer.Write("random.bin", source, DateTime.UtcNow);
+            writer.Write("random.bin", source, TestTime.Utc);
         }
 
         archiveStream.Position = 0;
@@ -347,7 +347,7 @@ public class SevenZipWriterTests : TestBase
         )
         {
             using var source = new MemoryStream(content);
-            writer.Write("rawheader.txt", source, DateTime.UtcNow);
+            writer.Write("rawheader.txt", source, TestTime.Utc);
         }
 
         // Read back and verify
@@ -383,7 +383,7 @@ public class SevenZipWriterTests : TestBase
         )
         {
             using var source = new MemoryStream(content);
-            writer.Write("factory.txt", source, DateTime.UtcNow);
+            writer.Write("factory.txt", source, TestTime.Utc);
         }
 
         // Read back and verify
@@ -421,7 +421,7 @@ public class SevenZipWriterTests : TestBase
         using (var writer = new SevenZipWriter(archiveStream, new SevenZipWriterOptions()))
         {
             using var source = new MemoryStream(content);
-            writer.Write("large.bin", source, DateTime.UtcNow);
+            writer.Write("large.bin", source, TestTime.Utc);
         }
 
         // Verify compressed size is smaller than original

@@ -18,7 +18,7 @@ using (
 )
 {
     using var entryStream = new MemoryStream(Encoding.UTF8.GetBytes(original));
-    writer.Write("payload.txt", entryStream, DateTime.UtcNow);
+    writer.Write("payload.txt", entryStream);
 }
 
 archiveStream.Position = 0;

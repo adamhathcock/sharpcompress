@@ -10,7 +10,7 @@ Quick reference for commonly used SharpCompress APIs.
 // Auto-detect format
 using (var reader = ReaderFactory.OpenReader(stream))
 {
-    // Works with Zip, Tar, GZip, Rar, 7Zip, etc.
+    // Works with Zip, Tar, GZip, Rar, etc. Reading 7Zip needs the Archive API
 }
 
 // Specific format - Archive API
@@ -44,24 +44,32 @@ using (var archive = ArchiveFactory.OpenArchive("archive.zip"))
     }
 }
 
-// Detect before opening
-if (ArchiveFactory.IsArchive("archive.zip", out var archiveType))
+// Detect before opening (using SharpCompress.Detection)
+if (ArchiveDetector.IsArchive("archive.zip", out var archiveType))
 {
     Console.WriteLine($"Detected {archiveType}");
 }
 
-// Detect capabilities before choosing Archive API vs Reader API
-var info = ArchiveFactory.GetArchiveInformation("archive.arc");
-if (info is not null)
+// Detect the format and choose an API without enumerating entries.
+var detection = ArchiveDetector.DetectArchive("archive.tar.xz");
+if (detection is not null)
 {
-    Console.WriteLine($"Type: {info.Type}");
-    Console.WriteLine($"Supports random access: {info.SupportsRandomAccess}");
+    Console.WriteLine($"Container: {detection.ContainerType}");
+    Console.WriteLine($"Outer compression: {detection.OuterCompressionType}");
+    Console.WriteLine($"Supported APIs: {detection.SupportedApis}");
 }
 
-var asyncInfo = await ArchiveFactory.GetArchiveInformationAsync(
-    "archive.zip",
-    cancellationToken
-);
+// InspectArchive parses complete archive metadata. It can be expensive for
+// sequential formats such as TAR and compressed TAR.
+var information = ArchiveInspector.InspectArchive("archive.zip");
+if (information is not null)
+{
+    Console.WriteLine($"Entries: {information.EntryCount}");
+    Console.WriteLine($"Solid streams: {information.SolidStreamCount}");
+    Console.WriteLine($"Some ZIP entry sizes arrive after their data: {information.Zip?.HasEntriesWithDeferredSizes}");
+}
+
+var asyncInformation = await ArchiveInspector.InspectArchiveAsync("archive.zip", cancellationToken);
 
 // Multi-volume archives
 var parts = ArchiveFactory.GetFileParts("archive.part1.rar")
@@ -73,7 +81,40 @@ using (var archive = ArchiveFactory.OpenArchive(parts))
 }
 ```
 
-`ArchiveInformation.SupportsRandomAccess` is `true` when the detected format supports `IArchive` random access. It is `false` for reader-only formats such as Ace, Arc, Arj, and standalone LZW, where `ReaderFactory.OpenReader` should be used instead. Compressed tar wrappers such as `.tar.gz` and `.tar.xz` are also reader-only; `ArchiveFactory.GetArchiveInformation` returns `null` for them and `ArchiveFactory.OpenArchive` does not open them as the outer compression wrapper. Use `ReaderFactory.OpenReader` or `TarReader.OpenReader` for those files.
+`DetectArchive` identifies the logical container, its outer compression wrapper, and whether the Archive and Reader APIs are available without enumerating entries. Compressed TAR wrappers such as `.tar.gz` and `.tar.xz` are identified as `ArchiveType.Tar` with an outer compression type and `ArchiveAccessMode.Reader`.
+
+`InspectArchive` enumerates metadata and returns `ArchiveInformation`. It reports `Partial` status for missing volumes or encrypted headers without a password; malformed archives and incorrect passwords throw. ZIP-specific metadata is exposed through `ArchiveInformation.Zip`.
+
+Detection and inspection entry points and result types are in the `SharpCompress.Detection` namespace.
+
+`ArchiveDetector` also exposes `FindFactory<T>`, `IsArchive`, and `IsArchiveAsync`. `SharpCompress.Archives.ArchiveExtractor.WriteToDirectory(sourceArchive, destinationDirectory, options)` extracts an archive from a file path. The existing `ArchiveFactory` versions of these methods remain available for compatibility but are marked obsolete with warnings directing callers to the replacements. Opening, creating archives, and discovering file parts remain on `ArchiveFactory`.
+
+The stream overloads of `DetectArchive` and `InspectArchive` preserve the supplied stream's position and leave it open, including when `ReaderOptions.LeaveStreamOpen` is `false`.
+
+#### Migrating from `GetArchiveInformation`
+
+| Removed API | Replacement |
+| --- | --- |
+| `GetArchiveInformation(...)` used only to identify a format | `ArchiveDetector.DetectArchive(...)` |
+| `GetArchiveInformation(...)` used to enumerate archive details | `ArchiveInspector.InspectArchive(...)` |
+| `GetArchiveInformationAsync(...)` | `ArchiveDetector.DetectArchiveAsync(...)` or `ArchiveInspector.InspectArchiveAsync(...)` |
+| `Type` | `Detection.ContainerType` |
+| `SupportsRandomAccess` | `Detection.SupportedApis.HasFlag(ArchiveAccessMode.Archive)` |
+| `ZipDataDescriptorEntryCount` | `Zip.HasEntriesWithDeferredSizes` |
+| `SolidStreamCount` | `SolidStreamCount` |
+
+### RAR Entry Integrity
+
+RAR Archive and Reader entry streams validate CRC32 (or RAR5 BLAKE2sp when
+present) on both synchronous and asynchronous extraction paths. Drain an entry
+stream to the end to perform validation; a mismatch throws
+`InvalidFormatException`. Entries without a checksum are extracted without
+checksum validation. Disposing a partially read Archive entry stream does not
+validate the unread payload. Reader entry streams normally drain unread data
+on disposal (synchronous or asynchronous) unless the reader is cancelled, so
+disposal can validate the checksum and throw on a mismatch.
+Encrypted entries retain the existing checksum-checking
+limitations; this does not add authentication for encrypted RAR data.
 
 ### RAR5 Archive Comments
 
@@ -81,7 +122,7 @@ using (var archive = ArchiveFactory.OpenArchive(parts))
 
 Stored (compression method 0) comments are supported up to 16 MiB of unpacked data; larger or unknown-size comments throw `InvalidFormatException`. Comments using other compression methods are skipped without affecting entry extraction.
 
-Truncated encrypted comment data throws `InvalidFormatException` on synchronous reads or `IncompleteArchiveException` on asynchronous reads. RAR5 KDF counts above 24 are rejected with `CryptographicException` before deriving encryption keys.
+Truncated encrypted comment data throws `InvalidFormatException` on both synchronous and asynchronous reads. RAR5 KDF counts above 24 are rejected with `CryptographicException` before deriving encryption keys.
 
 ```csharp
 using var archive = RarArchive.OpenArchive(
@@ -132,6 +173,21 @@ var options2 = new WriterOptions(CompressionType.Deflate)
 ```
 
 `WriterOptions.BufferSize` controls stream copy buffers used while writing archive entries. If it is not set, SharpCompress falls back to `Constants.BufferSize`.
+
+`TarArchive.SaveTo` and `SaveToAsync` preserve existing file/directory permission bits
+(including zero permissions and special bits) and numeric owner/group IDs. Newly added
+entries and public `TarWriter` writes default to mode `0777` and owner/group `0/0`.
+USTAR output rejects owner/group IDs outside `0`–`2097151`; use GNU output for larger IDs.
+See [Tar metadata handling](TAR_SPEC.md#metadata-surface) for compatibility details.
+
+`TarEntry.Mode`, `UserId`, and `GroupId` are `long?`: `null` means unspecified,
+while zero is an explicit mode or owner/group ID. Newly added entries expose `null`
+until saved and reopened; serialization supplies the defaults without changing the
+in-memory properties.
+
+**Breaking change:** `UserID` has been renamed to `UserId`, and these three properties
+now return `long?` instead of `long`. Update property references and handle missing
+values explicitly, for example `long userId = entry.UserId ?? 0;`.
 
 ---
 
@@ -217,6 +273,12 @@ foreach (var entry in archive.Entries)
 }
 ```
 
+`LastModifiedTime`, `CreatedTime`, `LastAccessedTime` and `ArchivedTime` return
+local `DateTime` values or `null` when unavailable. ZIP prefers NTFS timestamps,
+then Unix timestamps, then the DOS modification time. See the
+[timestamp comparison](TIMESTAMPS.md) for precision, field availability and
+changes to `DateTimeKind`.
+
 ### Creating Archives
 
 ```csharp
@@ -253,7 +315,7 @@ using (var reader = ReaderFactory.OpenReader(stream))
 {
     while (reader.MoveToNextEntry())
     {
-        IArchiveEntry entry = reader.Entry;
+        IEntry entry = reader.Entry;
 
         if (!entry.IsDirectory)
         {
@@ -353,12 +415,20 @@ No reader options or decoder overloads are needed. Settings require positive val
 invalid assignments throw `ArgumentOutOfRangeException` without changing the setting.
 Oversized dictionaries throw `InvalidFormatException`; Zstandard reports
 `ZstdException` with `ZSTD_error_frameParameter_windowTooLarge`. Zstandard's minimum
-configurable window limit is 1 KiB. Format and engine restrictions still apply.
+configurable window limit is 1 KiB, and its maximum is 1 GiB in a 32-bit process
+or 2 GiB in a 64-bit process. Values outside that inclusive range are rejected
+at assignment. Format and engine restrictions still apply.
 
 These are dictionary/window or model limits, not total-memory, output-size, or
 concurrency limits. Pool rounding and allocator overhead can increase actual memory.
-Shared PPMd allocators also apply the model limit during compression. Fixed/bounded
-codecs retain their format-defined bounds. Custom providers must enforce their own
+PPMd I1 checks the model limit when setting `PpmdProperties.AllocatorSize` and
+when opening an encoder or decoder. Reading or serializing these settings alone
+does not allocate the dictionary. Each I1 decoder owns its dictionary and drops
+its reference on disposal, even when decoders use the same settings. Sequential
+encoders can reuse a dictionary through the same settings, as `ZipWriter` does.
+Use separate settings for simultaneous encoders.
+
+Fixed/bounded codecs retain their format-defined bounds. Custom providers must enforce their own
 limits. Zstandard's one-shot `Unwrap` APIs retain their existing output-size bounds.
 
 ### ReaderOptions
@@ -385,9 +455,15 @@ var sfx = ReaderOptions.ForSelfExtractingArchive("password");
 
 // Faster detection when the container is known
 var hinted = ReaderOptions.ForExternalStream.WithExtensionHint("tar.gz");
+// For ArchiveFactory: verify the 7z signature before trying other format probes.
+var hintedSevenZip = ReaderOptions.ForExternalStream.WithExtensionHint("7z");
 
-// Increase for non-seekable streams with large detection probes, such as SFX RAR
+// Override the rewind buffer for a non-seekable stream with a large detection probe
 var buffered = ReaderOptions.ForExternalStream.WithRewindableBufferSize(1_048_576);
+
+// Opt in to formats' optional parallel decode (e.g. 7-Zip's automatic parallel LZMA2
+// solid-folder decode); default is sequential decoding
+var parallel = ReaderOptions.ForExternalStream.WithEnableParallelism(true);
 
 // Extraction presets
 var safeOptions = ExtractionOptions.SafeExtract;  // No overwrite
@@ -406,6 +482,12 @@ var extractionOptions = new ExtractionOptions
 // - stream overloads use LeaveStreamOpen = true
 ```
 
+`LookForHeader` searches for embedded RAR signatures up to 4 MiB from the starting
+position and 7z signatures up to 8 MiB on seekable streams. For non-seekable reader
+auto-detection with `LookForHeader` enabled, leave `RewindableBufferSize` unset to
+use the larger default. If you set it explicitly, it must cover the RAR prefix
+and signature.
+
 Alternative: traditional object initializer:
 
 ```csharp
@@ -419,6 +501,7 @@ var options = new ReaderOptions
     DisableCheckIncomplete = false,
     BufferSize = 81920,
     RewindableBufferSize = 1_048_576,
+    EnableParallelism = false,
 };
 
 var extractionOptions = new ExtractionOptions
@@ -449,6 +532,24 @@ archive.SaveTo("output.zip", zipOptions);
 ```
 
 Use typed writer options when a format exposes extra settings:
+
+`WriterFactory.OpenWriter` and `WriterFactory.OpenAsyncWriter` accept `ZipWriterOptions`
+through `IWriterOptions`. `UseZip64` supports both seekable and non-seekable output;
+non-seekable entries use 64-bit data descriptors, even when their final sizes are small.
+Enable it before writing an entry whose compressed or uncompressed size may reach 4 GiB.
+
+`ZipWriterOptions.Password` encrypts file contents for `ZipWriter`, the writer factories,
+and `ZipArchive.SaveTo` / `SaveToAsync`. The default is `null` (unencrypted).
+`EncryptionType` uses `SharpCompress.Common.Zip.ZipEncryptionType`:
+
+| Value | Behavior |
+| --- | --- |
+| `None` (default) | Unencrypted without a password; selects `Aes256` with a password |
+| `Aes256` / `Aes128` | WinZip AES (AE-2) with the selected key size |
+| `PkwareTraditional` | Legacy ZipCrypto for compatibility with older tools |
+
+Empty passwords and explicit encryption methods without a password are rejected.
+Encrypted LZMA entries are unsupported. See [writing a password-protected ZIP](USAGE.md#write-a-password-protected-zip).
 
 ```csharp
 // ZIP archive-level options
@@ -501,7 +602,11 @@ var options = new WriterOptions(CompressionType.Deflate)
 archive.SaveTo("output.zip", options);
 ```
 
+`WriterOptions.EnableParallelism` (also available on `ZipWriterOptions`, `TarWriterOptions`, `GZipWriterOptions`, and `SevenZipWriterOptions`) opts in to a format's optional parallel encode. No writer currently implements parallel encoding, so this is a no-op today; it is reserved for future use and mirrors `ReaderOptions.EnableParallelism`.
+
 ### Extraction behavior
+
+`ZipArchiveEntry.OpenEntryStreamAsync` and `TarArchiveEntry.OpenEntryStreamAsync` are virtual and support newly added writable entries as well as entries read from an archive. Opening a new writable entry checks cancellation, rewinds its supplied stream, and returns a non-owning wrapper. Disposing that wrapper leaves the supplied stream open; archive disposal follows the entry's `closeStream` setting.
 
 ```csharp
 var options = new ExtractionOptions
@@ -528,7 +633,9 @@ WinZip AES authentication is always checked, including when `CheckCrc` is disabl
 
 7z AES key derivation accepts iteration exponents 0 through 24 and the special `0x3F` direct-key mode. Larger iteration exponents throw `NotSupportedException` before key derivation, including when salt and IV are absent.
 
-When using `SymbolicLinkHandler`, directory extraction rejects link targets outside the extraction root and never follows symbolic links or reparse points while extracting later entries. The handler itself remains trusted application code.
+When using `SymbolicLinkHandler`, directory extraction rejects link targets outside the extraction root and never follows symbolic links or reparse points while extracting later entries. Leading `..` segments are allowed if the target stays inside the root. A `..` after a named component (for example, `lib/../file`) is rejected because that component could be a symbolic link.
+
+The handler itself remains trusted application code. Single-file methods such as `WriteToFile` and `WriteEntryToFile` pass the target directly to the handler. When using those methods, validate the target in your handler before creating a link.
 
 ### Options matrix
 
@@ -643,7 +750,6 @@ using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Tar, Compressio
 ArchiveType.Zip
 ArchiveType.Tar
 ArchiveType.GZip
-ArchiveType.BZip2
 ArchiveType.Rar
 ArchiveType.SevenZip
 ArchiveType.Arc
@@ -667,11 +773,11 @@ try
         archive.WriteToDirectory(@"C:\output");
     }
 }
-catch (PasswordRequiredException)
+catch (CryptographicException)
 {
     Console.WriteLine("Password required");
 }
-catch (InvalidArchiveException)
+catch (ArchiveException)
 {
     Console.WriteLine("Archive is invalid");
 }
@@ -697,6 +803,8 @@ using (var archive = ZipArchive.OpenArchive("archive.zip", options))
 ```
 
 ### Async Extract with Cancellation
+
+Async archive and reader/writer operations dispose SharpCompress resources asynchronously on every target, including .NET Framework 4.8 and .NET Standard 2.0. `SharpCompressStream.DisposeAsync()` and `ZlibStream.DisposeAsync()` are available on every target; stream wrappers forward disposal to runtime `IAsyncDisposable` implementations where available, falling back to synchronous disposal only for streams that do not support it.
 
 ```csharp
 var cts = new CancellationTokenSource();
@@ -870,11 +978,44 @@ using (var reader = ReaderFactory.OpenReader(stream))
 
 ---
 
+## Low-Level XZ Memory Reads
+
+On .NET 8 and later, `SharpCompress.Compressors.Xz.XZStream` and `XZBlock`
+override `ReadAsync(Memory<byte>, CancellationToken)` with a native ValueTask
+read path. Array-backed and custom/native memory are supported; CRC32, CRC64,
+and SHA-256 checks remain enabled. SHA-256 uses a bounded pooled scratch buffer
+when the destination memory cannot expose an array. Read through EOF to validate
+the complete stream, including its final block check.
+
+```csharp
+using var input = File.OpenRead("input.tar.xz");
+using var xz = new SharpCompress.Compressors.Xz.XZStream(input);
+using var output = File.Create("output.tar");
+var buffer = new byte[65536];
+int read;
+while ((read = await xz.ReadAsync(buffer.AsMemory(), cancellationToken)) != 0)
+{
+    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+}
+```
+
+Disposing these low-level XZ streams releases their owned filter buffers without
+closing the caller-provided input; dispose the input separately. The existing
+array-based async signatures are unchanged.
+
 ## CRC-Checking Stream Lifetime
 
 `SharpCompressStream` rejects reading and starting recording after disposal. Its pooled ring buffer is released even when disposal of the underlying stream fails.
 
 `LzmaStream` also rejects reads and writes after disposal. Failed initialization releases internal buffers without closing the supplied stream; successful construction retains the specified `leaveOpen` semantics. Disposal releases internal buffers even if finalization or underlying stream disposal throws.
+
+On modern .NET targets, async LZMA2 reads may prefetch the current compressed
+chunk (at most 64 KiB) using async I/O before producing output. They never prefetch
+the following chunk header. Decoding the buffered payload uses CPU-only batches
+of at most 16 KiB of output between cancellation checks. Cancellation or failure
+during a partial fill does not permit unsafe decoding of uninitialized bytes;
+disposing the stream returns the input lease. Raw LZMA and legacy-target async
+decoding retain their existing streaming paths.
 
 `SharpCompress.Compressors.LZMA.Utilities.CrcCheckStream` validates its expected CRC on disposal. A mismatch throws `ArchiveOperationException`, but pooled buffers are still released. Repeated disposal is safe, including after failed CRC validation. Once disposed, `CanWrite` is `false`, and `Write` / `WriteAsync` throw `ObjectDisposedException`.
 
@@ -883,6 +1024,18 @@ using (var reader = ReaderFactory.OpenReader(stream))
 - [USAGE.md](USAGE.md) - Complete code examples
 - [FORMATS.md](FORMATS.md) - Supported formats
 - [PERFORMANCE.md](PERFORMANCE.md) - API selection guide
+
+## 7z Decoder Lifetime
+
+Both `Dispose()` and `DisposeAsync()` release a 7z archive's cached folder
+decoder, including after partially reading an entry. Temporary encoded-header
+decoders are released after parsing or validation failure. Decoder cleanup
+returns pooled input and dictionary buffers without closing a borrowed archive
+source; the archive's `LeaveStreamOpen` setting still controls source ownership.
+
+For solid archives, prefer `ExtractAllEntries()` / `ExtractAllEntriesAsync()` to
+reuse the folder decoder across entries. A reader borrowed from an archive can
+be disposed without closing that archive's source.
 
 ## 7z Encrypted Decoding Errors
 

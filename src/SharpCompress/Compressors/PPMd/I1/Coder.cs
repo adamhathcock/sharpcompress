@@ -1,9 +1,11 @@
 #region Using
 
+using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.IO;
+using SharpCompress.Common;
 
 #endregion
 
@@ -23,6 +25,9 @@ internal class Coder
     private uint _low;
     private uint _code;
     private uint _range;
+
+    // The range coder consumes each async operation before reusing its scratch.
+    private byte[]? _scratch;
 
     public uint _lowCount;
     public uint _highCount;
@@ -47,6 +52,7 @@ internal class Coder
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask RangeEncoderNormalizeAsync(
         Stream stream,
         CancellationToken cancellationToken = default
@@ -57,9 +63,9 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            await stream
-                .WriteAsync(new[] { (byte)(_low >> 24) }, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
+            var buffer = _scratch ??= new byte[4];
+            buffer[0] = (byte)(_low >> 24);
+            await stream.WriteAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
             _range <<= 8;
             _low <<= 8;
         }
@@ -91,7 +97,7 @@ internal class Coder
         CancellationToken cancellationToken = default
     )
     {
-        var buffer = new byte[4];
+        var buffer = _scratch ??= new byte[4];
         for (var index = 0; index < buffer.Length; index++)
         {
             buffer[index] = (byte)(_low >> 24);
@@ -101,6 +107,14 @@ internal class Coder
         await stream.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
     }
 
+    private static byte ReadCodeByte(Stream stream)
+    {
+        int value = stream.ReadByte();
+        return value < 0
+            ? throw new InvalidFormatException("Truncated PPMd range code")
+            : (byte)value;
+    }
+
     public void RangeDecoderInitialize(Stream stream)
     {
         _low = 0;
@@ -108,7 +122,7 @@ internal class Coder
         _range = uint.MaxValue;
         for (uint index = 0; index < 4; index++)
         {
-            _code = (_code << 8) | (byte)stream.ReadByte();
+            _code = (_code << 8) | ReadCodeByte(stream);
         }
     }
 
@@ -121,8 +135,11 @@ internal class Coder
         _code = 0;
         _range = uint.MaxValue;
 
-        byte[] buffer = new byte[4];
-        await stream.ReadFullyAsync(buffer, 0, 4, cancellationToken).ConfigureAwait(false);
+        var buffer = _scratch ??= new byte[4];
+        if (!await stream.ReadFullyAsync(buffer, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidFormatException("Truncated PPMd range code");
+        }
 
         for (uint index = 0; index < 4; index++)
         {
@@ -137,12 +154,13 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            _code = (_code << 8) | (byte)stream.ReadByte();
+            _code = (_code << 8) | ReadCodeByte(stream);
             _range <<= 8;
             _low <<= 8;
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask RangeDecoderNormalizeAsync(
         Stream stream,
         CancellationToken cancellationToken = default
@@ -153,8 +171,20 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            byte[] buffer = new byte[1];
-            await stream.ReadFullyAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
+            var buffer = _scratch ??= new byte[4];
+#if NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER
+            var read = await stream
+                .ReadAsync(buffer.AsMemory(0, 1), cancellationToken)
+                .ConfigureAwait(false);
+#else
+            var read = await stream
+                .ReadAsync(buffer, 0, 1, cancellationToken)
+                .ConfigureAwait(false);
+#endif
+            if (read == 0)
+            {
+                throw new InvalidFormatException("Truncated PPMd range code");
+            }
             _code = (_code << 8) | buffer[0];
             _range <<= 8;
             _low <<= 8;

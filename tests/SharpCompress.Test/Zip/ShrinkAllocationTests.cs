@@ -10,6 +10,56 @@ namespace SharpCompress.Test.Zip;
 
 public class ShrinkAllocationTests
 {
+    [Fact]
+    public void Shrink_Decodes_Highest_Thirteen_Bit_Code()
+    {
+        using var packed = new MemoryStream();
+        int bits = 0,
+            count = 0;
+        void WriteCode(int code, int width)
+        {
+            bits |= code << count;
+            count += width;
+            while (count >= 8)
+            {
+                packed.WriteByte((byte)bits);
+                bits >>= 8;
+                count -= 8;
+            }
+        }
+
+        for (var width = 9; width < 13; width++)
+        {
+            WriteCode(256, width);
+            WriteCode(1, width);
+        }
+        // Codes 257 through 8191 each represent a pair of consecutive literals.
+        for (var i = 0; i < 7936; i++)
+        {
+            WriteCode(i & 255, 13);
+        }
+        WriteCode(8191, 13);
+        if (count != 0)
+        {
+            packed.WriteByte((byte)bits);
+        }
+        var output = new byte[7938];
+        Assert.Equal(
+            HwUnshrink.UnshrnkStatus.Ok,
+            HwUnshrink.Unshrink(
+                packed.ToArray(),
+                (int)packed.Length,
+                out _,
+                output,
+                output.Length,
+                out var used
+            )
+        );
+        Assert.Equal(output.Length, used);
+        Assert.Equal(254, output[^2]);
+        Assert.Equal(255, output[^1]);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

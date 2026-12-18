@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.IO;
+using SharpCompress.Services;
 
 namespace SharpCompress;
 
@@ -22,15 +23,6 @@ internal static partial class Utility
         RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
-
-    public static bool UseSyncOverAsyncDispose()
-    {
-        var useSyncOverAsync = false;
-#if LEGACY_DOTNET
-        useSyncOverAsync = true;
-#endif
-        return useSyncOverAsync;
-    }
 
     private static readonly HashSet<char> invalidChars = new(Path.GetInvalidFileNameChars());
 
@@ -82,7 +74,7 @@ internal static partial class Utility
         yield return item;
     }
 
-    public static DateTime DosDateToDateTime(ushort iDate, ushort iTime)
+    public static DateTime DosDateToDateTime(ushort iDate, ushort iTime, bool useFallback = true)
     {
         var year = (iDate / 512) + 1980;
         var month = iDate % 512 / 32;
@@ -91,7 +83,13 @@ internal static partial class Utility
         var minute = iTime % 2048 / 32;
         var second = iTime % 2048 % 32 * 2;
 
-        if (iDate == ushort.MaxValue || month == 0 || day == 0)
+        var invalidDate = iDate == ushort.MaxValue || month == 0 || day == 0;
+        if (!useFallback && (invalidDate || iTime == ushort.MaxValue))
+        {
+            return DateTime.MinValue;
+        }
+
+        if (invalidDate)
         {
             year = 1980;
             month = 1;
@@ -115,6 +113,9 @@ internal static partial class Utility
         return dt;
     }
 
+    private static readonly DateTime dosDateTimeMin = new(1980, 1, 1, 0, 0, 0);
+    private static readonly DateTime dosDateTimeMax = new(2107, 12, 31, 23, 59, 58);
+
     public static uint DateTimeToDosTime(this DateTime? dateTime)
     {
         if (dateTime is null)
@@ -122,7 +123,18 @@ internal static partial class Utility
             return 0;
         }
 
-        var localDateTime = dateTime.Value.ToLocalTime();
+        var localDateTime = LibraryDefaults.Time.ToLocalTime(dateTime.Value);
+
+        // The 7-bit year field only covers 1980 to 2107. Clamp other times to
+        // that range instead of letting the year wrap around.
+        if (localDateTime < dosDateTimeMin)
+        {
+            localDateTime = dosDateTimeMin;
+        }
+        else if (localDateTime > dosDateTimeMax)
+        {
+            localDateTime = dosDateTimeMax;
+        }
 
         return (uint)(
             (localDateTime.Second / 2)
@@ -134,8 +146,8 @@ internal static partial class Utility
         );
     }
 
-    public static DateTime DosDateToDateTime(uint iTime) =>
-        DosDateToDateTime((ushort)(iTime / 65536), (ushort)(iTime % 65536));
+    public static DateTime DosDateToDateTime(uint iTime, bool useFallback = true) =>
+        DosDateToDateTime((ushort)(iTime / 65536), (ushort)(iTime % 65536), useFallback);
 
     /// <summary>
     /// Convert Unix time value to a DateTime object.

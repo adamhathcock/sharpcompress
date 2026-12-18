@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA.LZ;
@@ -13,15 +14,23 @@ public partial class Decoder : IAsyncDisposable
 {
     public async ValueTask DisposeAsync()
     {
-        if (_outWindow is not null)
+        try
         {
-            await _outWindow.DisposeAsync().ConfigureAwait(false);
+            if (_outWindow is not null)
+            {
+                await _outWindow.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
             _outWindow = null;
+            ReleaseModels();
         }
     }
 
     partial class LenDecoder
     {
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
         public async ValueTask<uint> DecodeAsync(
             RangeCoder.Decoder rangeDecoder,
             uint posState,
@@ -62,6 +71,7 @@ public partial class Decoder : IAsyncDisposable
     {
         partial struct Decoder2
         {
+            [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
             public async ValueTask<byte> DecodeNormalAsync(
                 RangeCoder.Decoder rangeDecoder,
                 CancellationToken cancellationToken = default
@@ -79,6 +89,7 @@ public partial class Decoder : IAsyncDisposable
                 return (byte)symbol;
             }
 
+            [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
             public async ValueTask<byte> DecodeWithMatchByteAsync(
                 RangeCoder.Decoder rangeDecoder,
                 byte matchByte,
@@ -111,6 +122,7 @@ public partial class Decoder : IAsyncDisposable
             }
         }
 
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
         public async ValueTask<byte> DecodeNormalAsync(
             RangeCoder.Decoder rangeDecoder,
             uint pos,
@@ -121,6 +133,7 @@ public partial class Decoder : IAsyncDisposable
                 .DecodeNormalAsync(rangeDecoder, cancellationToken)
                 .ConfigureAwait(false);
 
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
         public async ValueTask<byte> DecodeWithMatchByteAsync(
             RangeCoder.Decoder rangeDecoder,
             uint pos,
@@ -157,18 +170,23 @@ public partial class Decoder : IAsyncDisposable
         }
 
         var rangeDecoder = new RangeCoder.Decoder();
-        await rangeDecoder.InitAsync(inStream, cancellationToken).ConfigureAwait(false);
-
-        await CodeAsync(_dictionarySize, _outWindow, rangeDecoder, cancellationToken)
-            .ConfigureAwait(false);
-
-        await _outWindow.ReleaseStreamAsync(cancellationToken).ConfigureAwait(false);
-        rangeDecoder.ReleaseStream();
-
-        await _outWindow.DisposeAsync().ConfigureAwait(false);
-        _outWindow = null;
+        try
+        {
+            await rangeDecoder.InitAsync(inStream, cancellationToken).ConfigureAwait(false);
+            await CodeAsync(_dictionarySize, _outWindow, rangeDecoder, cancellationToken)
+                .ConfigureAwait(false);
+            await _outWindow.ReleaseStreamAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            rangeDecoder.ReleaseStream();
+            var window = _outWindow;
+            _outWindow = null;
+            await window.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     internal async ValueTask<bool> CodeAsync(
         int dictionarySize,
         OutWindow outWindow,
@@ -176,6 +194,7 @@ public partial class Decoder : IAsyncDisposable
         CancellationToken cancellationToken = default
     )
     {
+        EnsureScalarModels();
         var dictionarySizeCheck = Math.Max(dictionarySize, 1);
 
         await outWindow.CopyPendingAsync(cancellationToken).ConfigureAwait(false);

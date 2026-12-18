@@ -130,8 +130,7 @@ internal class Allocator
     /// <param name="allocatorSize"></param>
     public void Start(int allocatorSize)
     {
-        // PpmdProperties starts this allocator while parsing ZIP properties, so
-        // enforce the limit here, before any attacker-selected allocation.
+        // The process limit may have changed since the properties were parsed.
         DictionarySizeLimits.Validate(allocatorSize, DictionarySizeLimits.Ppmd, "PPMd");
         var size = (uint)allocatorSize;
         if (_allocatorSize != size)

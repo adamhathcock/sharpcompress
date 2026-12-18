@@ -2,7 +2,6 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
-using SharpCompress.Common.Tar.Headers;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.IO;
@@ -16,32 +15,6 @@ internal sealed partial class GZipFilePart : FilePart
     private readonly Stream _stream;
     private readonly CompressionProviderRegistry _compressionProviders;
     private Stream? _decompressor;
-
-    internal static GZipFilePart Create(
-        Stream stream,
-        IArchiveEncoding archiveEncoding,
-        CompressionProviderRegistry compressionProviders
-    )
-    {
-        var part = new GZipFilePart(stream, archiveEncoding, compressionProviders);
-
-        part.ReadAndValidateGzipHeader();
-        if (stream.CanSeek)
-        {
-            var position = stream.Position;
-            stream.Position = stream.Length - 8;
-            part.ReadTrailer();
-            stream.Position = position;
-            part.EntryStartPosition = position;
-        }
-        else
-        {
-            // For non-seekable streams, we can't read the trailer or track position.
-            // Set to 0 since the stream will be read sequentially from its current position.
-            part.EntryStartPosition = 0;
-        }
-        return part;
-    }
 
     private GZipFilePart(
         Stream stream,
@@ -73,19 +46,15 @@ internal sealed partial class GZipFilePart : FilePart
     }
 
     internal Stream WrapWithChecksumValidation(Stream source, string? entryName) =>
-        new GZipChecksumValidationStream(
-            source,
-            _stream,
-            entryName,
-            Crc,
-            UncompressedSize,
-            () => (_decompressor as DeflateStream)?.InputBuffer
+        new GZipChecksumValidationStream(source, _stream, entryName, Crc, UncompressedSize, () =>
+            (_decompressor as DeflateStream)?.InputBuffer
         );
 
     internal override Stream GetRawStream() => _stream;
 
     private void ReadTrailer()
     {
+        // Keep this sync implementation for its stack allocation on the parser hot path.
         // Read and potentially verify the GZIP trailer: CRC32 and  size mod 2^32
         Span<byte> trailer = stackalloc byte[8];
         if (!_stream.ReadFully(trailer))
@@ -99,6 +68,7 @@ internal sealed partial class GZipFilePart : FilePart
 
     private void ReadAndValidateGzipHeader()
     {
+        // Keep this sync implementation for stackalloc and ReadByte-based header parsing.
         // read the header on the first read
         Span<byte> header = stackalloc byte[10];
         var n = _stream.Read(header);
@@ -119,8 +89,8 @@ internal sealed partial class GZipFilePart : FilePart
             throw new ZlibException("Bad GZIP header.");
         }
 
-        var timet = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(4));
-        DateModified = TarHeader.EPOCH.AddSeconds(timet);
+        var timet = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4));
+        DateModified = GZipStream.DecodeMtime(timet);
         if ((header[3] & 0x04) == 0x04)
         {
             // read and discard extra field
@@ -158,6 +128,7 @@ internal sealed partial class GZipFilePart : FilePart
 
     private string ReadZeroTerminatedString(Stream stream)
     {
+        // Keep this sync implementation for its one-byte stack allocation.
         Span<byte> buf1 = stackalloc byte[1];
         var list = new List<byte>();
         var done = false;

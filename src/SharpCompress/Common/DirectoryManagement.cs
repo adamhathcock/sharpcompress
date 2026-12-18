@@ -78,19 +78,12 @@ internal static class DirectoryManagement
             return;
         }
 
-        var relativeDestinationPath = destinationPath.Substring(
-            fullDestinationDirectoryPath.Length
-        );
+        var remaining = destinationPath.AsSpan(fullDestinationDirectoryPath.Length);
         var path = destinationDirectoryPath;
 
-        foreach (
-            var pathPart in relativeDestinationPath.Split(
-                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                StringSplitOptions.RemoveEmptyEntries
-            )
-        )
+        while (TryReadPathComponent(ref remaining, out var pathPart))
         {
-            path = Path.Combine(path, pathPart);
+            path = Path.Combine(path, pathPart.ToString());
 
             if (!PathExistsAndIsNotReparsePoint(path))
             {
@@ -120,6 +113,27 @@ internal static class DirectoryManagement
         string fullDestinationDirectoryPath
     )
     {
+        // GetFullPath collapses ".." before the filesystem follows links. A named component
+        // could be a link created even later in the archive, so only allow leading "..".
+        var seenNamedComponent = false;
+        var remaining = linkTarget.AsSpan();
+        while (TryReadPathComponent(ref remaining, out var part))
+        {
+            if (part.SequenceEqual("..".AsSpan()))
+            {
+                if (seenNamedComponent)
+                {
+                    throw new ExtractionException(
+                        "Entry is trying to create a symbolic link whose target contains '..' after a named path component."
+                    );
+                }
+            }
+            else if (!part.SequenceEqual(".".AsSpan()))
+            {
+                seenNamedComponent = true;
+            }
+        }
+
         var destinationDirectory = Path.GetDirectoryName(destinationFileName)
             .NotNull("Destination directory is null");
         var fullLinkTargetPath = Path.GetFullPath(Path.Combine(destinationDirectory, linkTarget));
@@ -174,6 +188,21 @@ internal static class DirectoryManagement
                 exception
             );
         }
+    }
+
+    private static bool TryReadPathComponent(
+        ref ReadOnlySpan<char> path,
+        out ReadOnlySpan<char> part
+    )
+    {
+        while (!path.IsEmpty && IsDirectorySeparator(path[0]))
+        {
+            path = path.Slice(1);
+        }
+        var end = path.IndexOfAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        part = end < 0 ? path : path.Slice(0, end);
+        path = end < 0 ? default : path.Slice(end + 1);
+        return !part.IsEmpty;
     }
 
     private static bool IsDirectorySeparator(char value) =>

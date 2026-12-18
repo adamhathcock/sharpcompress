@@ -1,5 +1,6 @@
-using System.IO;
-using System.Linq;
+using System;
+using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using SharpCompress.IO;
 
@@ -7,29 +8,22 @@ namespace SharpCompress.Common.Zip.Headers;
 
 internal partial class LocalEntryHeader
 {
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal override async ValueTask Read(AsyncBinaryReader reader)
     {
-        Version = await reader.ReadUInt16Async().ConfigureAwait(false);
-        Flags = (HeaderFlags)await reader.ReadUInt16Async().ConfigureAwait(false);
-        CompressionMethod = (ZipCompressionMethod)
-            await reader.ReadUInt16Async().ConfigureAwait(false);
-        OriginalLastModifiedTime = LastModifiedTime = await reader
-            .ReadUInt16Async()
-            .ConfigureAwait(false);
-        OriginalLastModifiedDate = LastModifiedDate = await reader
-            .ReadUInt16Async()
-            .ConfigureAwait(false);
-        Crc = await reader.ReadUInt32Async().ConfigureAwait(false);
-        IsCrcAvailable = !Flags.HasFlag(HeaderFlags.UsePostDataDescriptor);
-        CompressedSize = await reader.ReadUInt32Async().ConfigureAwait(false);
-        UncompressedSize = await reader.ReadUInt32Async().ConfigureAwait(false);
-        var nameLength = await reader.ReadUInt16Async().ConfigureAwait(false);
-        var extraLength = await reader.ReadUInt16Async().ConfigureAwait(false);
-        var name = new byte[nameLength];
-        var extra = new byte[extraLength];
-        await reader.ReadBytesAsync(name, 0, nameLength).ConfigureAwait(false);
-        await reader.ReadBytesAsync(extra, 0, extraLength).ConfigureAwait(false);
-
-        ProcessReadData(name, extra);
+        ushort nameLength;
+        ushort extraLength;
+        var header = ArrayPool<byte>.Shared.Rent(ScratchSize);
+        try
+        {
+            await reader.ReadBytesAsync(header, 0, FixedHeaderSize).ConfigureAwait(false);
+            (nameLength, extraLength) = ParseFixedHeader(header.AsSpan(0, FixedHeaderSize));
+            await ReadVariableFieldsAsync(reader, header, nameLength, extraLength)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(header);
+        }
     }
 }

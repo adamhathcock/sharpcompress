@@ -3,18 +3,25 @@ using System.IO;
 using System.IO.Compression;
 using SharpCompress.Common;
 using SharpCompress.Common.Zip.Headers;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Explode;
 
 public partial class ExplodeStream : Stream
 {
     private const int INVALID_CODE = 99;
-    private const int WSIZE = 64 * 1024;
+
+    // Implode has 64 distance codes and at most seven uncoded low bits.
+    private const int WSIZE = 8 * 1024;
 
     private readonly long unCompressedSize;
     private readonly int compressedSize;
     private readonly HeaderFlags generalPurposeBitFlag;
     private readonly Stream inStream;
+    private readonly byte[] input;
+    private int inputIndex;
+    private int inputLength;
+    private long remainingInput;
 
     private huftNode[]? hufLiteralCodeTable; /* literal code table */
     private huftNode[] hufLengthCodeTable = []; /* length code table */
@@ -47,6 +54,10 @@ public partial class ExplodeStream : Stream
     )
     {
         inStream = inStr;
+        // Only read ahead within a known ZIP payload. Other streams may
+        // have an unread tail owned by the caller.
+        remainingInput = inStr is ReadOnlySubStream && compressedSize > 0 ? compressedSize : -1;
+        input = new byte[remainingInput > 0 ? (int)Math.Min(1024, remainingInput) : 1];
         this.compressedSize = (int)compressedSize;
         unCompressedSize = (long)uncompressedSize;
         this.generalPurposeBitFlag = generalPurposeBitFlag;
@@ -466,17 +477,26 @@ public partial class ExplodeStream : Stream
         8065,
     };
 
+    private int ReadSingleByte()
+    {
+        if (remainingInput < 0)
+        {
+            return inStream.ReadByte();
+        }
+        return inputIndex < inputLength || Refill() ? input[inputIndex++] : -1;
+    }
+
     private int get_tree(int[] arrBitLengths, int numberExpected)
     /* Get the bit lengths for a code representation from the compressed
        stream.  If get_tree() returns 4, then there is an error in the data.
        Otherwise zero is returned. */
     {
         /* get bit lengths */
-        int inIndex = inStream.ReadByte() + 1; /* length/count pairs to read */
+        int inIndex = ReadSingleByte() + 1; /* length/count pairs to read */
         int outIndex = 0; /* next code */
         do
         {
-            int nextByte = inStream.ReadByte();
+            int nextByte = ReadSingleByte();
             int bitLengthOfCodes = (nextByte & 0xf) + 1; /* bits in code (1..16) */
             int numOfCodes = ((nextByte & 0xf0) >> 4) + 1; /* codes with those bits (1..16) */
             if (outIndex + numOfCodes > numberExpected)
@@ -613,24 +633,47 @@ public partial class ExplodeStream : Stream
         return returnCode;
     }
 
-    private void NeedBits(int numberOfBits)
+    private void NeedBits(int numberOfBits, bool lookahead = false)
     {
-        while (bitBufferCount < (numberOfBits))
+        while (bitBufferCount < numberOfBits)
         {
-            bitBuffer |= (uint)inStream.ReadByte() << bitBufferCount;
-            bitBufferCount += 8;
+            if (!AppendByte(ReadSingleByte(), lookahead))
+            {
+                break;
+            }
         }
+    }
+
+    private bool AppendByte(int value, bool lookahead)
+    {
+        if (value < 0)
+        {
+            // A final Huffman code can be shorter than the lookup width.
+            // DumpBits checks that the selected code actually fits.
+            if (lookahead && bitBufferCount > 0)
+            {
+                return false;
+            }
+            throw new InvalidFormatException("ExplodeStream: unexpected end of compressed data");
+        }
+        bitBuffer |= (ulong)value << bitBufferCount;
+        bitBufferCount += 8;
+        return true;
     }
 
     private void DumpBits(int numberOfBits)
     {
+        if (numberOfBits > bitBufferCount)
+        {
+            throw new InvalidFormatException("ExplodeStream: truncated Huffman code");
+        }
         bitBuffer >>= numberOfBits;
         bitBufferCount -= numberOfBits;
     }
 
     int DecodeHuft(huftNode[] htab, int bits, uint mask, out huftNode huftPointer, out int e)
     {
-        NeedBits(bits);
+        NeedBits(bits, lookahead: true);
 
         int tabOffset = (int)(~bitBuffer & mask);
         huftPointer = htab[tabOffset];
@@ -650,7 +693,7 @@ public partial class ExplodeStream : Stream
             }
 
             e &= 31;
-            NeedBits(e);
+            NeedBits(e, lookahead: true);
 
             tabOffset = (int)(~bitBuffer & mask_bits[e]);
             huftPointer = huftPointer.ChildNodes[tabOffset];
@@ -759,15 +802,15 @@ public partial class ExplodeStream : Stream
                     throw new InvalidFormatException("Error decoding coded length");
                 }
 
-                length = huftPointer.Value;
-
+                int matchLength = huftPointer.Value;
                 if (extraBitLength != 0) /* get length extra bits */
                 {
                     NeedBits(8);
-                    length += (int)(bitBuffer & 0xff);
+                    matchLength += (int)(bitBuffer & 0xff);
                     DumpBits(8);
                 }
 
+                length = matchLength;
                 if (length > (unCompressedSize - outBytesCount))
                 {
                     length = (int)(unCompressedSize - outBytesCount);

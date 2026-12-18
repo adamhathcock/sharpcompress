@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using SharpCompress.Services;
 
 namespace SharpCompress.Common;
 
@@ -170,14 +171,15 @@ internal static partial class IEntryExtensions
                     return;
                 }
 
-                // update file time to original packed time
+                // FileInfo's local setters use the host zone, which can differ from the archive clock.
                 if (options.PreserveFileTime)
                 {
+                    var clock = LibraryDefaults.Time;
                     if (entry.CreatedTime.HasValue)
                     {
                         try
                         {
-                            nf.CreationTime = entry.CreatedTime.Value;
+                            nf.CreationTimeUtc = clock.ToUniversalTime(entry.CreatedTime.Value);
                         }
                         catch
                         {
@@ -189,7 +191,9 @@ internal static partial class IEntryExtensions
                     {
                         try
                         {
-                            nf.LastWriteTime = entry.LastModifiedTime.Value;
+                            nf.LastWriteTimeUtc = clock.ToUniversalTime(
+                                entry.LastModifiedTime.Value
+                            );
                         }
                         catch
                         {
@@ -201,7 +205,9 @@ internal static partial class IEntryExtensions
                     {
                         try
                         {
-                            nf.LastAccessTime = entry.LastAccessedTime.Value;
+                            nf.LastAccessTimeUtc = clock.ToUniversalTime(
+                                entry.LastAccessedTime.Value
+                            );
                         }
                         catch
                         {

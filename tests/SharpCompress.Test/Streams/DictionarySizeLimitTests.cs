@@ -118,6 +118,93 @@ public class DictionarySizeLimitTests : TestBase
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Direct_Lzma_Decoder_Can_Retry_After_Limit_Rejection(bool useAsync, bool train)
+    {
+        using var limits = new DictionarySizeLimitScope();
+        var expected = new byte[128];
+        using var packed = new MemoryStream();
+        byte[] properties;
+        using (
+            var encoder = LzmaStream.Create(new LzmaEncoderProperties(false, 4096), false, packed)
+        )
+        {
+            properties = (byte[])encoder.Properties.Clone();
+            encoder.Write(expected, 0, expected.Length);
+        }
+        packed.Position = 0;
+        using var output = new MemoryStream();
+        using var decoder = new Decoder();
+        decoder.SetDecoderProperties(properties);
+        DictionarySizeLimits.Lzma = 4095;
+
+        if (useAsync)
+        {
+            await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+            {
+                if (train)
+                {
+                    await decoder.TrainAsync(Stream.Null);
+                }
+                else
+                {
+                    await decoder.CodeAsync(
+                        packed,
+                        output,
+                        packed.Length,
+                        expected.Length,
+                        null!,
+                        CancellationToken.None
+                    );
+                }
+            });
+        }
+        else
+        {
+            Assert.Throws<InvalidFormatException>(() =>
+            {
+                if (train)
+                {
+                    decoder.Train(Stream.Null);
+                }
+                else
+                {
+                    decoder.Code(packed, output, packed.Length, expected.Length, null!);
+                }
+            });
+        }
+        Assert.Equal(0, packed.Position);
+        DictionarySizeLimits.Lzma = 4096;
+        if (useAsync)
+        {
+            if (train)
+            {
+                await decoder.TrainAsync(Stream.Null);
+            }
+            await decoder.CodeAsync(
+                packed,
+                output,
+                packed.Length,
+                expected.Length,
+                null!,
+                CancellationToken.None
+            );
+        }
+        else
+        {
+            if (train)
+            {
+                decoder.Train(Stream.Null);
+            }
+            decoder.Code(packed, output, packed.Length, expected.Length, null!);
+        }
+        Assert.Equal(expected, output.ToArray());
+    }
+
+    [Theory]
     [InlineData(false, 1)]
     [InlineData(true, 1)]
     [InlineData(false, 2)]
@@ -170,6 +257,98 @@ public class DictionarySizeLimitTests : TestBase
     }
 
     [Theory]
+    [InlineData(false, 65)]
+    [InlineData(true, 65)]
+    [InlineData(false, 66)]
+    [InlineData(true, 66)]
+    public async Task Lzma2_Compressed_Chunk_Respects_History_Limit(bool useAsync, int length)
+    {
+        using var limits = new DictionarySizeLimitScope();
+        // Use a limit between pool bucket sizes so the rental has spare bytes.
+        const int limit = 65;
+        var expected = Enumerable.Repeat((byte)'A', length).ToArray();
+        using var packed = new MemoryStream();
+        byte[] properties;
+        using (var encoder = new Lzma2EncoderStream(packed, 4096, 32))
+        {
+            properties = encoder.Properties;
+            encoder.Write(expected, 0, length);
+        }
+        Assert.True(packed.GetBuffer()[0] >= 0x80, "Expected a compressed LZMA2 chunk.");
+        packed.Position = 0;
+        DictionarySizeLimits.Lzma2 = limit;
+        using var decoder = useAsync
+            ? await LzmaStream.CreateAsync(properties, packed, -1, -1)
+            : LzmaStream.Create(properties, packed);
+        var actual = new byte[length];
+        async Task<int> ReadChunk() =>
+            useAsync
+                ? await decoder.ReadAsync(actual, 0, length, CancellationToken.None)
+                : decoder.Read(actual, 0, length);
+
+        if (length == limit)
+        {
+            Assert.Equal(length, await ReadChunk());
+            Assert.Equal(expected, actual);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidFormatException>(ReadChunk);
+            Assert.Contains("DictionarySizeLimits.Lzma2", error.Message);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lzma2_Encoding_Does_Not_Apply_The_Lzma_Input_Limit(bool useAsync)
+    {
+        using var limits = new DictionarySizeLimitScope();
+        DictionarySizeLimits.Lzma = 4096;
+        DictionarySizeLimits.Lzma2 = 8192;
+        var expected = new byte[150000];
+        using var packed = new MemoryStream();
+        byte[] properties;
+        using (var encoder = new Lzma2EncoderStream(packed, 8192, 32))
+        {
+            properties = (byte[])encoder.Properties.Clone();
+            if (useAsync)
+            {
+                await encoder.WriteAsync(expected, 0, expected.Length, CancellationToken.None);
+                await encoder.DisposeAsync();
+            }
+            else
+            {
+                encoder.Write(expected, 0, expected.Length);
+            }
+        }
+        Assert.True(packed.Length < expected.Length / 10, $"Encoded {packed.Length} bytes.");
+        packed.Position = 0;
+        using var output = new MemoryStream();
+        if (useAsync)
+        {
+            await using var decoder = await LzmaStream.CreateAsync(
+                properties,
+                packed,
+                packed.Length,
+                expected.Length
+            );
+            await decoder.CopyToAsync(output, 81920, CancellationToken.None);
+        }
+        else
+        {
+            using var decoder = LzmaStream.Create(
+                properties,
+                packed,
+                packed.Length,
+                expected.Length
+            );
+            decoder.CopyTo(output);
+        }
+        Assert.Equal(expected, output.ToArray());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task SevenZip_Lzma2_Accepts_Declared_Dictionary_Above_History_Limit(bool useAsync)
@@ -181,10 +360,47 @@ public class DictionarySizeLimitTests : TestBase
     }
 
     [Fact]
-    public void Ppmd_Properties_Reject_Large_Models_Before_Eager_Allocation()
+    public void Ppmd_Properties_Reject_Large_Models_Immediately()
     {
         Assert.Throws<InvalidFormatException>(() => new PpmdProperties(new byte[] { 0xf5, 0x0f }));
         Assert.Throws<InvalidFormatException>(() => new PpmdProperties(256 << 20, 6));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ppmd_Rechecks_Limit_When_Opening_Model(bool compress)
+    {
+        using var limits = new DictionarySizeLimitScope();
+        var properties = new PpmdProperties(2 << 20, 6);
+        DictionarySizeLimits.Ppmd = 1 << 20;
+        using var stream = new MemoryStream(new byte[4]);
+        Assert.Throws<InvalidFormatException>(() =>
+            PpmdStream.Create(properties, stream, compress)
+        );
+        stream.Position = 0;
+        await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+            await PpmdStream.CreateAsync(properties, stream, compress, CancellationToken.None)
+        );
+        Assert.True(stream.CanRead);
+        Assert.Equal(new byte[4], stream.ToArray());
+    }
+
+    [Fact]
+    public void Ppmd_Properties_Preserve_Size_After_Rejected_Change()
+    {
+        using var limits = new DictionarySizeLimitScope();
+        DictionarySizeLimits.Ppmd = 2 << 20;
+        var properties = new PpmdProperties(1 << 20, 6);
+        var originalHeader = properties.Properties;
+
+        Assert.Throws<InvalidFormatException>(() => properties.AllocatorSize = 3 << 20);
+        Assert.Equal(1 << 20, properties.AllocatorSize);
+        Assert.Equal(originalHeader, properties.Properties);
+
+        properties.AllocatorSize = 2 << 20;
+        Assert.Equal(2 << 20, properties.AllocatorSize);
+        Assert.Equal(2 << 20, new PpmdProperties(properties.Properties).AllocatorSize);
     }
 
     [Theory]
@@ -294,6 +510,28 @@ public class DictionarySizeLimitTests : TestBase
                     exception.Code
                 );
             }
+        }
+    }
+
+    [Fact]
+    public void Zstandard_Rejects_Unsupported_Limits_Without_Changing_Configuration()
+    {
+        using var limits = new DictionarySizeLimitScope();
+        var original = DictionarySizeLimits.ZStandard;
+        var maximum = 1L << (IntPtr.Size == 4 ? 30 : 31);
+        foreach (var invalid in new[] { 512L, 1023, maximum + 1, long.MaxValue })
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                DictionarySizeLimits.ZStandard = invalid
+            );
+            Assert.Equal(original, DictionarySizeLimits.ZStandard);
+            using var decoder = new Decompressor();
+        }
+        foreach (var valid in new[] { 1024L, maximum })
+        {
+            DictionarySizeLimits.ZStandard = valid;
+            Assert.Equal(valid, DictionarySizeLimits.ZStandard);
+            using var decoder = new Decompressor();
         }
     }
 

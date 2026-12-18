@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
+using SharpCompress.Common.Tar;
 using SharpCompress.Readers;
 using SharpCompress.Readers.Tar;
 using SharpCompress.Test.Mocks;
@@ -118,6 +120,58 @@ public class TarArchiveTests : ArchiveTests
         Assert.Contains("z_file 3.txt", archive.Entries.Select(entry => entry.Key));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tar_SaveTo_Keeps_Entry_Modes(bool useAsync)
+    {
+        var source = new MemoryStream();
+        using (var writer = new TarWriter(source, new TarWriterOptions(CompressionType.None, true)))
+        {
+            writer.WriteDirectory(
+                "private",
+                null,
+                new TarEntryMetadata { Mode = Convert.ToInt64("700", 8) }
+            );
+            writer.Write(
+                "run.sh",
+                new MemoryStream(Encoding.UTF8.GetBytes("echo hi")),
+                null,
+                null,
+                new TarEntryMetadata { Mode = Convert.ToInt64("755", 8) }
+            );
+            writer.Write(
+                "key.pem",
+                new MemoryStream(Encoding.UTF8.GetBytes("secret")),
+                null,
+                null,
+                new TarEntryMetadata { Mode = Convert.ToInt64("600", 8) }
+            );
+        }
+        source.Position = 0;
+
+        var saved = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true);
+        if (useAsync)
+        {
+            await using var archive = await TarArchive.OpenAsyncArchive(source);
+            await archive.SaveToAsync(saved, options);
+        }
+        else
+        {
+            using var archive = TarArchive.OpenArchive(source);
+            archive.SaveTo(saved, options);
+        }
+        saved.Position = 0;
+
+        using var reread = TarArchive.OpenArchive(saved);
+        var modes = reread.Entries.ToDictionary(e => e.Key!.TrimEnd('/'), e => ((TarEntry)e).Mode);
+        // The public directory mode includes the legacy 01000 marker.
+        Assert.Equal(Convert.ToInt64("1700", 8), modes["private"]);
+        Assert.Equal(Convert.ToInt64("755", 8), modes["run.sh"]);
+        Assert.Equal(Convert.ToInt64("600", 8), modes["key.pem"]);
+    }
+
     [Fact]
     public void Tar_VeryLongFilepathReadback()
     {
@@ -200,23 +254,24 @@ public class TarArchiveTests : ArchiveTests
     [Fact]
     public void Tar_PaxLocalHeader_Archive()
     {
+        using var scope = TestTime.Freeze(330);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxLocalHeader.tar");
         using var archive = TarArchive.OpenArchive(archivePath);
 
         var firstEntry = (TarArchiveEntry)
             archive.Entries.Single(entry => entry.Key == "pax/overridden-name.txt");
         Assert.Equal(10, firstEntry.Size);
-        Assert.Equal(1234, firstEntry.UserID);
+        Assert.Equal(1234, firstEntry.UserId);
         Assert.Equal(2345, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), firstEntry.Mode);
 
-        var expectedTime = DateTimeOffset.FromUnixTimeSeconds(1700000000).LocalDateTime;
+        var expectedTime = TestTime.LocalAt(330, 1700000000);
         Assert.Equal(expectedTime, firstEntry.LastModifiedTime);
 
         var secondEntry = (TarArchiveEntry)
             archive.Entries.Single(entry => entry.Key == "second.txt");
         Assert.Equal(2, secondEntry.Size);
-        Assert.Equal(11, secondEntry.UserID);
+        Assert.Equal(11, secondEntry.UserId);
         Assert.Equal(22, secondEntry.GroupId);
         Assert.Equal(Convert.ToInt64("644", 8), secondEntry.Mode);
     }
@@ -235,29 +290,30 @@ public class TarArchiveTests : ArchiveTests
     [Fact]
     public void Tar_PaxGlobalHeader_Archive()
     {
+        using var scope = TestTime.Freeze(-480);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxGlobalHeader.tar");
         using var archive = TarArchive.OpenArchive(archivePath);
 
-        var globalTime = DateTimeOffset.FromUnixTimeSeconds(1700000100).LocalDateTime;
-        var localOverrideTime = DateTimeOffset.FromUnixTimeSeconds(1700000200).LocalDateTime;
+        var globalTime = TestTime.LocalAt(-480, 1700000100);
+        var localOverrideTime = TestTime.LocalAt(-480, 1700000200);
 
         var firstEntry = (TarArchiveEntry)
             archive.Entries.Single(entry => entry.Key == "global-one.txt");
-        Assert.Equal(4000, firstEntry.UserID);
+        Assert.Equal(4000, firstEntry.UserId);
         Assert.Equal(5000, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), firstEntry.Mode);
         Assert.Equal(globalTime, firstEntry.LastModifiedTime);
 
         var secondEntry = (TarArchiveEntry)
             archive.Entries.Single(entry => entry.Key == "global-local-override.txt");
-        Assert.Equal(4010, secondEntry.UserID);
+        Assert.Equal(4010, secondEntry.UserId);
         Assert.Equal(5010, secondEntry.GroupId);
         Assert.Equal(Convert.ToInt64("600", 8), secondEntry.Mode);
         Assert.Equal(localOverrideTime, secondEntry.LastModifiedTime);
 
         var thirdEntry = (TarArchiveEntry)
             archive.Entries.Single(entry => entry.Key == "global-three.txt");
-        Assert.Equal(4000, thirdEntry.UserID);
+        Assert.Equal(4000, thirdEntry.UserId);
         Assert.Equal(5000, thirdEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), thirdEntry.Mode);
         Assert.Equal(globalTime, thirdEntry.LastModifiedTime);
@@ -272,14 +328,14 @@ public class TarArchiveTests : ArchiveTests
         var globalLink = (TarArchiveEntry)
             archive.Entries.Single(entry => entry.Key == "global-link");
         Assert.Equal("global-target", globalLink.LinkTarget);
-        Assert.Equal(4100, globalLink.UserID);
+        Assert.Equal(4100, globalLink.UserId);
         Assert.Equal(5100, globalLink.GroupId);
         Assert.Equal(Convert.ToInt64("777", 8), globalLink.Mode);
 
         var localOverrideLink = (TarArchiveEntry)
             archive.Entries.Single(entry => entry.Key == "local-link-override");
         Assert.Equal("local-target", localOverrideLink.LinkTarget);
-        Assert.Equal(4100, localOverrideLink.UserID);
+        Assert.Equal(4100, localOverrideLink.UserId);
         Assert.Equal(5100, localOverrideLink.GroupId);
         Assert.Equal(Convert.ToInt64("777", 8), localOverrideLink.Mode);
     }
@@ -303,6 +359,40 @@ public class TarArchiveTests : ArchiveTests
         }
         CompareArchivesByPath(unmodified, scratchPath);
     }
+
+#if NET8_0_OR_GREATER
+    [Fact]
+    public void Tar_Create_New_Stores_Symlinked_File_Contents()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var data = Enumerable.Range(0, 1000).Select(i => (byte)i).ToArray();
+        File.WriteAllBytes(Path.Combine(SCRATCH2_FILES_PATH, "data.bin"), data);
+        File.CreateSymbolicLink(Path.Combine(SCRATCH2_FILES_PATH, "link.bin"), "data.bin");
+
+        using var stream = new MemoryStream();
+        using (var archive = TarArchive.CreateArchive())
+        {
+            archive.AddAllFromDirectory(SCRATCH2_FILES_PATH);
+            archive.SaveTo(stream, new TarWriterOptions(CompressionType.None, true));
+        }
+
+        stream.Position = 0;
+        using var reader = TarArchive.OpenArchive(stream);
+        var link = reader.Entries.Single(entry =>
+            entry.Key.NotNull().EndsWith("link.bin", StringComparison.Ordinal)
+        );
+        using var content = new MemoryStream();
+        using (var entryStream = link.OpenEntryStream())
+        {
+            entryStream.CopyTo(content);
+        }
+        Assert.Equal(data, content.ToArray());
+    }
+#endif
 
     [Fact]
     public void Tar_Random_Write_Add()

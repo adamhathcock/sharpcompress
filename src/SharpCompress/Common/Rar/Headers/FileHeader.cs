@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -93,10 +94,16 @@ internal partial class FileHeader : RarHeader
         // const ushort FHEXTRA_UOWNER = 0x06;
         // const ushort FHEXTRA_SUBDATA = 0x07;
 
-        while (RemainingHeaderBytes(reader) > 0)
+        while (RemainingHeaderBytes(reader) >= 2)
         {
             var size = reader.ReadRarVIntUInt16();
             var n = RemainingHeaderBytes(reader);
+            // Same as unrar's ProcessExtra50: a record needs at least a size and a type,
+            // and its size must not go past the end of the header.
+            if (size == 0 || size > n)
+            {
+                break;
+            }
             var type = reader.ReadRarVIntUInt16();
             switch (type)
             {
@@ -123,19 +130,13 @@ internal partial class FileHeader : RarHeader
                 case FHEXTRA_HTIME: // file time
                     {
                         var flags = reader.ReadRarVIntUInt16();
-                        var isWindowsTime = (flags & 1) == 0;
-                        if ((flags & 0x2) == 0x2)
-                        {
-                            FileLastModifiedTime = ReadExtendedTimeV5(reader, isWindowsTime);
-                        }
-                        if ((flags & 0x4) == 0x4)
-                        {
-                            FileCreatedTime = ReadExtendedTimeV5(reader, isWindowsTime);
-                        }
-                        if ((flags & 0x8) == 0x8)
-                        {
-                            FileLastAccessedTime = ReadExtendedTimeV5(reader, isWindowsTime);
-                        }
+                        var length = GetTimeDataLength(
+                            flags,
+                            size,
+                            n,
+                            RemainingHeaderBytes(reader)
+                        );
+                        ReadExtendedTimesV5(flags, reader.ReadBytes(length));
                     }
                     break;
                 case FHEXTRA_REDIR: // file system redirection
@@ -165,15 +166,73 @@ internal partial class FileHeader : RarHeader
         }
     }
 
-    private static DateTime ReadExtendedTimeV5(MarkingBinaryReader reader, bool isWindowsTime)
+    private const ushort UnixTime = 0x01;
+    private const ushort ModificationTime = 0x02;
+    private const ushort CreationTime = 0x04;
+    private const ushort AccessTime = 0x08;
+    private const ushort UnixNanoseconds = 0x10;
+
+    private static int GetTimeDataLength(
+        ushort flags,
+        int size,
+        int recordStartRemaining,
+        int remaining
+    )
     {
-        if (isWindowsTime)
+        var count =
+            ((flags & ModificationTime) != 0 ? 1 : 0)
+            + ((flags & CreationTime) != 0 ? 1 : 0)
+            + ((flags & AccessTime) != 0 ? 1 : 0);
+        var secondsOnly = (flags & UnixTime) != 0 && (flags & UnixNanoseconds) == 0;
+        var length = count * (secondsOnly ? 4 : 8);
+        var consumed = recordStartRemaining - remaining;
+        if (size > recordStartRemaining || consumed + length > size)
         {
-            return DateTime.FromFileTime(reader.ReadInt64());
+            throw new InvalidFormatException("Truncated RAR5 file time record.");
         }
-        else
+        return length;
+    }
+
+    private void ReadExtendedTimesV5(ushort flags, byte[] data)
+    {
+        var offset = 0;
+        // Unix seconds are grouped first, followed by the fractions in the same order.
+        var fractionOffset = data.Length / 2;
+        if ((flags & ModificationTime) != 0)
         {
-            return Utility.UnixTimeToDateTime(reader.ReadUInt32());
+            FileLastModifiedTime = ReadTime();
+        }
+        if ((flags & CreationTime) != 0)
+        {
+            FileCreatedTime = ReadTime();
+        }
+        if ((flags & AccessTime) != 0)
+        {
+            FileLastAccessedTime = ReadTime();
+        }
+
+        DateTime ReadTime()
+        {
+            if ((flags & UnixTime) == 0)
+            {
+                var fileTime = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(offset));
+                offset += 8;
+                return DateTime.FromFileTimeUtc(fileTime);
+            }
+
+            var seconds = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
+            offset += 4;
+            var time = Utility.UnixTimeToDateTime(seconds);
+            if ((flags & UnixNanoseconds) == 0)
+            {
+                return time;
+            }
+
+            // As in UnRAR, ignore reserved bits and out-of-range fractions.
+            var ns =
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(fractionOffset)) & 0x3FFFFFFF;
+            fractionOffset += 4;
+            return ns < 1_000_000_000 ? time.AddTicks(ns / 100) : time;
         }
     }
 
@@ -201,7 +260,7 @@ internal partial class FileHeader : RarHeader
 
         FileCrc = reader.ReadBytes(4);
 
-        FileLastModifiedTime = Utility.DosDateToDateTime(reader.ReadUInt32());
+        FileLastModifiedTime = ReadDosTime(reader.ReadUInt32());
 
         CompressionAlgorithm = reader.ReadByte();
         CompressionMethod = (byte)(reader.ReadByte() - 0x30);
@@ -299,15 +358,13 @@ internal partial class FileHeader : RarHeader
             if (RemainingHeaderBytes(reader) >= 2)
             {
                 var extendedFlags = reader.ReadUInt16();
-                if (FileLastModifiedTime is not null)
-                {
-                    FileLastModifiedTime = ProcessExtendedTimeV4(
-                        extendedFlags,
-                        FileLastModifiedTime,
-                        reader,
-                        0
-                    );
-                }
+                // Consume any fraction even when the base DOS timestamp is invalid.
+                FileLastModifiedTime = ProcessExtendedTimeV4(
+                    extendedFlags,
+                    FileLastModifiedTime,
+                    reader,
+                    0
+                );
 
                 FileCreatedTime = ProcessExtendedTimeV4(extendedFlags, null, reader, 1);
                 FileLastAccessedTime = ProcessExtendedTimeV4(extendedFlags, null, reader, 2);
@@ -323,6 +380,12 @@ internal partial class FileHeader : RarHeader
         return l + y;
     }
 
+    private static DateTime? ReadDosTime(uint value)
+    {
+        var time = Utility.DosDateToDateTime(value, useFallback: false);
+        return time == DateTime.MinValue ? null : time;
+    }
+
     private static DateTime? ProcessExtendedTimeV4(
         ushort extendedFlags,
         DateTime? time,
@@ -333,32 +396,27 @@ internal partial class FileHeader : RarHeader
         var rmode = (uint)extendedFlags >> ((3 - i) * 4);
         if ((rmode & 8) == 0)
         {
-            return null;
+            return time;
         }
         if (i != 0)
         {
             var dosTime = reader.ReadUInt32();
-            time = Utility.DosDateToDateTime(dosTime);
+            time = ReadDosTime(dosTime);
         }
-        if ((rmode & 4) == 0 && time is not null)
-        {
-            time = time.Value.AddSeconds(1);
-        }
-        uint nanosecondHundreds = 0;
+        uint ticks = 0;
         var count = (int)rmode & 3;
         for (var j = 0; j < count; j++)
         {
             var b = reader.ReadByte();
-            nanosecondHundreds |= (((uint)b) << ((j + 3 - count) * 8));
+            ticks |= (uint)b << ((j + 3 - count) * 8);
         }
 
-        //10^-7 to 10^-3
-        if (time is not null)
-        {
-            return time.Value.AddMilliseconds(nanosecondHundreds * Math.Pow(10, -4));
-        }
-        return null;
+        return ApplyExtendedTimeV4(time, rmode, ticks);
     }
+
+    // DOS stores even seconds. Bit 2 restores the odd second; the fraction is in 100 ns ticks.
+    private static DateTime? ApplyExtendedTimeV4(DateTime? time, uint mode, uint ticks) =>
+        time?.AddTicks(ticks + ((mode & 4) != 0 ? TimeSpan.TicksPerSecond : 0));
 
     private static string ConvertPathV4(string path)
     {

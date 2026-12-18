@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Tar;
@@ -187,10 +188,6 @@ public class TarArchiveAsyncTests : ArchiveTests
                 }
             }
         }
-#if LEGACY_DOTNET
-        //add a delay because old .net sucks on DisposeAsync
-        await Task.Delay(TimeSpan.FromSeconds(1));
-#endif
     }
 
     [Fact]
@@ -231,6 +228,89 @@ public class TarArchiveAsyncTests : ArchiveTests
         }
 
         Assert.True(entryStream.IsDisposed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async ValueTask Tar_New_Entry_OpenEntryStreamAsync_Rewinds_And_Preserves_Ownership(
+        bool closeStream
+    )
+    {
+        var bytes = Encoding.UTF8.GetBytes("test");
+        using var source = new TestStream(new MemoryStream(bytes));
+        await using (var archive = await TarArchive.CreateAsyncArchive())
+        {
+            IArchiveEntry entry = await archive.AddEntryAsync(
+                "test.txt",
+                source,
+                closeStream: closeStream,
+                size: source.Length
+            );
+            for (var i = 0; i < 2; i++)
+            {
+                source.Position = source.Length;
+                using (var opened = await entry.OpenEntryStreamAsync(CancellationToken.None))
+                {
+                    using var destination = new MemoryStream();
+                    await opened.CopyToAsync(destination, 81920, CancellationToken.None);
+                    Assert.Equal(bytes, destination.ToArray());
+                }
+                Assert.False(source.IsDisposed);
+            }
+        }
+        Assert.Equal(closeStream, source.IsDisposed);
+    }
+
+    [Fact]
+    public async ValueTask Tar_New_Entry_OpenEntryStreamAsync_Cancelled_Does_Not_Rewind()
+    {
+        using var source = new MemoryStream(Encoding.UTF8.GetBytes("test"));
+        await using var archive = await TarArchive.CreateAsyncArchive();
+        var entry = await archive.AddEntryAsync("test.txt", source, size: source.Length);
+        source.Position = source.Length;
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            await entry.OpenEntryStreamAsync(cancellation.Token)
+        );
+        Assert.Equal(source.Length, source.Position);
+    }
+
+    [Fact]
+    public async ValueTask Tar_New_Directory_OpenEntryStreamAsync()
+    {
+        await using var archive = await TarArchive.CreateAsyncArchive();
+        var entry = await archive.AddDirectoryEntryAsync("directory");
+        using var opened = await entry.OpenEntryStreamAsync(CancellationToken.None);
+        Assert.Equal(0, opened.Length);
+    }
+
+    [Fact]
+    public async ValueTask Tar_Save_New_Entry_Async_Only_Streams()
+    {
+        using var source = new AsyncOnlyStream(new MemoryStream(Encoding.UTF8.GetBytes("test")));
+        using var destination = new MemoryStream();
+        using var output = new AsyncOnlyStream(destination, disposeStream: false);
+        await using (var archive = await TarArchive.CreateAsyncArchive())
+        {
+            await archive.AddEntryAsync("test.txt", source, size: source.Length);
+            await archive.SaveToAsync(
+                output,
+                new TarWriterOptions(CompressionType.None, finalizeArchiveOnClose: true)
+                {
+                    LeaveStreamOpen = true,
+                },
+                CancellationToken.None
+            );
+        }
+        destination.Position = 0;
+        await using var reopened = await TarArchive.OpenAsyncArchive(destination);
+        var entry = await reopened.EntriesAsync.SingleAsync();
+        var stream = await entry.OpenEntryStreamAsync(CancellationToken.None);
+        await using var scope = stream.DisposeAsyncScope().ConfigureAwait(false);
+        using var reader = new StreamReader(stream);
+        Assert.Equal("test", await reader.ReadToEndAsync());
     }
 
     [Fact]
@@ -338,11 +418,8 @@ public class TarArchiveAsyncTests : ArchiveTests
             {
                 ++numberOfEntries;
 
-#if LEGACY_DOTNET
-                using var tarEntryStream = await entry.OpenEntryStreamAsync();
-#else
-                await using var tarEntryStream = await entry.OpenEntryStreamAsync();
-#endif
+                var tarEntryStream = await entry.OpenEntryStreamAsync();
+                await using var tarEntryStreamScope = tarEntryStream.DisposeAsyncScope();
                 using var testFileStream = new MemoryStream();
                 await tarEntryStream.CopyToAsync(testFileStream);
                 Assert.Equal(testBytes.Length, testFileStream.Length);
@@ -355,6 +432,7 @@ public class TarArchiveAsyncTests : ArchiveTests
     [Fact]
     public async ValueTask Tar_PaxLocalHeader_Archive_Async()
     {
+        using var scope = TestTime.Freeze(330);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxLocalHeader.tar");
         await using var archive = await TarArchive.OpenAsyncArchive(
             new AsyncOnlyStream(File.OpenRead(archivePath))
@@ -363,17 +441,17 @@ public class TarArchiveAsyncTests : ArchiveTests
         var firstEntry = (TarArchiveEntry)
             await archive.EntriesAsync.SingleAsync(entry => entry.Key == "pax/overridden-name.txt");
         Assert.Equal(10, firstEntry.Size);
-        Assert.Equal(1234, firstEntry.UserID);
+        Assert.Equal(1234, firstEntry.UserId);
         Assert.Equal(2345, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), firstEntry.Mode);
 
-        var expectedTime = DateTimeOffset.FromUnixTimeSeconds(1700000000).LocalDateTime;
+        var expectedTime = TestTime.LocalAt(330, 1700000000);
         Assert.Equal(expectedTime, firstEntry.LastModifiedTime);
 
         var secondEntry = (TarArchiveEntry)
             await archive.EntriesAsync.SingleAsync(entry => entry.Key == "second.txt");
         Assert.Equal(2, secondEntry.Size);
-        Assert.Equal(11, secondEntry.UserID);
+        Assert.Equal(11, secondEntry.UserId);
         Assert.Equal(22, secondEntry.GroupId);
         Assert.Equal(Convert.ToInt64("644", 8), secondEntry.Mode);
     }
@@ -394,17 +472,18 @@ public class TarArchiveAsyncTests : ArchiveTests
     [Fact]
     public async ValueTask Tar_PaxGlobalHeader_Archive_Async()
     {
+        using var scope = TestTime.Freeze(-480);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxGlobalHeader.tar");
         await using var archive = await TarArchive.OpenAsyncArchive(
             new AsyncOnlyStream(File.OpenRead(archivePath))
         );
 
-        var globalTime = DateTimeOffset.FromUnixTimeSeconds(1700000100).LocalDateTime;
-        var localOverrideTime = DateTimeOffset.FromUnixTimeSeconds(1700000200).LocalDateTime;
+        var globalTime = TestTime.LocalAt(-480, 1700000100);
+        var localOverrideTime = TestTime.LocalAt(-480, 1700000200);
 
         var firstEntry = (TarArchiveEntry)
             await archive.EntriesAsync.SingleAsync(entry => entry.Key == "global-one.txt");
-        Assert.Equal(4000, firstEntry.UserID);
+        Assert.Equal(4000, firstEntry.UserId);
         Assert.Equal(5000, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), firstEntry.Mode);
         Assert.Equal(globalTime, firstEntry.LastModifiedTime);
@@ -413,14 +492,14 @@ public class TarArchiveAsyncTests : ArchiveTests
             await archive.EntriesAsync.SingleAsync(entry =>
                 entry.Key == "global-local-override.txt"
             );
-        Assert.Equal(4010, secondEntry.UserID);
+        Assert.Equal(4010, secondEntry.UserId);
         Assert.Equal(5010, secondEntry.GroupId);
         Assert.Equal(Convert.ToInt64("600", 8), secondEntry.Mode);
         Assert.Equal(localOverrideTime, secondEntry.LastModifiedTime);
 
         var thirdEntry = (TarArchiveEntry)
             await archive.EntriesAsync.SingleAsync(entry => entry.Key == "global-three.txt");
-        Assert.Equal(4000, thirdEntry.UserID);
+        Assert.Equal(4000, thirdEntry.UserId);
         Assert.Equal(5000, thirdEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), thirdEntry.Mode);
         Assert.Equal(globalTime, thirdEntry.LastModifiedTime);
@@ -437,14 +516,14 @@ public class TarArchiveAsyncTests : ArchiveTests
         var globalLink = (TarArchiveEntry)
             await archive.EntriesAsync.SingleAsync(entry => entry.Key == "global-link");
         Assert.Equal("global-target", globalLink.LinkTarget);
-        Assert.Equal(4100, globalLink.UserID);
+        Assert.Equal(4100, globalLink.UserId);
         Assert.Equal(5100, globalLink.GroupId);
         Assert.Equal(Convert.ToInt64("777", 8), globalLink.Mode);
 
         var localOverrideLink = (TarArchiveEntry)
             await archive.EntriesAsync.SingleAsync(entry => entry.Key == "local-link-override");
         Assert.Equal("local-target", localOverrideLink.LinkTarget);
-        Assert.Equal(4100, localOverrideLink.UserID);
+        Assert.Equal(4100, localOverrideLink.UserId);
         Assert.Equal(5100, localOverrideLink.GroupId);
         Assert.Equal(Convert.ToInt64("777", 8), localOverrideLink.Mode);
     }

@@ -13,6 +13,7 @@ namespace SharpCompress.Common.SevenZip;
 
 internal sealed partial class ArchiveReader
 {
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public async ValueTask OpenAsync(
         Stream stream,
         bool lookForHeader,
@@ -21,35 +22,25 @@ internal sealed partial class ArchiveReader
     {
         Close();
 
-        _streamOrigin = stream.Position;
-        _streamEnding = stream.Length;
-
-        var canScan = lookForHeader ? 0x80000 - 20 : 0;
-        while (true)
+        if (lookForHeader)
         {
-            // TODO: Check Signature!
-            _header = new byte[0x20];
-            await stream.ReadExactAsync(_header, 0, 0x20, cancellationToken).ConfigureAwait(false);
-
             if (
-                !lookForHeader
-                || _header
-                    .AsSpan(0, length: 6)
-                    .SequenceEqual<byte>([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C])
+                !await SevenZipSignature
+                    .FindAsync(stream, lookForHeader, cancellationToken)
+                    .ConfigureAwait(false)
             )
-            {
-                break;
-            }
-
-            if (canScan == 0)
             {
                 throw new InvalidFormatException("Unable to find 7z signature");
             }
-
-            canScan--;
-            stream.Position = ++_streamOrigin;
+            stream.Position -= SevenZipSignature.Size;
         }
 
+        _streamOrigin = stream.Position;
+        _streamEnding = stream.Length;
+        _header = new byte[0x20];
+        await stream
+            .ReadExactAsync(_header, 0, _header.Length, cancellationToken)
+            .ConfigureAwait(false);
         _stream = stream;
     }
 
@@ -113,35 +104,38 @@ internal sealed partial class ArchiveReader
 
         _stream.Seek(nextHeaderOffset, SeekOrigin.Current);
 
-        var header = new byte[nextHeaderSize];
-        await _stream
-            .ReadExactAsync(header, 0, header.Length, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, header.Length)) != nextHeaderCrc)
+        var headerLength = (int)nextHeaderSize;
+        var header = decoderBufferPool.Rent(headerLength);
+        try
         {
-            throw new ArchiveOperationException();
-        }
+            await _stream
+                .ReadExactAsync(header, 0, headerLength, cancellationToken)
+                .ConfigureAwait(false);
+            if (Crc.Finish(Crc.Update(Crc.INIT_CRC, header, 0, headerLength)) != nextHeaderCrc)
+            {
+                throw new ArchiveOperationException();
+            }
 
-        using (var streamSwitch = new CStreamSwitch())
-        {
-            streamSwitch.Set(this, header);
+            using var streamSwitch = new CStreamSwitch();
+            streamSwitch.Set(this, header, headerLength);
 
             var type = ReadId();
-            if (type != BlockType.Header)
+            if (type is not BlockType.Header and not BlockType.EncodedHeader)
             {
-                if (type != BlockType.EncodedHeader)
-                {
-                    throw new ArchiveOperationException();
-                }
+                throw new ArchiveOperationException();
+            }
 
-                var dataVector = await ReadAndDecodePackedStreamsAsync(
-                        db._startPositionAfterHeader,
-                        db.PasswordProvider,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
-
+            using var dataVector =
+                type == BlockType.EncodedHeader
+                    ? await ReadAndDecodePackedStreamsAsync(
+                            db._startPositionAfterHeader,
+                            db.PasswordProvider,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                    : null;
+            if (dataVector is not null)
+            {
                 // compressed header without content is odd but ok
                 if (dataVector.Count == 0)
                 {
@@ -164,16 +158,22 @@ internal sealed partial class ArchiveReader
 
             await ReadHeaderAsync(db, db.PasswordProvider, cancellationToken).ConfigureAwait(false);
         }
+        finally
+        {
+            decoderBufferPool.Return(header);
+        }
         db.Fill();
         return db;
     }
 
-    private async ValueTask<List<byte[]>> ReadAndDecodePackedStreamsAsync(
+    private async ValueTask<DecodedMetadataStreams> ReadAndDecodePackedStreamsAsync(
         long baseOffset,
         IPasswordProvider pass,
         CancellationToken cancellationToken
     )
     {
+        DecodedMetadataStreams? dataVector = null;
+        var buffer = decoderBufferPool.Rent(MetadataReadBufferSize);
         try
         {
             ReadStreamsInfo(
@@ -189,7 +189,7 @@ internal sealed partial class ArchiveReader
 
             dataStartPos += baseOffset;
 
-            var dataVector = new List<byte[]>(folders.Count);
+            dataVector = new DecodedMetadataStreams(folders.Count);
             var packIndex = 0;
             foreach (var folder in folders)
             {
@@ -210,23 +210,32 @@ internal sealed partial class ArchiveReader
                         myPackSizes,
                         folder,
                         pass,
-                        cancellationToken
+                        cancellationToken,
+                        decoderBufferPool
                     )
                     .ConfigureAwait(false);
+                // Own the decoder even when reading or validating the encoded
+                // header fails; its source stream remains borrowed.
+                await using var decoderScope = outStream.DisposeAsyncScope().ConfigureAwait(false);
 
                 // Grow only as the decoder actually produces metadata, never
                 // from the untrusted unpack-size declaration alone.
-                using var decoded = new PooledMemoryStream();
-                var buffer = new byte[8192];
+                var decoded = new PooledMemoryStream(0, Constants.BufferSize, decoderBufferPool);
+                dataVector.Add(decoded);
+                var crc = Crc.INIT_CRC;
                 for (var remaining = unpackSize; remaining > 0; )
                 {
-                    var count = Math.Min(buffer.Length, remaining);
+                    var count = Math.Min(MetadataReadBufferSize, remaining);
                     await outStream
                         .ReadExactAsync(buffer, 0, count, cancellationToken)
                         .ConfigureAwait(false);
                     await decoded
                         .WriteAsync(buffer, 0, count, cancellationToken)
                         .ConfigureAwait(false);
+                    if (folder.UnpackCrcDefined)
+                    {
+                        crc = Crc.Update(crc, buffer, 0, count);
+                    }
                     remaining -= count;
                 }
                 if (
@@ -236,15 +245,9 @@ internal sealed partial class ArchiveReader
                 {
                     throw new InvalidFormatException("Decoded stream is longer than expected.");
                 }
-                var data = decoded.ToArray();
-                dataVector.Add(data);
-
                 if (folder.UnpackCrcDefined)
                 {
-                    if (
-                        Crc.Finish(Crc.Update(Crc.INIT_CRC, data, 0, unpackSize))
-                        != folder._unpackCrc
-                    )
+                    if (Crc.Finish(crc) != folder._unpackCrc)
                     {
                         var exception = new InvalidFormatException(
                             "Decoded stream does not match expected CRC."
@@ -257,7 +260,15 @@ internal sealed partial class ArchiveReader
             }
             return dataVector;
         }
-        finally { }
+        catch
+        {
+            dataVector?.Dispose();
+            throw;
+        }
+        finally
+        {
+            decoderBufferPool.Return(buffer);
+        }
     }
 
     private async ValueTask ReadHeaderAsync(
@@ -276,15 +287,17 @@ internal sealed partial class ArchiveReader
                 type = ReadId();
             }
 
-            List<byte[]>? dataVector = null;
-            if (type == BlockType.AdditionalStreamsInfo)
+            using var dataVector =
+                type == BlockType.AdditionalStreamsInfo
+                    ? await ReadAndDecodePackedStreamsAsync(
+                            db._startPositionAfterHeader,
+                            getTextPassword,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                    : null;
+            if (dataVector is not null)
             {
-                dataVector = await ReadAndDecodePackedStreamsAsync(
-                        db._startPositionAfterHeader,
-                        getTextPassword,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
                 type = ReadId();
             }
 
@@ -321,7 +334,7 @@ internal sealed partial class ArchiveReader
                 }
             }
 
-            db._files.Clear();
+            db._files = [];
 
             if (type == BlockType.End)
             {
@@ -334,12 +347,12 @@ internal sealed partial class ArchiveReader
             }
 
             var numFiles = ReadNum();
-            ValidateFileCount(numFiles, unpackSizes.Count);
-            db._files = new List<CFileItem>(numFiles);
-            for (var i = 0; i < numFiles; i++)
-            {
-                db._files.Add(new CFileItem());
-            }
+            ValidateFileCount(
+                numFiles,
+                unpackSizes.Count,
+                db._majorVersion > 0 || db._minorVersion > 2
+            );
+            db._files = new CFileItem[numFiles];
 
             var emptyStreamVector = new BitVector(numFiles);
             BitVector emptyFileVector = null!;
@@ -361,8 +374,8 @@ internal sealed partial class ArchiveReader
                     case BlockType.Name:
                         using (var streamSwitch = new CStreamSwitch())
                         {
-                            streamSwitch.Set(this, dataVector ?? []);
-                            for (var i = 0; i < db._files.Count; i++)
+                            streamSwitch.Set(this, dataVector);
+                            for (var i = 0; i < db._files.Length; i++)
                             {
                                 db._files[i].Name = _currentReader.ReadString();
                             }
@@ -470,7 +483,7 @@ internal sealed partial class ArchiveReader
             var sizeIndex = 0;
             for (var i = 0; i < numFiles; i++)
             {
-                var file = db._files[i];
+                ref var file = ref db._files[i];
                 file.HasStream = !emptyStreamVector[i];
                 if (file.HasStream)
                 {

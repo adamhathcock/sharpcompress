@@ -33,7 +33,13 @@ internal partial class Unpack : IRarUnpack
         CancellationToken cancellationToken = default
     ) =>
         // NOTE: caller has logic to check for -1 for error we throw instead.
-        await readStream.ReadAsync(buf, offset, count, cancellationToken).ConfigureAwait(false);
+        await readStream
+#if !LEGACY_DOTNET || NETSTANDARD2_1
+            .ReadAsync(buf.AsMemory(offset, count), cancellationToken)
+#else
+            .ReadAsync(buf, offset, count, cancellationToken)
+#endif
+            .ConfigureAwait(false);
 
     private void UnpIO_UnpWrite(byte[] buf, size_t offset, uint count) =>
         writeStream.Write(buf, checked((int)offset), checked((int)count));
@@ -141,8 +147,7 @@ internal partial class Unpack : IRarUnpack
         {
             do
             {
-                var n = await readStream
-                    .ReadAsync(buffer, 0, buffer.Length, cancellationToken)
+                var n = await UnpIO_UnpReadAsync(buffer, 0, buffer.Length, cancellationToken)
                     .ConfigureAwait(false);
                 if (n == 0)
                 {

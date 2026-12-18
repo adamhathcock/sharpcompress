@@ -54,7 +54,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         Assert.NotEmpty(progress.Reports);
@@ -78,7 +78,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         Assert.NotEmpty(progress.Reports);
@@ -103,7 +103,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         // Now read it with progress reporting
@@ -142,7 +142,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         // Now open as archive and extract entry with progress as parameter
@@ -178,7 +178,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         // Now open as archive and extract entry async with progress as parameter
@@ -212,7 +212,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(100, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         Assert.True(archiveStream.Length > 0);
@@ -229,7 +229,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(100, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         // Read without progress
@@ -261,7 +261,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(100, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("test.txt", sourceStream, DateTime.Now);
+            writer.Write("test.txt", sourceStream, TestTime.Local);
         }
 
         // Open archive and extract without progress
@@ -319,7 +319,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'B');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("data.bin", sourceStream, DateTime.Now);
+            writer.Write("data.bin", sourceStream, TestTime.Local);
         }
 
         // Now read it with progress reporting
@@ -361,7 +361,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'C');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("file.dat", sourceStream, DateTime.Now);
+            writer.Write("file.dat", sourceStream, TestTime.Local);
         }
 
         // Now open as archive and extract entry with progress as parameter
@@ -400,7 +400,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'D');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("async.dat", sourceStream, DateTime.Now);
+            writer.Write("async.dat", sourceStream, TestTime.Local);
         }
 
         // Now open as archive and extract entry async with progress as parameter
@@ -436,11 +436,11 @@ public class ProgressReportTests : TestBase
         {
             var testData1 = CreateTestData(5000, (byte)'A');
             using var sourceStream1 = new MemoryStream(testData1);
-            writer.Write("file1.txt", sourceStream1, DateTime.Now);
+            writer.Write("file1.txt", sourceStream1, TestTime.Local);
 
             var testData2 = CreateTestData(8000, (byte)'B');
             using var sourceStream2 = new MemoryStream(testData2);
-            writer.Write("file2.txt", sourceStream2, DateTime.Now);
+            writer.Write("file2.txt", sourceStream2, TestTime.Local);
         }
 
         // Now read it with progress reporting
@@ -486,11 +486,11 @@ public class ProgressReportTests : TestBase
         {
             var testData1 = CreateTestData(5000, (byte)'A');
             using var sourceStream1 = new MemoryStream(testData1);
-            writer.Write("entry1.txt", sourceStream1, DateTime.Now);
+            writer.Write("entry1.txt", sourceStream1, TestTime.Local);
 
             var testData2 = CreateTestData(7000, (byte)'B');
             using var sourceStream2 = new MemoryStream(testData2);
-            writer.Write("entry2.txt", sourceStream2, DateTime.Now);
+            writer.Write("entry2.txt", sourceStream2, TestTime.Local);
         }
 
         // Now open as archive and extract entries with progress as parameter
@@ -533,7 +533,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'E');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("async_read.txt", sourceStream, DateTime.Now);
+            writer.Write("async_read.txt", sourceStream, TestTime.Local);
         }
 
         // Now read it with progress reporting
@@ -576,7 +576,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'G');
             using var sourceStream = new MemoryStream(testData);
-            writer.Write("gzip_test.txt", sourceStream, DateTime.Now);
+            writer.Write("gzip_test.txt", sourceStream, TestTime.Local);
         }
 
         Assert.NotEmpty(progress.Reports);
@@ -600,7 +600,7 @@ public class ProgressReportTests : TestBase
         {
             var testData = CreateTestData(10000, (byte)'A');
             using var sourceStream = new MemoryStream(testData);
-            await writer.WriteAsync("test.txt", sourceStream, DateTime.Now);
+            await writer.WriteAsync("test.txt", sourceStream, TestTime.Local);
         }
 
         Assert.NotEmpty(progress.Reports);

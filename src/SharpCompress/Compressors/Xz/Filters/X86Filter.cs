@@ -18,8 +18,6 @@ public partial class X86Filter : BlockFilter
 
     public override bool ChangesDataSize => false;
 
-    private uint _ip = 0;
-
     private uint _state = 0;
 
     //private UInt32 _offset = 0;
@@ -47,13 +45,13 @@ public partial class X86Filter : BlockFilter
 
     public override void ValidateFilter() { }
 
-    public override int Read(byte[] buffer, int offset, int count)
+    public override void SetBaseStream(Stream stream)
     {
-        var bytesRead = BaseStream.Read(buffer, offset, count);
-        BranchExecFilter.X86Converter(buffer, _ip, ref _state);
-        _ip += (uint)bytesRead;
-        return bytesRead;
+        _state = 0;
+        SetOwnedStream(
+            new BcjFilterStream(stream, (buffer, count, ip) =>
+                BranchExecFilter.X86Converter(buffer, count, ip, ref _state)
+            )
+        );
     }
-
-    public override void SetBaseStream(Stream stream) => BaseStream = stream;
 }

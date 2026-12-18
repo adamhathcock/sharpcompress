@@ -1,27 +1,18 @@
 using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.Compressors.Filters;
 
 namespace SharpCompress.Compressors.Xz.Filters;
 
 public partial class IA64Filter
 {
-    public override async Task<int> ReadAsync(
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    public override Task<int> ReadAsync(
         byte[] buffer,
         int offset,
         int count,
         CancellationToken cancellationToken
-    )
-    {
-        var bytesRead = await BaseStream
-            .ReadAsync(buffer, offset, count, cancellationToken)
-            .ConfigureAwait(false);
-        BranchExecFilter.IA64Converter(buffer, _ip);
-        _ip += (uint)bytesRead;
-        return bytesRead;
-    }
+    ) => ReadBaseAsync(buffer, offset, count, cancellationToken);
 
 #if !LEGACY_DOTNET
     public override async ValueTask<int> ReadAsync(
@@ -29,12 +20,14 @@ public partial class IA64Filter
         CancellationToken cancellationToken = default
     )
     {
-        var bytesRead = await BaseStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        var arrayBuffer = buffer.Slice(0, bytesRead).ToArray();
-        BranchExecFilter.IA64Converter(arrayBuffer, _ip);
-        arrayBuffer.AsSpan(0, bytesRead).CopyTo(buffer.Span);
-        _ip += (uint)bytesRead;
-        return bytesRead;
+        if (
+            BaseStream is BcjFilterStream filter
+            && filter.TryReadBuffered(buffer, cancellationToken, out var read)
+        )
+        {
+            return read;
+        }
+        return await BaseStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
     }
 #endif
 }

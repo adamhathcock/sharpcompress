@@ -18,8 +18,6 @@ public partial class SparcFilter : BlockFilter
 
     public override bool ChangesDataSize => false;
 
-    private uint _ip = 0;
-
     //private UInt32 _offset = 0;
 
     public override void Init(byte[] properties)
@@ -45,13 +43,6 @@ public partial class SparcFilter : BlockFilter
 
     public override void ValidateFilter() { }
 
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        var bytesRead = BaseStream.Read(buffer, offset, count);
-        BranchExecFilter.SPARCConverter(buffer, _ip);
-        _ip += (uint)bytesRead;
-        return bytesRead;
-    }
-
-    public override void SetBaseStream(Stream stream) => BaseStream = stream;
+    public override void SetBaseStream(Stream stream) =>
+        SetOwnedStream(new BcjFilterStream(stream, BranchExecFilter.SPARCConverter));
 }

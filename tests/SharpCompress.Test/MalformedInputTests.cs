@@ -1,8 +1,11 @@
 #if !LEGACY_DOTNET
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using AwesomeAssertions;
 using SharpCompress.Common;
+using SharpCompress.Compressors.ArcLzw;
+using SharpCompress.Compressors.Explode;
 using SharpCompress.Readers;
 using Xunit;
 
@@ -86,6 +89,25 @@ public class MalformedInputTests
         );
     }
 
+    [Theory]
+    [InlineData("0C0101")] // Non-literal first code
+    [InlineData("0C410402")] // A followed by 258, before entry 257 exists
+    [InlineData("0C41000604")] // A, clear, then a dictionary reference
+    public void ArcLzwStream_UndefinedCode_ThrowsInvalidFormatException(string hex)
+    {
+        using var decoder = new ArcLzwStream(Stream.Null, 0);
+        Assert.Throws<InvalidFormatException>(() =>
+            decoder.Decompress(Convert.FromHexString(hex), true)
+        );
+    }
+
+    [Fact]
+    public void ArcLzwStream_NextDictionaryCode_IsValid()
+    {
+        using var decoder = new ArcLzwStream(Stream.Null, 0);
+        decoder.Decompress(Convert.FromHexString("0C410202"), true).Should().Equal(65, 65, 65);
+    }
+
     [Fact]
     public void ArcLzwStream_IndexOutOfRange_ThrowsLibraryException()
     {
@@ -93,6 +115,47 @@ public class MalformedInputTests
         VerifyMalformedInputThrowsLibraryException(
             "1a081a1931081a00000000f9ffffff00000000ddff000000000000000000000000000012006068394200000080c431b37fff531042d9ff"
         );
+    }
+
+    [Theory]
+    [InlineData("")] // No tokens after the tables
+    [InlineData("01")] // Partial literal
+    [InlineData("0000")] // Partial length code
+    [InlineData("000000")] // Partial extra length byte
+    public async Task ExplodeStream_TruncatedToken_ThrowsInvalidFormatException(string token)
+    {
+        // Two complete tables of 64 six-bit codes each.
+        using var input = new MemoryStream(Convert.FromHexString("03F5F5F5F503F5F5F5F5" + token));
+        var buffer = new byte[1];
+        using var sync = ExplodeStream.Create(input, input.Length, 1, 0);
+        Assert.Throws<InvalidFormatException>(() => sync.Read(buffer, 0, 1));
+
+        input.Position = 0;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var asyncStream = await ExplodeStream.CreateAsync(
+            input,
+            input.Length,
+            1,
+            0,
+            cancellationToken
+        );
+        await Assert.ThrowsAsync<InvalidFormatException>(() =>
+            asyncStream.ReadAsync(buffer, 0, 1, cancellationToken)
+        );
+    }
+
+    [Fact]
+    public void ExplodeStream_FinalCodeShorterThanLookupWidth_DecodesMatch()
+    {
+        // Six literal As followed by a distance-one match. The final five-bit
+        // length code ends at EOF, but the length table uses seven-bit lookups.
+        using var input = new MemoryStream(
+            Convert.FromHexString("0504F5F5F5C51603F5F5F5F583060D1A346810E0FF")
+        );
+        using var stream = ExplodeStream.Create(input, input.Length, 8, 0);
+        var buffer = new byte[8];
+        stream.Read(buffer, 0, buffer.Length).Should().Be(8);
+        buffer.Should().OnlyContain(b => b == 'A');
     }
 
     [Fact]

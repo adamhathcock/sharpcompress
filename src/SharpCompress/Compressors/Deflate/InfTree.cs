@@ -65,7 +65,7 @@ using System;
 
 namespace SharpCompress.Compressors.Deflate;
 
-internal sealed class InfTree
+internal static class InfTree
 {
     private const int MANY = 1440;
 
@@ -1863,26 +1863,17 @@ internal sealed class InfTree
         13,
     };
 
-    // If BMAX needs to be larger than 16, then h and x[] should be uLong.
-    internal int[] c; // bit length count table
-    internal int[] hn; // hufts used in space
-    internal int[] r; // table entry for structure assignment
-    internal int[] u; // table stack
-    internal int[] v; // work area for huft_build
-    internal int[] x; // bit offsets, then code stack
-
-    private int huft_build(
+    private static int huft_build(
         int[] b,
         int bindex,
         int n,
         int s,
         int[] d,
         int[] e,
-        int[] t,
-        int[] m,
+        ref int t,
+        ref int m,
         int[] hp,
-        int[] hn,
-        int[] v
+        ref int tablesUsed
     )
     {
         // Given a list of code lengths and a maximum table size, make a set of
@@ -1890,6 +1881,16 @@ internal sealed class InfTree
         // if the given code set is incomplete (the tables are still built in this
         // case), Z_DATA_ERROR if the input is invalid (an over-subscribed set of
         // lengths), or Z_MEM_ERROR if not enough memory.
+
+        Span<int> c = stackalloc int[BMAX + 1]; // bit length counts
+        Span<int> r = stackalloc int[3]; // table entry to copy
+        Span<int> u = stackalloc int[BMAX]; // table stack
+        Span<int> x = stackalloc int[BMAX + 1]; // bit offsets, then code stack
+        Span<int> v = stackalloc int[n]; // symbols sorted by length (at most 286)
+        c.Clear();
+        r.Clear();
+        u.Clear();
+        x.Clear();
 
         int a; // counter for codes of length k
         int f; // i repeats in table every f entries
@@ -1921,13 +1922,13 @@ internal sealed class InfTree
         if (c[0] == n)
         {
             // null input--all zero length codes
-            t[0] = -1;
-            m[0] = 0;
+            t = -1;
+            m = 0;
             return Z_OK;
         }
 
         // Find minimum and maximum length, bound *m by those
-        l = m[0];
+        l = m;
         for (j = 1; j <= BMAX; j++)
         {
             if (c[j] != 0)
@@ -1952,7 +1953,7 @@ internal sealed class InfTree
         {
             l = i;
         }
-        m[0] = l;
+        m = l;
 
         // Adjust last length count to fill out codes, if needed
         for (y = 1 << j; j < i; j++, y <<= 1)
@@ -2040,13 +2041,13 @@ internal sealed class InfTree
                     z = 1 << j; // table entries for j-bit table
 
                     // allocate new table
-                    if (hn[0] + z > MANY)
+                    if (tablesUsed + z > MANY)
                     {
                         // (note: doesn't matter for fixed)
                         return Z_DATA_ERROR; // overflow of MANY
                     }
-                    u[h] = q = hn[0]; // DEBUG
-                    hn[0] += z;
+                    u[h] = q = tablesUsed;
+                    tablesUsed += z;
 
                     // connect to last table, if there is one
                     if (h != 0)
@@ -2056,11 +2057,11 @@ internal sealed class InfTree
                         r[1] = (sbyte)l; // bits to dump before this table
                         j = SharedUtils.URShift(i, (w - l));
                         r[2] = (q - u[h - 1] - j); // offset to this table
-                        Array.Copy(r, 0, hp, (u[h - 1] + j) * 3, 3); // connect to last table
+                        r.CopyTo(hp.AsSpan((u[h - 1] + j) * 3)); // connect to last table
                     }
                     else
                     {
-                        t[0] = q; // first table is returned result
+                        t = q; // first table is returned result
                     }
                 }
 
@@ -2085,7 +2086,7 @@ internal sealed class InfTree
                 f = 1 << (k - w);
                 for (j = SharedUtils.URShift(i, w); j < z; j += f)
                 {
-                    Array.Copy(r, 0, hp, (q + j) * 3, 3);
+                    r.CopyTo(hp.AsSpan((q + j) * 3));
                 }
 
                 // backwards increment the k-bit code i
@@ -2110,18 +2111,16 @@ internal sealed class InfTree
         return y != 0 && g != 1 ? Z_BUF_ERROR : Z_OK;
     }
 
-    internal int inflate_trees_bits(int[] c, int[] bb, int[] tb, int[] hp, ZlibCodec z)
+    internal static int inflate_trees_bits(int[] c, ref int bb, ref int tb, int[] hp, ZlibCodec z)
     {
-        int result;
-        initWorkArea(19);
-        hn[0] = 0;
-        result = huft_build(c, 0, 19, 19, null, null, tb, bb, hp, hn, v);
+        var tablesUsed = 0;
+        var result = huft_build(c, 0, 19, 19, null, null, ref tb, ref bb, hp, ref tablesUsed);
 
         if (result == Z_DATA_ERROR)
         {
             z.Message = "oversubscribed dynamic bit lengths tree";
         }
-        else if (result == Z_BUF_ERROR || bb[0] == 0)
+        else if (result == Z_BUF_ERROR || bb == 0)
         {
             z.Message = "incomplete dynamic bit lengths tree";
             result = Z_DATA_ERROR;
@@ -2129,25 +2128,22 @@ internal sealed class InfTree
         return result;
     }
 
-    internal int inflate_trees_dynamic(
+    internal static int inflate_trees_dynamic(
         int nl,
         int nd,
         int[] c,
-        int[] bl,
-        int[] bd,
-        int[] tl,
-        int[] td,
+        ref int bl,
+        ref int bd,
+        ref int tl,
+        ref int td,
         int[] hp,
         ZlibCodec z
     )
     {
-        int result;
-
         // build literal/length tree
-        initWorkArea(288);
-        hn[0] = 0;
-        result = huft_build(c, 0, nl, 257, cplens, cplext, tl, bl, hp, hn, v);
-        if (result != Z_OK || bl[0] == 0)
+        var tablesUsed = 0;
+        var result = huft_build(c, 0, nl, 257, cplens, cplext, ref tl, ref bl, hp, ref tablesUsed);
+        if (result != Z_OK || bl == 0)
         {
             if (result == Z_DATA_ERROR)
             {
@@ -2161,11 +2157,10 @@ internal sealed class InfTree
             return result;
         }
 
-        // build distance tree
-        initWorkArea(288);
-        result = huft_build(c, nl, nd, 0, cpdist, cpdext, td, bd, hp, hn, v);
+        // Append the distance tree after the literal/length tree in the same table.
+        result = huft_build(c, nl, nd, 0, cpdist, cpdext, ref td, ref bd, hp, ref tablesUsed);
 
-        if (result != Z_OK || (bd[0] == 0 && nl > 257))
+        if (result != Z_OK || (bd == 0 && nl > 257))
         {
             if (result == Z_DATA_ERROR)
             {
@@ -2187,45 +2182,11 @@ internal sealed class InfTree
         return Z_OK;
     }
 
-    internal static int inflate_trees_fixed(int[] bl, int[] bd, int[][] tl, int[][] td, ZlibCodec z)
+    internal static void inflate_trees_fixed(out int bl, out int bd, out int[] tl, out int[] td)
     {
-        bl[0] = fixed_bl;
-        bd[0] = fixed_bd;
-        tl[0] = fixed_tl;
-        td[0] = fixed_td;
-        return Z_OK;
-    }
-
-    private void initWorkArea(int vsize)
-    {
-        if (hn is null)
-        {
-            hn = new int[1];
-            v = new int[vsize];
-            c = new int[BMAX + 1];
-            r = new int[3];
-            u = new int[BMAX];
-            x = new int[BMAX + 1];
-        }
-        else
-        {
-            if (v.Length < vsize)
-            {
-                v = new int[vsize];
-            }
-            Array.Clear(v, 0, vsize);
-            Array.Clear(c, 0, BMAX + 1);
-            r[0] = 0;
-            r[1] = 0;
-            r[2] = 0;
-
-            //  for(int i=0; i<BMAX; i++){u[i]=0;}
-            //Array.Copy(c, 0, u, 0, BMAX);
-            Array.Clear(u, 0, BMAX);
-
-            //  for(int i=0; i<BMAX+1; i++){x[i]=0;}
-            //Array.Copy(c, 0, x, 0, BMAX + 1);
-            Array.Clear(x, 0, BMAX + 1);
-        }
+        bl = fixed_bl;
+        bd = fixed_bd;
+        tl = fixed_tl;
+        td = fixed_td;
     }
 }

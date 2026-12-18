@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -19,7 +20,11 @@ public abstract partial class AbstractReader<TEntry, TVolume>
             await _entriesForCurrentReadStreamAsync.DisposeAsync().ConfigureAwait(false);
         }
 
-        // If Volume implements IAsyncDisposable, use async disposal
+        // Readers created by an archive borrow its volume, just as on the sync path.
+        if (!_disposeVolume)
+        {
+            return;
+        }
         if (Volume is IAsyncDisposable asyncDisposable)
         {
             await asyncDisposable.DisposeAsync().ConfigureAwait(false);
@@ -30,6 +35,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<bool> MoveToNextEntryAsync(CancellationToken cancellationToken = default)
     {
         if (_completed)
@@ -80,7 +86,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
 
     private async ValueTask SkipEntryAsync(CancellationToken cancellationToken)
     {
-        if (!Entry.IsDirectory)
+        if (Entry.HasData)
         {
             await SkipAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -104,15 +110,11 @@ public abstract partial class AbstractReader<TEntry, TVolume>
             }
         }
         //don't know the size so we have to try to decompress to skip
-#if LEGACY_DOTNET
-        using var s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
-        await s.SkipEntryAsync(cancellationToken).ConfigureAwait(false);
-#else
         await using var s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
         await s.SkipEntryAsync(cancellationToken).ConfigureAwait(false);
-#endif
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask WriteEntryToAsync(
         Stream writableStream,
         CancellationToken cancellationToken = default
@@ -137,23 +139,17 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         _wroteCurrentEntry = true;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteAsync(Stream writeStream, CancellationToken cancellationToken)
     {
-#if LEGACY_DOTNET
-        using Stream s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using var s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
         var sourceStream = WrapWithProgress(s, Entry);
         await sourceStream
             .CopyToAsync(writeStream, Options.BufferSize, cancellationToken)
             .ConfigureAwait(false);
-#else
-        await using Stream s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
-        var sourceStream = WrapWithProgress(s, Entry);
-        await sourceStream
-            .CopyToAsync(writeStream, Options.BufferSize, cancellationToken)
-            .ConfigureAwait(false);
-#endif
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<EntryStream> OpenEntryStreamAsync(
         CancellationToken cancellationToken = default
     )
@@ -169,6 +165,7 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         return stream;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     protected virtual async ValueTask<EntryStream> GetEntryStreamAsync(
         CancellationToken cancellationToken = default
     )

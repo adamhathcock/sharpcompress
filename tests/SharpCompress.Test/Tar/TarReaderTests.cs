@@ -88,9 +88,8 @@ public class TarReaderTests : ReaderTests
     {
         // The BZip2 TarWrapper must declare a MinimumRewindBufferSize large enough
         // to hold an entire maximum-size compressed BZip2 block (9 × 100 000 bytes).
-        var bzip2Wrapper = Array.Find(
-            TarWrapper.Wrappers,
-            w => w.CompressionType == CompressionType.BZip2
+        var bzip2Wrapper = Array.Find(TarWrapper.Wrappers, w =>
+            w.CompressionType == CompressionType.BZip2
         );
         Assert.NotNull(bzip2Wrapper);
         Assert.Equal(BZip2Constants.baseBlockSize * 9, bzip2Wrapper.MinimumRewindBufferSize);
@@ -101,9 +100,8 @@ public class TarReaderTests : ReaderTests
     {
         // Non-BZip2 wrappers that don't specify a custom size default to
         // Constants.RewindableBufferSize so existing behaviour is unchanged.
-        var noneWrapper = Array.Find(
-            TarWrapper.Wrappers,
-            w => w.CompressionType == CompressionType.None
+        var noneWrapper = Array.Find(TarWrapper.Wrappers, w =>
+            w.CompressionType == CompressionType.None
         );
         Assert.NotNull(noneWrapper);
         Assert.Equal(Common.Constants.RewindableBufferSize, noneWrapper.MinimumRewindBufferSize);
@@ -122,8 +120,7 @@ public class TarReaderTests : ReaderTests
                     Assert.Equal(CompressionType.BZip2, reader.Entry.CompressionType);
                     using var entryStream = reader.OpenEntryStream();
                     var file = Path.GetFileName(reader.Entry.Key);
-                    var folder =
-                        Path.GetDirectoryName(reader.Entry.Key)
+                    var folder = Path.GetDirectoryName(reader.Entry.Key)
                         ?? throw new ArgumentNullException();
                     var destdir = Path.Combine(SCRATCH_FILES_PATH, folder);
                     if (!Directory.Exists(destdir))
@@ -176,6 +173,7 @@ public class TarReaderTests : ReaderTests
     [Fact]
     public void Tar_PaxLocalHeader_Reader()
     {
+        using var scope = TestTime.Freeze(330);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxLocalHeader.tar");
 
         using Stream stream = File.OpenRead(archivePath);
@@ -185,11 +183,11 @@ public class TarReaderTests : ReaderTests
         var firstEntry = (TarEntry)reader.Entry;
         Assert.Equal("pax/overridden-name.txt", firstEntry.Key);
         Assert.Equal(10, firstEntry.Size);
-        Assert.Equal(1234, firstEntry.UserID);
+        Assert.Equal(1234, firstEntry.UserId);
         Assert.Equal(2345, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), firstEntry.Mode);
 
-        var expectedTime = DateTimeOffset.FromUnixTimeSeconds(1700000000).LocalDateTime;
+        var expectedTime = TestTime.LocalAt(330, 1700000000);
         Assert.Equal(expectedTime, firstEntry.LastModifiedTime);
 
         using (var entryStream = reader.OpenEntryStream())
@@ -202,7 +200,7 @@ public class TarReaderTests : ReaderTests
         Assert.True(reader.MoveToNextEntry());
         var secondEntry = (TarEntry)reader.Entry;
         Assert.Equal("second.txt", secondEntry.Key);
-        Assert.Equal(11, secondEntry.UserID);
+        Assert.Equal(11, secondEntry.UserId);
         Assert.Equal(22, secondEntry.GroupId);
         Assert.Equal(Convert.ToInt64("644", 8), secondEntry.Mode);
         Assert.Equal(2, secondEntry.Size);
@@ -228,18 +226,19 @@ public class TarReaderTests : ReaderTests
     [Fact]
     public void Tar_PaxGlobalHeader_Reader()
     {
+        using var scope = TestTime.Freeze(-480);
         var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "Tar.PaxGlobalHeader.tar");
 
         using Stream stream = File.OpenRead(archivePath);
         using var reader = TarReader.OpenReader(stream);
 
-        var globalTime = DateTimeOffset.FromUnixTimeSeconds(1700000100).LocalDateTime;
-        var localOverrideTime = DateTimeOffset.FromUnixTimeSeconds(1700000200).LocalDateTime;
+        var globalTime = TestTime.LocalAt(-480, 1700000100);
+        var localOverrideTime = TestTime.LocalAt(-480, 1700000200);
 
         Assert.True(reader.MoveToNextEntry());
         var firstEntry = (TarEntry)reader.Entry;
         Assert.Equal("global-one.txt", firstEntry.Key);
-        Assert.Equal(4000, firstEntry.UserID);
+        Assert.Equal(4000, firstEntry.UserId);
         Assert.Equal(5000, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), firstEntry.Mode);
         Assert.Equal(globalTime, firstEntry.LastModifiedTime);
@@ -247,7 +246,7 @@ public class TarReaderTests : ReaderTests
         Assert.True(reader.MoveToNextEntry());
         var secondEntry = (TarEntry)reader.Entry;
         Assert.Equal("global-local-override.txt", secondEntry.Key);
-        Assert.Equal(4010, secondEntry.UserID);
+        Assert.Equal(4010, secondEntry.UserId);
         Assert.Equal(5010, secondEntry.GroupId);
         Assert.Equal(Convert.ToInt64("600", 8), secondEntry.Mode);
         Assert.Equal(localOverrideTime, secondEntry.LastModifiedTime);
@@ -255,7 +254,7 @@ public class TarReaderTests : ReaderTests
         Assert.True(reader.MoveToNextEntry());
         var thirdEntry = (TarEntry)reader.Entry;
         Assert.Equal("global-three.txt", thirdEntry.Key);
-        Assert.Equal(4000, thirdEntry.UserID);
+        Assert.Equal(4000, thirdEntry.UserId);
         Assert.Equal(5000, thirdEntry.GroupId);
         Assert.Equal(Convert.ToInt64("640", 8), thirdEntry.Mode);
         Assert.Equal(globalTime, thirdEntry.LastModifiedTime);
@@ -275,7 +274,7 @@ public class TarReaderTests : ReaderTests
         var firstEntry = (TarEntry)reader.Entry;
         Assert.Equal("global-link", firstEntry.Key);
         Assert.Equal("global-target", firstEntry.LinkTarget);
-        Assert.Equal(4100, firstEntry.UserID);
+        Assert.Equal(4100, firstEntry.UserId);
         Assert.Equal(5100, firstEntry.GroupId);
         Assert.Equal(Convert.ToInt64("777", 8), firstEntry.Mode);
 
@@ -283,7 +282,7 @@ public class TarReaderTests : ReaderTests
         var secondEntry = (TarEntry)reader.Entry;
         Assert.Equal("local-link-override", secondEntry.Key);
         Assert.Equal("local-target", secondEntry.LinkTarget);
-        Assert.Equal(4100, secondEntry.UserID);
+        Assert.Equal(4100, secondEntry.UserId);
         Assert.Equal(5100, secondEntry.GroupId);
         Assert.Equal(Convert.ToInt64("777", 8), secondEntry.Mode);
 

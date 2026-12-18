@@ -102,6 +102,7 @@ internal partial class RarHeader
         child.ExtraSize = header.ExtraSize;
         child.AdditionalDataSize = header.AdditionalDataSize;
         await child.ReadFinishAsync(reader, cancellationToken).ConfigureAwait(false);
+        var processedCrc = reader.GetCrc32();
 
         var n = child.RemainingHeaderBytesAsync(reader);
         if (n > 0)
@@ -109,7 +110,7 @@ internal partial class RarHeader
             await reader.ReadBytesAsync(n, cancellationToken).ConfigureAwait(false);
         }
 
-        child.VerifyHeaderCrc(reader.GetCrc32());
+        child.VerifyHeaderCrc(child.CommentInHeader ? processedCrc : reader.GetCrc32());
         return child;
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -77,6 +78,63 @@ public class RarReaderAsyncTests : ReaderTests
             }
         }
         VerifyFiles();
+    }
+
+    [Theory]
+    [InlineData("Rar.multi", 6, true)]
+    [InlineData("Rar.multi", 6, false)]
+    [InlineData("Rar4.multi", 7, true)]
+    [InlineData("Rar4.multi", 7, false)]
+    [InlineData("Rar5.multi", 6, true)]
+    [InlineData("Rar5.multi", 6, false)]
+    [InlineData("Rar.multi.solid", 6, true)]
+    [InlineData("Rar.multi.solid", 6, false)]
+    public async ValueTask Rar_Multi_Reader_Crc_Matches_Archive_Async(
+        string name,
+        int volumeCount,
+        bool extract
+    )
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var paths = Enumerable
+            .Range(1, volumeCount)
+            .Select(i => Path.Combine(TEST_ARCHIVES_PATH, $"{name}.part{i:00}.rar"))
+            .ToArray();
+        await using var archive = await RarArchive.OpenAsyncArchive(
+            paths.Select(p => new FileInfo(p)).ToArray(),
+            cancellationToken: cancellationToken
+        );
+        var expected = new List<(string?, long)>();
+        var hasSplitEntry = false;
+        await foreach (var entry in archive.EntriesAsync.WithCancellation(cancellationToken))
+        {
+            // Split files are the ones whose whole-file CRC is only in the last part's header.
+            hasSplitEntry |= entry.IsSplitAfter;
+            if (!entry.IsDirectory)
+            {
+                expected.Add((entry.Key, entry.Crc));
+            }
+        }
+        Assert.True(hasSplitEntry);
+
+        using IReader baseReader = RarReader.OpenReader(paths);
+        var reader = (IAsyncReader)baseReader;
+        var entries = new List<IEntry>();
+        while (await reader.MoveToNextEntryAsync(cancellationToken))
+        {
+            if (reader.Entry.IsDirectory)
+            {
+                continue;
+            }
+            entries.Add(reader.Entry);
+            if (extract)
+            {
+                await reader.WriteEntryToAsync(Stream.Null, cancellationToken);
+            }
+        }
+
+        // Each entry has been extracted or skipped, so the reader has read every last part.
+        Assert.Equal(expected, entries.Select(entry => (entry.Key, entry.Crc)).ToList());
     }
 
     [Fact]
@@ -240,8 +298,7 @@ public class RarReaderAsyncTests : ReaderTests
                     try
                     {
                         var file = Path.GetFileName(reader.Entry.Key).NotNull();
-                        var folder =
-                            Path.GetDirectoryName(reader.Entry.Key)
+                        var folder = Path.GetDirectoryName(reader.Entry.Key)
                             ?? throw new InvalidOperationException(
                                 "Entry key must have a directory name."
                             );
@@ -412,5 +469,46 @@ public class RarReaderAsyncTests : ReaderTests
             }
         }
         VerifyFiles();
+    }
+
+    /// <summary>
+    /// Older WinRAR versions declared the extra record in the RAR5 recovery
+    /// service header ("RR") one byte too short. The parser must not treat
+    /// the trailing byte as the start of another record.
+    /// </summary>
+    [Fact]
+    public async ValueTask Rar5_Short_Extra_Record_Reader_Async()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.short_extra_record.rar")
+        );
+        await using var reader = await ReaderFactory.OpenAsyncReader(new AsyncOnlyStream(stream));
+
+        Assert.True(await reader.MoveToNextEntryAsync());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            await reader.WriteEntryToAsync(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(await reader.MoveToNextEntryAsync());
+    }
+
+    [Fact]
+    public async ValueTask Rar2_Main_Header_Comment_Reader_Async()
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar2.main_header_comment.rar")
+        );
+        await using var reader = await ReaderFactory.OpenAsyncReader(new AsyncOnlyStream(stream));
+
+        Assert.True(await reader.MoveToNextEntryAsync());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            await reader.WriteEntryToAsync(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(await reader.MoveToNextEntryAsync());
     }
 }

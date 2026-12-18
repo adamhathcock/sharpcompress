@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -55,17 +56,37 @@ public partial class ExplodeStream
         return outIndex != numberExpected ? 4 : 0;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadSingleByteAsync(CancellationToken cancellationToken)
     {
-        var buffer = new byte[1];
-        int bytesRead = await inStream
-            .ReadAsync(buffer, 0, 1, cancellationToken)
-            .ConfigureAwait(false);
-        if (bytesRead == 0)
+        if (
+            inputIndex == inputLength
+            && !await RefillAsync(cancellationToken).ConfigureAwait(false)
+        )
         {
             return -1;
         }
-        return buffer[0];
+        return input[inputIndex++];
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<bool> RefillAsync(CancellationToken cancellationToken)
+    {
+        if (remainingInput == 0)
+        {
+            return false;
+        }
+        var count = remainingInput < 0 ? 1 : (int)Math.Min(input.Length, remainingInput);
+        inputLength = await inStream
+            .ReadAsync(input, 0, count, cancellationToken)
+            .ConfigureAwait(false);
+        inputIndex = 0;
+        if (remainingInput > 0)
+        {
+            remainingInput -= inputLength;
+        }
+        return inputLength != 0;
     }
 
     private async ValueTask<int> explode_SetTables_async(CancellationToken cancellationToken)
@@ -206,16 +227,27 @@ public partial class ExplodeStream
         return returnCode;
     }
 
-    private async ValueTask NeedBitsAsync(int numberOfBits, CancellationToken cancellationToken)
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask NeedBitsAsync(
+        int numberOfBits,
+        CancellationToken cancellationToken,
+        bool lookahead = false
+    )
     {
-        while (bitBufferCount < (numberOfBits))
+        while (bitBufferCount < numberOfBits)
         {
-            int byteRead = await ReadSingleByteAsync(cancellationToken).ConfigureAwait(false);
-            bitBuffer |= (uint)byteRead << bitBufferCount;
-            bitBufferCount += 8;
+            int byteRead =
+                inputIndex < inputLength
+                    ? input[inputIndex++]
+                    : await ReadSingleByteAsync(cancellationToken).ConfigureAwait(false);
+            if (!AppendByte(byteRead, lookahead))
+            {
+                break;
+            }
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<(int returnCode, huftNode huftPointer, int e)> DecodeHuftAsync(
         huftNode[] htab,
         int bits,
@@ -223,7 +255,7 @@ public partial class ExplodeStream
         CancellationToken cancellationToken
     )
     {
-        await NeedBitsAsync(bits, cancellationToken).ConfigureAwait(false);
+        await NeedBitsAsync(bits, cancellationToken, lookahead: true).ConfigureAwait(false);
 
         int tabOffset = (int)(~bitBuffer & mask);
         var huftPointer = htab[tabOffset];
@@ -243,7 +275,7 @@ public partial class ExplodeStream
             }
 
             e &= 31;
-            await NeedBitsAsync(e, cancellationToken).ConfigureAwait(false);
+            await NeedBitsAsync(e, cancellationToken, lookahead: true).ConfigureAwait(false);
 
             tabOffset = (int)(~bitBuffer & mask_bits[e]);
             huftPointer = huftPointer.ChildNodes[tabOffset];
@@ -255,8 +287,18 @@ public partial class ExplodeStream
         int offset,
         int count,
         CancellationToken cancellationToken
+    ) =>
+        await ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken)
+            .ConfigureAwait(false);
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        var count = buffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
         {
@@ -296,7 +338,7 @@ public partial class ExplodeStream
                         DumpBits(8);
                     }
 
-                    buffer[offset + (countIndex++)] = nextByte;
+                    buffer.Span[countIndex++] = nextByte;
                     windowsBuffer[windowIndex++] = nextByte;
                     outBytesCount++;
 
@@ -344,15 +386,15 @@ public partial class ExplodeStream
 
                 huftPointer = lengthResult.huftPointer;
                 extraBitLength = lengthResult.e;
-                length = huftPointer.Value;
-
+                int matchLength = huftPointer.Value;
                 if (extraBitLength != 0)
                 {
                     await NeedBitsAsync(8, cancellationToken).ConfigureAwait(false);
-                    length += (int)(bitBuffer & 0xff);
+                    matchLength += (int)(bitBuffer & 0xff);
                     DumpBits(8);
                 }
 
+                length = matchLength;
                 if (length > (unCompressedSize - outBytesCount))
                 {
                     length = (int)(unCompressedSize - outBytesCount);
@@ -364,7 +406,7 @@ public partial class ExplodeStream
             while (length != 0 && countIndex < count)
             {
                 byte nextByte = windowsBuffer[distance++];
-                buffer[offset + (countIndex++)] = nextByte;
+                buffer.Span[countIndex++] = nextByte;
                 windowsBuffer[windowIndex++] = nextByte;
                 outBytesCount++;
 
@@ -397,11 +439,7 @@ public partial class ExplodeStream
             return 0;
         }
 
-        byte[] arrayBuffer = new byte[buffer.Length];
-        int result = await ReadAsync(arrayBuffer, 0, arrayBuffer.Length, cancellationToken)
-            .ConfigureAwait(false);
-        arrayBuffer.AsMemory(0, result).CopyTo(buffer);
-        return result;
+        return await ReadCoreAsync(buffer, cancellationToken).ConfigureAwait(false);
     }
 #endif
 }

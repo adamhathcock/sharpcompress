@@ -24,14 +24,6 @@ public enum EncodingType
 /// </summary>
 public static class ArchiveEncodingExtensions
 {
-#if !NETFRAMEWORK
-    /// <summary>
-    /// Registers the code pages encoding provider.
-    /// </summary>
-    static ArchiveEncodingExtensions() =>
-        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-#endif
-
     extension(IArchiveEncoding encoding)
     {
         /// <summary>
@@ -82,6 +74,12 @@ public static class ArchiveEncodingExtensions
             int start,
             int length,
             EncodingType type = EncodingType.Default
-        ) => encoding.GetDecoder()(bytes, start, length, type);
+        )
+        {
+            var customDecoder = encoding.CustomDecoder;
+            return customDecoder is not null
+                ? customDecoder(bytes, start, length, type)
+                : encoding.GetEncoding(type == EncodingType.UTF8).GetString(bytes, start, length);
+        }
     }
 }

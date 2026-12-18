@@ -15,7 +15,7 @@ public class ZipArchiveDirectoryTests : TestBase
     {
         using var archive = ZipArchive.CreateArchive();
 
-        archive.AddDirectoryEntry("test-dir", DateTime.Now);
+        archive.AddDirectoryEntry("test-dir", TestTime.Local);
 
         var entries = archive.Entries.ToList();
         Assert.Single(entries);
@@ -28,9 +28,9 @@ public class ZipArchiveDirectoryTests : TestBase
     {
         using var archive = ZipArchive.CreateArchive();
 
-        archive.AddDirectoryEntry("dir1", DateTime.Now);
-        archive.AddDirectoryEntry("dir2", DateTime.Now);
-        archive.AddDirectoryEntry("dir1/subdir", DateTime.Now);
+        archive.AddDirectoryEntry("dir1", TestTime.Local);
+        archive.AddDirectoryEntry("dir2", TestTime.Local);
+        archive.AddDirectoryEntry("dir1/subdir", TestTime.Local);
 
         var entries = archive.Entries.OrderBy(e => e.Key).ToList();
         Assert.Equal(3, entries.Count);
@@ -42,14 +42,20 @@ public class ZipArchiveDirectoryTests : TestBase
     {
         using var archive = ZipArchive.CreateArchive();
 
-        archive.AddDirectoryEntry("dir1", DateTime.Now);
+        archive.AddDirectoryEntry("dir1", TestTime.Local);
 
         using var contentStream = new MemoryStream(
             System.Text.Encoding.UTF8.GetBytes("test content")
         );
-        archive.AddEntry("dir1/file.txt", contentStream, false, contentStream.Length, DateTime.Now);
+        archive.AddEntry(
+            "dir1/file.txt",
+            contentStream,
+            false,
+            contentStream.Length,
+            TestTime.Local
+        );
 
-        archive.AddDirectoryEntry("dir2", DateTime.Now);
+        archive.AddDirectoryEntry("dir2", TestTime.Local);
 
         var entries = archive.Entries.OrderBy(e => e.Key).ToList();
         Assert.Equal(3, entries.Count);
@@ -65,8 +71,8 @@ public class ZipArchiveDirectoryTests : TestBase
 
         using (var archive = ZipArchive.CreateArchive())
         {
-            archive.AddDirectoryEntry("dir1", DateTime.Now);
-            archive.AddDirectoryEntry("dir2", DateTime.Now);
+            archive.AddDirectoryEntry("dir1", TestTime.Local);
+            archive.AddDirectoryEntry("dir2", TestTime.Local);
 
             using var contentStream = new MemoryStream(
                 System.Text.Encoding.UTF8.GetBytes("test content")
@@ -76,7 +82,7 @@ public class ZipArchiveDirectoryTests : TestBase
                 contentStream,
                 false,
                 contentStream.Length,
-                DateTime.Now
+                TestTime.Local
             );
 
             using (var fileStream = File.Create(scratchPath))
@@ -106,8 +112,10 @@ public class ZipArchiveDirectoryTests : TestBase
     {
         using var archive = ZipArchive.CreateArchive();
 
-        archive.AddDirectoryEntry("test-dir", DateTime.Now);
+        archive.AddDirectoryEntry("test-dir", TestTime.Local);
 
-        Assert.Throws<ArchiveException>(() => archive.AddDirectoryEntry("test-dir", DateTime.Now));
+        Assert.Throws<ArchiveException>(() =>
+            archive.AddDirectoryEntry("test-dir", TestTime.Local)
+        );
     }
 }

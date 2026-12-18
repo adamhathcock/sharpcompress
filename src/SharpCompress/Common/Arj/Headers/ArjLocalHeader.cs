@@ -39,8 +39,8 @@ public partial class ArjLocalHeader : ArjHeader
     public ArjLocalHeader(ArchiveEncoding archiveEncoding)
         : base(ArjHeaderType.LocalHeader)
     {
-        ArchiveEncoding =
-            archiveEncoding ?? throw new ArgumentNullException(nameof(archiveEncoding));
+        ArchiveEncoding = archiveEncoding
+            ?? throw new ArgumentNullException(nameof(archiveEncoding));
     }
 
     public override ArjHeader? Read(Stream reader)
@@ -90,18 +90,18 @@ public partial class ArjLocalHeader : ArjHeader
         byte headerSize = headerBytes[offset++];
         ArchiverVersionNumber = headerBytes[offset++];
         MinVersionToExtract = headerBytes[offset++];
-        HostOS hostOS = (HostOS)headerBytes[offset++];
+        var host = headerBytes[offset++];
+        HostOS = host <= 11 ? (HostOS)host : HostOS.Unknown;
         Flags = headerBytes[offset++];
         CompressionMethod = CompressionMethodFromByte(headerBytes[offset++]);
         FileType = FileTypeFromByte(headerBytes[offset++]);
 
         offset++; // Skip 1 byte
 
-        var rawTimestamp = ReadInt32();
-        DateTimeModified = rawTimestamp != 0 ? new DosDateTime(rawTimestamp) : new DosDateTime(0);
+        DateTimeModified = new DosDateTime(ReadInt32(), HostOS);
 
-        CompressedSize = ReadInt32();
-        OriginalSize = ReadInt32();
+        CompressedSize = (uint)ReadInt32();
+        OriginalSize = (uint)ReadInt32();
         OriginalCrc32 = ReadInt32();
         FileSpecPosition = ReadInt16();
         FileAccessMode = ReadInt16();
@@ -111,6 +111,7 @@ public partial class ArjLocalHeader : ArjHeader
 
         ExtendedFilePosition = 0;
         OriginalSizeEvenForVolumes = 0;
+        DateTimeAccessed = DateTimeCreated = null;
 
         if (headerSize > StdHdrSize)
         {
@@ -118,11 +119,11 @@ public partial class ArjLocalHeader : ArjHeader
 
             if (headerSize >= R9HdrSize)
             {
+                var rawTimestamp = ReadInt32();
+                DateTimeAccessed = rawTimestamp != 0 ? new DosDateTime(rawTimestamp, HostOS) : null;
                 rawTimestamp = ReadInt32();
-                DateTimeAccessed = rawTimestamp != 0 ? new DosDateTime(rawTimestamp) : null;
-                rawTimestamp = ReadInt32();
-                DateTimeCreated = rawTimestamp != 0 ? new DosDateTime(rawTimestamp) : null;
-                OriginalSizeEvenForVolumes = ReadInt32();
+                DateTimeCreated = rawTimestamp != 0 ? new DosDateTime(rawTimestamp, HostOS) : null;
+                OriginalSizeEvenForVolumes = (uint)ReadInt32();
             }
         }
 

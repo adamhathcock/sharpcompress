@@ -46,6 +46,13 @@ Default behavior in factory APIs:
 
 If using Compression Stream classes directly and you don't want the wrapped stream to be closed.  Use the `NonDisposingStream` as a wrapper to prevent the stream being disposed.  The change in 0.21 simplified a lot even though the usage is a bit more convoluted.
 
+## Entry timestamps
+
+Read entry times as nullable local `DateTime` values. When writing a known
+instant, pass a UTC `DateTime` such as `fileInfo.LastWriteTimeUtc`. Writers
+interpret `DateTimeKind.Unspecified` as local wall time. See the
+[timestamp grid](TIMESTAMPS.md) for format limits and defaults.
+
 ## Samples
 
 Also, look over the tests for more thorough [examples](https://github.com/adamhathcock/sharpcompress/tree/master/tests/SharpCompress.Test)
@@ -245,16 +252,18 @@ using (var archive = ArchiveFactory.OpenArchive("archive.zip"))
 }
 ```
 
-### Use ArchiveInformation to choose the right API
+### Detect the format and choose the right API
 
 ```C#
+using SharpCompress.Detection;
+
 var archivePath = "archive.arc";
-var info = ArchiveFactory.GetArchiveInformation(archivePath);
-if (info is null)
+var detection = ArchiveDetector.DetectArchive(archivePath);
+if (detection is null)
 {
     Console.WriteLine("Not a supported archive");
 }
-else if (info.SupportsRandomAccess)
+else if (detection.SupportedApis.HasFlag(ArchiveAccessMode.Archive))
 {
     using var archive = ArchiveFactory.OpenArchive(archivePath);
     archive.WriteToDirectory(@"D:\output");
@@ -266,7 +275,34 @@ else
 }
 ```
 
-`SupportsRandomAccess` is `false` for reader-only formats such as Ace, Arc, Arj, and standalone LZW. Use the Reader API for those formats.
+`DetectArchive` does not enumerate entries. It reports both Archive and Reader API availability; reader-only formats include Ace, Arc, Arj, standalone LZW, and compressed TAR wrappers.
+
+### Inspect archive metadata
+
+```C#
+using SharpCompress.Detection;
+
+var information = ArchiveInspector.InspectArchive(archivePath);
+if (information is not null)
+{
+    Console.WriteLine($"Entries: {information.EntryCount}");
+    Console.WriteLine($"Compressed bytes: {information.CompressedPayloadSize}");
+    Console.WriteLine($"Solid streams: {information.SolidStreamCount}");
+}
+```
+
+`InspectArchive` parses archive metadata, which can require a complete sequential scan for TAR and compressed TAR files. It returns partial information for encrypted headers without a password or missing archive parts; inspect `Status` and `Limitations` before using nullable metadata values.
+
+Detection and inspection entry points and result types are in the `SharpCompress.Detection` namespace.
+
+The stream overload preserves the caller's current position and leaves the supplied stream open.
+
+For TAR entry metadata, `TarEntry.Mode`, `UserId`, and `GroupId` are nullable:
+`null` means unspecified, not zero. Use `entry.UserId is long userId` to handle a
+known ID, or `entry.UserId ?? 0` if the application deliberately wants a fallback.
+The former `UserID` property is now named `UserId`. Newly added entries keep null
+metadata in memory; saving supplies mode `0777` and owner/group `0/0` only in the
+output headers.
 
 ### Open multi-volume archives
 
@@ -326,6 +362,51 @@ writer.Write("entry.txt", source, new ZipWriterEntryOptions
     ModificationDateTime = DateTime.UtcNow,
     EnableZip64 = true,
 });
+```
+
+### Write a password-protected ZIP
+
+Set `Password` to encrypt each file with WinZip AES-256. File names, directory
+entries and comments remain visible. Use the same password in `ReaderOptions`
+when extracting.
+
+```C#
+using Stream output = File.Create("protected.zip");
+using var writer = WriterFactory.OpenWriter(
+    output,
+    ArchiveType.Zip,
+    new ZipWriterOptions(CompressionType.Deflate) { Password = password });
+
+using Stream source = File.OpenRead("report.csv");
+writer.Write("report.csv", source, DateTime.Now);
+```
+
+The same options work with `OpenAsyncWriter` and `ZipArchive.SaveTo`. To select
+AES-128, set `EncryptionType = ZipEncryptionType.Aes128` from `SharpCompress.Common.Zip`.
+Use `ZipEncryptionType.PkwareTraditional` only for compatibility with tools that
+cannot read AES; it offers weak protection.
+
+### Write ZIP64 to a non-seekable stream
+
+Pass `ZipWriterOptions` directly to the general writer factory. Enable ZIP64 before
+writing entries whose compressed or uncompressed sizes may reach 4 GiB; it cannot
+be enabled retroactively after a non-seekable entry's header has been written.
+The same options work with seekable output and synchronous `OpenWriter`.
+
+```C#
+// outputStream can be a caller-owned network stream or pipe.
+await using var writer = await WriterFactory.OpenAsyncWriter(
+    outputStream,
+    ArchiveType.Zip,
+    new ZipWriterOptions(CompressionType.Deflate)
+    {
+        UseZip64 = true,
+        LeaveStreamOpen = true,
+    },
+    cancellationToken);
+
+using Stream source = File.OpenRead("large-file.bin");
+await writer.WriteAsync("large-file.bin", source, DateTime.UtcNow, cancellationToken);
 ```
 
 ### Write a 7z archive

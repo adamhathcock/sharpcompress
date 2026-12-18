@@ -203,7 +203,7 @@ public class OptionsUsabilityTests : TestBase
             new ZipWriterOptions(CompressionType.None) { BufferSize = 17 }
         );
 
-        writer.Write("buffer-size.txt", source, DateTime.Now);
+        writer.Write("buffer-size.txt", source, TestTime.Local);
 
         Assert.Equal(17, source.CopyBufferSize);
     }
@@ -215,9 +215,39 @@ public class OptionsUsabilityTests : TestBase
         using var destination = new MemoryStream();
         using var writer = new GZipWriter(destination, new GZipWriterOptions { BufferSize = 19 });
 
-        writer.Write("buffer-size.txt", source, DateTime.Now);
+        writer.Write("buffer-size.txt", source, TestTime.Local);
 
         Assert.Equal(19, source.CopyBufferSize);
+    }
+
+    [Fact]
+    public async Task GZipWriter_Uses_WriterOptions_BufferSize_Async()
+    {
+        await using var source = new TrackingReadStream(new byte[100]);
+        await using var destination = new MemoryStream();
+        await using var writer = new GZipWriter(
+            destination,
+            new GZipWriterOptions { BufferSize = 23 }
+        );
+
+        await writer.WriteAsync("buffer-size.txt", source, TestTime.Local);
+
+        Assert.Equal(23, source.CopyBufferSize);
+    }
+
+    [Fact]
+    public async Task ZipWriter_Uses_WriterOptions_BufferSize_Async()
+    {
+        await using var source = new TrackingReadStream(new byte[100]);
+        await using var destination = new MemoryStream();
+        await using var writer = new ZipWriter(
+            destination,
+            new ZipWriterOptions(CompressionType.None) { BufferSize = 29 }
+        );
+
+        await writer.WriteAsync("buffer-size.txt", source, TestTime.Local);
+
+        Assert.Equal(29, source.CopyBufferSize);
     }
 
     [Fact]
@@ -231,7 +261,7 @@ public class OptionsUsabilityTests : TestBase
         );
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            writer.Write("buffer-size.txt", source, DateTime.Now)
+            writer.Write("buffer-size.txt", source, TestTime.Local)
         );
     }
 
@@ -414,12 +444,12 @@ public class OptionsUsabilityTests : TestBase
         var options = ReaderOptions.ForSelfExtractingArchive("password");
         Assert.True(options.LookForHeader);
         Assert.Equal("password", options.Password);
-        Assert.Equal(1_048_576, options.RewindableBufferSize);
+        Assert.Equal(4 * 1024 * 1024 + 8, options.RewindableBufferSize);
 
         var noPassword = ReaderOptions.ForSelfExtractingArchive();
         Assert.True(noPassword.LookForHeader);
         Assert.Null(noPassword.Password);
-        Assert.Equal(1_048_576, noPassword.RewindableBufferSize);
+        Assert.Equal(4 * 1024 * 1024 + 8, noPassword.RewindableBufferSize);
     }
 
     private sealed class TestArchiveEntry(Stream source) : IArchiveEntry
@@ -510,10 +540,8 @@ public class OptionsUsabilityTests : TestBase
         public EntryStream OpenEntryStream()
         {
             Source.Position = 0;
-            return new TrackingEntryStream(
-                this,
-                Source,
-                bufferSize => EntryStreamCopyBufferSize = bufferSize
+            return new TrackingEntryStream(this, Source, bufferSize =>
+                EntryStreamCopyBufferSize = bufferSize
             );
         }
 

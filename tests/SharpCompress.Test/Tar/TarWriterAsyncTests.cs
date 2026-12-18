@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -13,16 +14,35 @@ namespace SharpCompress.Test.Tar;
 
 public class TarWriterAsyncTests : WriterTests
 {
-    static TarWriterAsyncTests()
-    {
-#if !NETFRAMEWORK
-        //fix issue where these tests could not be ran in isolation
-        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-#endif
-    }
-
     public TarWriterAsyncTests()
         : base(ArchiveType.Tar) => UseExtensionInsteadOfNameToVerify = true;
+
+    [Theory]
+    [InlineData(TarHeaderWriteFormat.USTAR)]
+    [InlineData(TarHeaderWriteFormat.GNU_TAR_LONG_LINK)]
+    public async Task Tar_Reused_Header_And_Padding_Do_Not_Leak_Previous_Bytes(
+        TarHeaderWriteFormat format
+    )
+    {
+        using var output = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None)
+        {
+            HeaderFormat = format,
+            LeaveStreamOpen = true,
+        };
+        await using (var writer = new TarWriter(output, options))
+        {
+            writer.WriteDirectory("a-much-longer-directory", null);
+            using var payload = new MemoryStream(new byte[] { 0xFF });
+            await writer.WriteAsync("x", payload, null);
+        }
+
+        var bytes = output.ToArray();
+        Assert.Equal((byte)'x', bytes[512]);
+        Assert.All(bytes.Skip(513).Take(99), padding => Assert.Equal(0, padding));
+        Assert.Equal(0xFF, bytes[1024]);
+        Assert.All(bytes.Skip(1025), padding => Assert.Equal(0, padding));
+    }
 
     [Fact]
     public async ValueTask Tar_Writer_Async() =>
@@ -130,6 +150,71 @@ public class TarWriterAsyncTests : WriterTests
         await Assert.ThrowsAsync<InvalidFormatException>(async () =>
             await writer.WriteAsync(longName, content, null)
         );
+    }
+
+    [Theory]
+    [InlineData('/')]
+    [InlineData('\\')]
+    public async ValueTask Tar_Ustar_HeaderFormat_WritesLongPathUsingPrefix_Async(char separator)
+    {
+        // 186 bytes: too long for the 100 byte name field, but splittable into prefix + name
+        var longName =
+            new string('a', 60)
+            + separator
+            + new string('b', 60)
+            + separator
+            + new string('c', 60)
+            + ".txt";
+
+        using var stream = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true, TarHeaderWriteFormat.USTAR);
+        await using (var writer = new TarWriter(new AsyncOnlyStream(stream), options))
+        using (var content = new MemoryStream(Encoding.UTF8.GetBytes("hello")))
+        {
+            await writer.WriteAsync(longName, content, null);
+        }
+
+        stream.Position = 0;
+        using var archive = TarArchive.OpenArchive(stream);
+        Assert.Single(archive.Entries);
+        Assert.Equal(longName.Replace('\\', '/'), archive.Entries.Single().Key);
+    }
+
+    [Theory]
+    [InlineData(155, 10)]
+    [InlineData(50, 100)]
+    [InlineData(155, 100)]
+    public async ValueTask Tar_Ustar_HeaderFormat_FillsPrefixAndNameFields_Async(
+        int prefixLength,
+        int nameLength
+    )
+    {
+        // POSIX lets the 155 byte prefix and the 100 byte name use every byte
+        // without a terminating NUL.
+        var longName = new string('a', prefixLength) + "/" + new string('b', nameLength);
+
+        using var stream = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true, TarHeaderWriteFormat.USTAR);
+        await using (var writer = new TarWriter(new AsyncOnlyStream(stream), options))
+        using (var content = new MemoryStream(Encoding.UTF8.GetBytes("hello")))
+        {
+            await writer.WriteAsync(longName, content, null);
+        }
+
+        var header = stream.ToArray();
+        Assert.Equal(
+            new string('b', nameLength),
+            Encoding.ASCII.GetString(header, 0, 100).TrimEnd('\0')
+        );
+        Assert.Equal(
+            new string('a', prefixLength),
+            Encoding.ASCII.GetString(header, 345, 155).TrimEnd('\0')
+        );
+
+        stream.Position = 0;
+        using var archive = TarArchive.OpenArchive(stream);
+        Assert.Single(archive.Entries);
+        Assert.Equal(longName, archive.Entries.Single().Key);
     }
 
     [Fact]

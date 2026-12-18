@@ -72,7 +72,11 @@ public partial class DecompressionStream
             if (
                 (
                     bytesRead = await innerStream
+#if !LEGACY_DOTNET || NETSTANDARD2_1
+                        .ReadAsync(inputBuffer.AsMemory(0, inputBufferSize), cancellationToken)
+#else
                         .ReadAsync(inputBuffer, 0, inputBufferSize, cancellationToken)
+#endif
                         .ConfigureAwait(false)
                 ) == 0
             )

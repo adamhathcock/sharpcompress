@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -59,8 +60,10 @@ public class ArcEntryHeader
         int offset = 15;
         CompressedSize = BitConverter.ToUInt32(headerBytes, offset);
         offset += 4;
-        uint rawDateTime = BitConverter.ToUInt32(headerBytes, offset);
-        DateTime = ConvertToDateTime(rawDateTime);
+        // ARC stores the DOS date word first, followed by the DOS time word.
+        var date = BinaryPrimitives.ReadUInt16LittleEndian(headerBytes.AsSpan(offset));
+        var time = BinaryPrimitives.ReadUInt16LittleEndian(headerBytes.AsSpan(offset + 2));
+        DateTime = Utility.DosDateToDateTime(date, time, useFallback: false);
         offset += 4;
         Crc16 = BitConverter.ToUInt16(headerBytes, offset);
         offset += 2;
@@ -83,9 +86,7 @@ public class ArcEntryHeader
         };
     }
 
-    public static DateTime ConvertToDateTime(long rawDateTime)
-    {
-        // Convert Unix timestamp to DateTime (UTC)
-        return DateTimeOffset.FromUnixTimeSeconds(rawDateTime).UtcDateTime;
-    }
+    /// <summary>Convert Unix seconds to UTC. ARC headers use DOS date and time words instead.</summary>
+    public static DateTime ConvertToDateTime(long rawDateTime) =>
+        DateTimeOffset.FromUnixTimeSeconds(rawDateTime).UtcDateTime;
 }

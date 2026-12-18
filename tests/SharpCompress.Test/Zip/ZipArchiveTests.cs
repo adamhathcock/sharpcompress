@@ -669,8 +669,7 @@ public class ZipArchiveTests : ArchiveTests
         VerifyMixedZstandardArchive(archive);
     }
 
-    [Fact(Explicit = true)]
-    [Trait("zip64", "generated")]
+    [Fact]
     public void Zip_Zip64_GeneratedArchive_StreamIsBoundedToEntryLength()
     {
         var zipPath = Path.Combine(SCRATCH2_FILES_PATH, "generated.zip64.large.zip");
@@ -1113,9 +1112,8 @@ public class ZipArchiveTests : ArchiveTests
             [".signature", "encrypted-zstd-entry.bin", "plain-zstd-entry.bin", "tables.db"],
             entries.Select(x => x.Key.NotNull()).OrderBy(x => x).ToArray()
         );
-        Assert.All(
-            entries,
-            entry => Assert.Equal(CompressionType.ZStandard, entry.CompressionType)
+        Assert.All(entries, entry =>
+            Assert.Equal(CompressionType.ZStandard, entry.CompressionType)
         );
 
         var expectedSizes = new long[] { 160, 64 * 1024, 64 * 1024, 192 * 1024 };

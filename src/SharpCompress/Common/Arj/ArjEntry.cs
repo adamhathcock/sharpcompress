@@ -48,11 +48,11 @@ public class ArjEntry : Entry
 
     public override long Size => _filePart?.Header.OriginalSize ?? 0;
 
-    public override DateTime? LastModifiedTime => _filePart.Header.DateTimeModified.DateTime;
+    public override DateTime? LastModifiedTime => _filePart.Header.DateTimeModified.EntryTime;
 
-    public override DateTime? CreatedTime => _filePart.Header.DateTimeCreated?.DateTime;
+    public override DateTime? CreatedTime => _filePart.Header.DateTimeCreated?.EntryTime;
 
-    public override DateTime? LastAccessedTime => _filePart.Header.DateTimeAccessed?.DateTime;
+    public override DateTime? LastAccessedTime => _filePart.Header.DateTimeAccessed?.EntryTime;
 
     public override DateTime? ArchivedTime => null;
 

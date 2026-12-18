@@ -1175,7 +1175,8 @@ internal sealed partial class DeflateManager
         //     zero code length.
         internal static void gen_codes(short[] tree, int max_code, short[] bl_count)
         {
-            var next_code = new short[InternalConstants.MAX_BITS + 1]; // next code value for each bit length
+            // The loop initializes lengths 1..MAX_BITS; zero-length codes are skipped.
+            Span<short> next_code = stackalloc short[InternalConstants.MAX_BITS + 1];
             short code = 0; // running code value
             int bits; // bit index
             int n; // code index

@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.Common.Tar;
 using SharpCompress.Common.Tar.Headers;
 using SharpCompress.IO;
 using SharpCompress.Providers;
@@ -25,7 +26,10 @@ public partial class TarWriter
 
         if (_finalizeArchiveOnClose)
         {
-            await OutputStream.NotNull().WriteAsync(new byte[1024], 0, 1024).ConfigureAwait(false);
+            await OutputStream
+                .NotNull()
+                .WriteAsync(TarHeader.ZeroPadding, 0, TarHeader.ZeroPadding.Length)
+                .ConfigureAwait(false);
         }
         if (OutputStream is IFinishable finishable)
         {
@@ -46,9 +50,16 @@ public partial class TarWriter
     /// <summary>
     /// Asynchronously writes a directory entry to the TAR archive.
     /// </summary>
-    public override async ValueTask WriteDirectoryAsync(
+    public override ValueTask WriteDirectoryAsync(
         string directoryName,
         DateTime? modificationTime,
+        CancellationToken cancellationToken = default
+    ) => WriteDirectoryAsync(directoryName, modificationTime, null, cancellationToken);
+
+    internal async ValueTask WriteDirectoryAsync(
+        string directoryName,
+        DateTime? modificationTime,
+        TarEntryMetadata? metadata,
         CancellationToken cancellationToken = default
     )
     {
@@ -63,7 +74,10 @@ public partial class TarWriter
         header.Name = normalizedName;
         header.Size = 0;
         header.EntryType = EntryType.Directory;
-        await header.WriteAsync(OutputStream.NotNull(), cancellationToken).ConfigureAwait(false);
+        header.Metadata = metadata;
+        await header
+            .WriteAsync(OutputStream.NotNull(), HeaderBuffer, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -81,11 +95,20 @@ public partial class TarWriter
     /// <summary>
     /// Asynchronously writes a file entry with optional size specification.
     /// </summary>
-    public async ValueTask WriteAsync(
+    public ValueTask WriteAsync(
         string filename,
         Stream source,
         DateTime? modificationTime,
         long? size,
+        CancellationToken cancellationToken = default
+    ) => WriteAsync(filename, source, modificationTime, size, null, cancellationToken);
+
+    internal async ValueTask WriteAsync(
+        string filename,
+        Stream source,
+        DateTime? modificationTime,
+        long? size,
+        TarEntryMetadata? metadata,
         CancellationToken cancellationToken = default
     )
     {
@@ -101,7 +124,10 @@ public partial class TarWriter
         header.LastModifiedTime = modificationTime ?? TarHeader.EPOCH;
         header.Name = NormalizeFilename(filename);
         header.Size = realSize;
-        await header.WriteAsync(OutputStream.NotNull(), cancellationToken).ConfigureAwait(false);
+        header.Metadata = metadata;
+        await header
+            .WriteAsync(OutputStream.NotNull(), HeaderBuffer, cancellationToken)
+            .ConfigureAwait(false);
         var progressStream = WrapWithProgress(source, filename);
         var written = await progressStream
             .TransferToAsync(
@@ -121,7 +147,7 @@ public partial class TarWriter
         {
             await OutputStream
                 .NotNull()
-                .WriteAsync(new byte[zeros], 0, zeros, cancellationToken)
+                .WriteAsync(TarHeader.ZeroPadding, 0, zeros, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
