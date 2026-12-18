@@ -1,6 +1,8 @@
 #region Using
 
+using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -23,7 +25,9 @@ internal class Coder
     private uint _low;
     private uint _code;
     private uint _range;
-    private readonly byte[] _input = new byte[1];
+
+    // The range coder consumes each async operation before reusing its scratch.
+    private byte[]? _scratch;
 
     public uint _lowCount;
     public uint _highCount;
@@ -48,6 +52,7 @@ internal class Coder
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask RangeEncoderNormalizeAsync(
         Stream stream,
         CancellationToken cancellationToken = default
@@ -58,9 +63,9 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            await stream
-                .WriteAsync(new[] { (byte)(_low >> 24) }, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
+            var buffer = _scratch ??= new byte[4];
+            buffer[0] = (byte)(_low >> 24);
+            await stream.WriteAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
             _range <<= 8;
             _low <<= 8;
         }
@@ -92,7 +97,7 @@ internal class Coder
         CancellationToken cancellationToken = default
     )
     {
-        var buffer = new byte[4];
+        var buffer = _scratch ??= new byte[4];
         for (var index = 0; index < buffer.Length; index++)
         {
             buffer[index] = (byte)(_low >> 24);
@@ -108,18 +113,6 @@ internal class Coder
         return value < 0
             ? throw new InvalidFormatException("Truncated PPMd range code")
             : (byte)value;
-    }
-
-    private async ValueTask<byte> ReadCodeByteAsync(
-        Stream stream,
-        CancellationToken cancellationToken
-    )
-    {
-        if (await stream.ReadAsync(_input, 0, 1, cancellationToken).ConfigureAwait(false) == 0)
-        {
-            throw new InvalidFormatException("Truncated PPMd range code");
-        }
-        return _input[0];
     }
 
     public void RangeDecoderInitialize(Stream stream)
@@ -142,11 +135,15 @@ internal class Coder
         _code = 0;
         _range = uint.MaxValue;
 
+        var buffer = _scratch ??= new byte[4];
+        if (!await stream.ReadFullyAsync(buffer, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidFormatException("Truncated PPMd range code");
+        }
+
         for (uint index = 0; index < 4; index++)
         {
-            _code =
-                (_code << 8)
-                | await ReadCodeByteAsync(stream, cancellationToken).ConfigureAwait(false);
+            _code = (_code << 8) | buffer[index];
         }
     }
 
@@ -163,6 +160,7 @@ internal class Coder
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask RangeDecoderNormalizeAsync(
         Stream stream,
         CancellationToken cancellationToken = default
@@ -173,9 +171,21 @@ internal class Coder
             || _range < RANGE_BOTTOM && ((_range = (uint)-_low & (RANGE_BOTTOM - 1)) != 0 || true)
         )
         {
-            _code =
-                (_code << 8)
-                | await ReadCodeByteAsync(stream, cancellationToken).ConfigureAwait(false);
+            var buffer = _scratch ??= new byte[4];
+#if NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER
+            var read = await stream
+                .ReadAsync(buffer.AsMemory(0, 1), cancellationToken)
+                .ConfigureAwait(false);
+#else
+            var read = await stream
+                .ReadAsync(buffer, 0, 1, cancellationToken)
+                .ConfigureAwait(false);
+#endif
+            if (read == 0)
+            {
+                throw new InvalidFormatException("Truncated PPMd range code");
+            }
+            _code = (_code << 8) | buffer[0];
             _range <<= 8;
             _low <<= 8;
         }

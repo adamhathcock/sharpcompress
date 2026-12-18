@@ -360,10 +360,30 @@ public class DictionarySizeLimitTests : TestBase
     }
 
     [Fact]
-    public void Ppmd_Properties_Reject_Large_Models_Before_Eager_Allocation()
+    public void Ppmd_Properties_Reject_Large_Models_Immediately()
     {
         Assert.Throws<InvalidFormatException>(() => new PpmdProperties(new byte[] { 0xf5, 0x0f }));
         Assert.Throws<InvalidFormatException>(() => new PpmdProperties(256 << 20, 6));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ppmd_Rechecks_Limit_When_Opening_Model(bool compress)
+    {
+        using var limits = new DictionarySizeLimitScope();
+        var properties = new PpmdProperties(2 << 20, 6);
+        DictionarySizeLimits.Ppmd = 1 << 20;
+        using var stream = new MemoryStream(new byte[4]);
+        Assert.Throws<InvalidFormatException>(() =>
+            PpmdStream.Create(properties, stream, compress)
+        );
+        stream.Position = 0;
+        await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+            await PpmdStream.CreateAsync(properties, stream, compress, CancellationToken.None)
+        );
+        Assert.True(stream.CanRead);
+        Assert.Equal(new byte[4], stream.ToArray());
     }
 
     [Fact]

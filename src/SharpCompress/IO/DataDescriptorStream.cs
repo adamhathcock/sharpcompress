@@ -12,7 +12,7 @@ public class DataDescriptorStream : Stream, IStreamStack
     private long _start;
     private bool _isDisposed;
     private bool _done;
-    private readonly byte[] _descriptor = new byte[_dataDescriptorSize];
+    private byte[]? _descriptor;
 
     private static byte[] _dataDescriptorMarker = new byte[] { 0x50, 0x4b, 0x07, 0x08 };
     private const int _dataDescriptorSize = 24;
@@ -96,7 +96,8 @@ public class DataDescriptorStream : Stream, IStreamStack
     {
         var current = _stream.Position;
         _stream.Position = position;
-        var descriptor = _descriptor;
+        // Most descriptors fit in the caller's buffer. Only split markers need scratch.
+        var descriptor = _descriptor ??= new byte[_dataDescriptorSize];
         var length = 0;
         int read;
         while (

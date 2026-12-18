@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -52,6 +53,11 @@ internal partial class Model
     private PpmContext _minimumContext;
     private byte _numberStatistics;
     private readonly PpmState[] _decodeStates = new PpmState[256];
+
+    // ReduceOrder can enter CreateSuccessors. Each stack reads only slots pushed
+    // by the current call, and all states point into this model's own arena.
+    private readonly PpmState[] _successorStates = new PpmState[MAXIMUM_ORDER];
+    private readonly PpmState[] _orderStates = new PpmState[MAXIMUM_ORDER];
 
     private static readonly ushort[] INITIAL_BINARY_ESCAPES =
     {
@@ -162,7 +168,7 @@ internal partial class Model
 
     internal Coder EncodeStart(PpmdProperties properties)
     {
-        _allocator = properties._allocator;
+        _allocator = properties.GetEncoderAllocator();
         _coder = new Coder();
         _coder.RangeEncoderInitialize();
         StartModel(properties.ModelOrder, properties.RestorationMethod);
@@ -229,6 +235,7 @@ internal partial class Model
         _coder.RangeEncoderFlush(target);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask EncodeBlockAsync(
         Stream target,
         Stream source,
@@ -319,17 +326,10 @@ internal partial class Model
 
     internal Coder DecodeStart(Stream source, PpmdProperties properties)
     {
-        _allocator = properties._allocator;
+        var size = properties.AllocatorSize;
         _coder = new Coder();
         _coder.RangeDecoderInitialize(source);
-        StartModel(properties.ModelOrder, properties.RestorationMethod);
-        _minimumContext = _maximumContext;
-        if (_minimumContext == PpmContext.ZERO)
-        {
-            throw new InvalidFormatException("PPMd: model context not initialized");
-        }
-        _numberStatistics = _minimumContext.NumberStatistics;
-        return _coder;
+        return StartDecoder(properties, size);
     }
 
     internal async ValueTask<Coder> DecodeStartAsync(
@@ -338,9 +338,17 @@ internal partial class Model
         CancellationToken cancellationToken = default
     )
     {
-        _allocator = properties._allocator;
+        var size = properties.AllocatorSize;
         _coder = new Coder();
         await _coder.RangeDecoderInitializeAsync(source, cancellationToken).ConfigureAwait(false);
+        return StartDecoder(properties, size);
+    }
+
+    private Coder StartDecoder(PpmdProperties properties, int size)
+    {
+        // Acquire the dictionary only after the range header has been read.
+        _allocator = new Allocator();
+        _allocator.Start(size);
         StartModel(properties.ModelOrder, properties.RestorationMethod);
         _minimumContext = _maximumContext;
         if (_minimumContext == PpmContext.ZERO)
@@ -414,11 +422,10 @@ internal partial class Model
         return total;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     internal async ValueTask<int> DecodeBlockAsync(
         Stream source,
-        byte[] buffer,
-        int offset,
-        int count,
+        Memory<byte> buffer,
         CancellationToken cancellationToken = default
     )
     {
@@ -428,7 +435,7 @@ internal partial class Model
         }
 
         var total = 0;
-        while (total < count)
+        while (total < buffer.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -461,9 +468,7 @@ internal partial class Model
                 _coder.RangeRemoveSubrange();
             }
 
-            buffer[offset] = _foundState.Symbol;
-            offset++;
-            total++;
+            buffer.Span[total++] = _foundState.Symbol;
 
             if (_orderFall == 0 && (Pointer)_foundState.Successor >= _allocator._baseUnit)
             {
@@ -762,7 +767,7 @@ internal partial class Model
     private PpmContext CreateSuccessors(bool skip, PpmState state, PpmContext context)
     {
         var upBranch = _foundState.Successor;
-        var states = new PpmState[MAXIMUM_ORDER];
+        var states = _successorStates;
         uint stateIndex = 0;
         var symbol = _foundState.Symbol;
 
@@ -885,7 +890,7 @@ internal partial class Model
     private PpmContext ReduceOrder(PpmState state, PpmContext context)
     {
         PpmState currentState;
-        var states = new PpmState[MAXIMUM_ORDER];
+        var states = _orderStates;
         uint stateIndex = 0;
         var currentContext = context;
         PpmContext upBranch = _allocator._text;

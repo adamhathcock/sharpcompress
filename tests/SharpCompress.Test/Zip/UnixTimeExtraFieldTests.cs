@@ -41,9 +41,9 @@ public class UnixTimeExtraFieldTests
         // still describe the local header.
         var times = CreateField(flags, ModifiedSeconds).UnicodeTimes;
 
-        Assert.Equal(Modified, times.Item1);
-        Assert.Null(times.Item2);
-        Assert.Null(times.Item3);
+        Assert.Equal(Modified, times.Modified);
+        Assert.Null(times.Accessed);
+        Assert.Null(times.Created);
     }
 
     [Fact]
@@ -51,9 +51,9 @@ public class UnixTimeExtraFieldTests
     {
         var times = CreateField(0x03, ModifiedSeconds, AccessedSeconds).UnicodeTimes;
 
-        Assert.Equal(Modified, times.Item1);
-        Assert.Equal(Accessed, times.Item2);
-        Assert.Null(times.Item3);
+        Assert.Equal(Modified, times.Modified);
+        Assert.Equal(Accessed, times.Accessed);
+        Assert.Null(times.Created);
     }
 
     [Theory]
@@ -169,7 +169,7 @@ public class UnixTimeExtraFieldTests
             BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(1 + (4 * i)), seconds[i]);
         }
 
-        return new UnixTimeExtraField(ExtraDataType.UnixTimeExtraField, (ushort)data.Length, data);
+        return new UnixTimeExtraField(data);
     }
 
     private static byte[] FromHex(string hex)

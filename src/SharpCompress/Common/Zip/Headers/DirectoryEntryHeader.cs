@@ -17,11 +17,7 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         ReadFixedHeader(reader, header);
         var (nameLength, extraLength, commentLength) = ParseFixedHeader(header);
 
-        var name = reader.ReadBytes(nameLength);
-        var extra = reader.ReadBytes(extraLength);
-        var comment = reader.ReadBytes(commentLength);
-
-        ProcessReadData(name, extra, comment);
+        ReadVariableFields(reader, nameLength, extraLength, commentLength);
     }
 
     private (ushort NameLength, ushort ExtraLength, ushort CommentLength) ParseFixedHeader(
@@ -50,59 +46,29 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
         );
     }
 
-    private void ProcessReadData(byte[] name, byte[] extra, byte[] comment)
+    protected override void ApplyZip64(ReadOnlySpan<byte> data)
     {
-        //
-        // For example: https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT
-        //
-        // Bit 11: Language encoding flag (EFS).  If this bit is set,
-        //         the filename and comment fields for this file
-        //         MUST be encoded using UTF-8. (see APPENDIX D)
+        var zip64ExtraData = new Zip64ExtendedInformationExtraField(data);
+        zip64ExtraData.Process(
+            UncompressedSize,
+            CompressedSize,
+            RelativeOffsetOfEntryHeader,
+            DiskNumberStart
+        );
 
-        if ((Flags & HeaderFlags.Efs) != 0)
+        if (CompressedSize == uint.MaxValue)
         {
-            Name = ArchiveEncoding.Decode(name, EncodingType.UTF8);
-            Comment = ArchiveEncoding.Decode(comment, EncodingType.UTF8);
-        }
-        else
-        {
-            Name = ArchiveEncoding.Decode(name);
-            Comment = ArchiveEncoding.Decode(comment);
+            CompressedSize = zip64ExtraData.CompressedSize;
         }
 
-        var (unicodePathExtra, zip64ExtraData) = LoadExtra(extra);
-        if (
-            unicodePathExtra is not null
-            && ArchiveEncoding.Forced is null
-            && unicodePathExtra.TryGetUnicodeName(name, out var unicodeName)
-        )
+        if (UncompressedSize == uint.MaxValue)
         {
-            Name = unicodeName;
+            UncompressedSize = zip64ExtraData.UncompressedSize;
         }
 
-        if (zip64ExtraData is not null)
+        if (RelativeOffsetOfEntryHeader == uint.MaxValue)
         {
-            zip64ExtraData.Process(
-                UncompressedSize,
-                CompressedSize,
-                RelativeOffsetOfEntryHeader,
-                DiskNumberStart
-            );
-
-            if (CompressedSize == uint.MaxValue)
-            {
-                CompressedSize = zip64ExtraData.CompressedSize;
-            }
-
-            if (UncompressedSize == uint.MaxValue)
-            {
-                UncompressedSize = zip64ExtraData.UncompressedSize;
-            }
-
-            if (RelativeOffsetOfEntryHeader == uint.MaxValue)
-            {
-                RelativeOffsetOfEntryHeader = zip64ExtraData.RelativeOffsetOfEntryHeader;
-            }
+            RelativeOffsetOfEntryHeader = zip64ExtraData.RelativeOffsetOfEntryHeader;
         }
     }
 

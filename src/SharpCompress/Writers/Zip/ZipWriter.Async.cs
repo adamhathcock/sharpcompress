@@ -12,6 +12,14 @@ namespace SharpCompress.Writers.Zip;
 
 public partial class ZipWriter
 {
+    private const int HeaderBlockSize = 4096;
+    private const int DirectoryBlockSize = 64 * 1024;
+
+    // Leave room for a typical last record so crossing the threshold doesn't
+    // force a second rental and a tiny trailing write for almost every batch.
+    private const int DirectoryBatchSize = DirectoryBlockSize - 1024;
+    private PooledMemoryStream? headerBuffer;
+
     /// <summary>
     /// Asynchronously disposes the writer, writing the ZIP central directory and end record.
     /// </summary>
@@ -24,25 +32,30 @@ public partial class ZipWriter
         GC.SuppressFinalize(this);
         _isDisposed = true;
 
-        // Buffer the entire central directory + end record into memory, then write async.
-        // This avoids synchronous writes to the underlying stream during finalization.
-        using var ms = new PooledMemoryStream();
-        ulong size = 0;
-        foreach (var entry in entries)
+        ReleaseHeaderBuffer();
+        var output = OutputStream.NotNull();
+        try
         {
-            size += entry.Write(ms);
-        }
-        WriteEndRecord(ms, size);
-        ms.Position = 0;
-        await ms.CopyToAsync(OutputStream.NotNull()).ConfigureAwait(false);
+            // Only stage one batch plus the record that crosses the threshold.
+            // The ZIP64 locator and end record still need the full directory size.
+            using var batch = new PooledMemoryStream(0, DirectoryBlockSize);
+            ulong size = 0;
+            foreach (var entry in entries)
+            {
+                size += entry.Write(batch);
+                if (batch.Length >= DirectoryBatchSize)
+                {
+                    await batch.WriteToAsync(output, CancellationToken.None).ConfigureAwait(false);
+                    batch.SetLength(0);
+                }
+            }
 
-        if (OutputStream is IAsyncDisposable asyncDisposable)
-        {
-            await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+            WriteEndRecord(batch, size);
+            await batch.WriteToAsync(output, CancellationToken.None).ConfigureAwait(false);
         }
-        else
+        finally
         {
-            OutputStream?.Dispose();
+            await output.DisposeAsyncCompat().ConfigureAwait(false);
         }
         // base.DisposeAsync() is a no-op since _isDisposed is already set
         await base.DisposeAsync().ConfigureAwait(false);
@@ -156,14 +169,26 @@ public partial class ZipWriter
         CancellationToken cancellationToken
     )
     {
-        // Build the header synchronously into a pooled stream, then async-copy to OutputStream.
-        // This avoids any synchronous writes to the potentially async-only output stream.
-        using var ms = new PooledMemoryStream();
-        var outputStream = OutputStream.NotNull();
-        var result = WriteHeader(ms, entry, useZip64, usesDataDescriptor);
-        ms.Position = 0;
-        await ms.CopyToAsync(outputStream, 81920, cancellationToken).ConfigureAwait(false);
-        return result;
+        var buffer = headerBuffer ??= new PooledMemoryStream(0, HeaderBlockSize);
+        try
+        {
+            var result = WriteHeader(buffer, entry, useZip64, usesDataDescriptor);
+            await buffer
+                .WriteToAsync(OutputStream.NotNull(), cancellationToken)
+                .ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            if (buffer.Capacity > HeaderBlockSize)
+            {
+                ReleaseHeaderBuffer();
+            }
+            else
+            {
+                buffer.SetLength(0);
+            }
+        }
     }
 
     /// <summary>

@@ -44,10 +44,10 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         LoadOriginalEntriesAsync().Where(x => !removedEntries.Contains(x));
 
     private async IAsyncEnumerable<TEntry> LoadOriginalEntriesAsync(
+        int index = 0,
         [EnumeratorCancellation] CancellationToken cancellationToken = default
     )
     {
-        var index = 0;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -66,15 +66,26 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             originalEntriesAsyncSource ??= base.EntriesAsync.GetAsyncEnumerator(
                 CancellationToken.None
             );
-            while (await originalEntriesAsyncSource.MoveNextAsync().ConfigureAwait(false))
+            try
             {
-                if (originalEntriesAsyncRead++ < originalEntries.Count)
+                while (await originalEntriesAsyncSource.MoveNextAsync().ConfigureAwait(false))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    continue;
+                    if (originalEntriesAsyncRead++ < originalEntries.Count)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        continue;
+                    }
+                    originalEntries.Add(originalEntriesAsyncSource.Current);
+                    break;
                 }
-                originalEntries.Add(originalEntriesAsyncSource.Current);
-                break;
+            }
+            catch
+            {
+                await originalEntriesAsyncSource.DisposeAsync().ConfigureAwait(false);
+                originalEntriesAsyncSource = LoadEntriesAsync(VolumesAsync)
+                    .GetAsyncEnumerator(CancellationToken.None);
+                originalEntriesAsyncRead = 0;
+                throw;
             }
             if (index == originalEntries.Count)
             {
@@ -87,6 +98,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     private async ValueTask RebuildModifiedCollectionAsync()
     {
+        modifiedEntriesCurrent = false;
         if (pauseRebuilding)
         {
             // Disposing the synchronous pause must not perform synchronous I/O for async callers.
@@ -102,13 +114,13 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             modifiedEntries.Add(entry);
         }
         modifiedEntries.AddRange(newEntries);
+        modifiedEntriesCurrent = true;
     }
 
     public async ValueTask RemoveEntryAsync(TEntry entry)
     {
-        if (!removedEntries.Contains(entry))
+        if (MarkRemoved(entry))
         {
-            removedEntries.Add(entry);
             await RebuildModifiedCollectionAsync().ConfigureAwait(false);
         }
     }
@@ -118,22 +130,24 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         CancellationToken cancellationToken
     )
     {
-        await foreach (
-            var entry in OldEntriesAsync.WithCancellation(cancellationToken).ConfigureAwait(false)
-        )
+        cancellationToken.ThrowIfCancellationRequested();
+        if (keyCounts?.ContainsKey(key) == true)
         {
-            if (entry.Key is { } path && KeysMatch(path, key))
-            {
-                return true;
-            }
+            return true;
         }
-        foreach (var entry in newEntries)
+        if (!originalEntriesLoaded || indexedOriginalCount < originalEntries.Count)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!removedEntries.Contains(entry) && entry.Key is { } path && KeysMatch(path, key))
+            await foreach (
+                var entry in LoadOriginalEntriesAsync(indexedOriginalCount, cancellationToken)
+                    .ConfigureAwait(false)
+            )
             {
-                return true;
+                if (IndexOriginal(entry, key))
+                {
+                    return true;
+                }
             }
+            cancellationToken.ThrowIfCancellationRequested();
         }
         return false;
     }
@@ -151,13 +165,16 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         {
             key = key.Substring(1);
         }
-        if (await DoesKeyMatchExistingAsync(key, cancellationToken).ConfigureAwait(false))
+        var normalized = NormalizeKey(key);
+        if (await DoesKeyMatchExistingAsync(normalized, cancellationToken).ConfigureAwait(false))
         {
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateEntry(key, source, size, modified, closeStream);
-        newEntries.Add(entry);
-        await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        if (!TryAppendEntry(entry, normalized))
+        {
+            await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        }
         return entry;
     }
 
@@ -171,13 +188,16 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         {
             key = key.Substring(1);
         }
-        if (await DoesKeyMatchExistingAsync(key, cancellationToken).ConfigureAwait(false))
+        var normalized = NormalizeKey(key);
+        if (await DoesKeyMatchExistingAsync(normalized, cancellationToken).ConfigureAwait(false))
         {
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateDirectoryEntry(key, modified);
-        newEntries.Add(entry);
-        await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        if (!TryAppendEntry(entry, normalized))
+        {
+            await RebuildModifiedCollectionAsync().ConfigureAwait(false);
+        }
         return entry;
     }
 

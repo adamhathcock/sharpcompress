@@ -48,9 +48,12 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
     private IAsyncEnumerator<TEntry>? originalEntriesAsyncSource;
     private int originalEntriesRead;
     private int originalEntriesAsyncRead;
+    private Dictionary<string, int>? keyCounts;
+    private int indexedOriginalCount;
 
     private readonly List<TEntry> modifiedEntries = new();
     private bool hasModifications;
+    private bool modifiedEntriesCurrent;
     private bool pauseRebuilding;
     private bool asyncRebuildPending;
 
@@ -87,6 +90,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     private void RebuildModifiedCollection()
     {
+        modifiedEntriesCurrent = false;
         if (pauseRebuilding)
         {
             return;
@@ -96,11 +100,23 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         newEntries.RemoveAll(v => removedEntries.Contains(v));
         modifiedEntries.Clear();
         modifiedEntries.AddRange(OldEntries.Concat(newEntries));
+        modifiedEntriesCurrent = true;
     }
 
-    private IEnumerable<TEntry> LoadOriginalEntries()
+    private bool TryAppendEntry(TEntry entry, string normalized)
     {
-        var index = 0;
+        IndexKey(normalized);
+        newEntries.Add(entry);
+        if (!modifiedEntriesCurrent || pauseRebuilding)
+        {
+            return false;
+        }
+        modifiedEntries.Add(entry);
+        return true;
+    }
+
+    private IEnumerable<TEntry> LoadOriginalEntries(int index = 0)
+    {
         while (true)
         {
             while (index < originalEntries.Count)
@@ -116,14 +132,26 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
             // switch. Each loader scans at most once; only the first entry object
             // seen at each index is exposed to callers and removal checks.
             originalEntriesSource ??= base.Entries.GetEnumerator();
-            while (originalEntriesSource.MoveNext())
+            try
             {
-                if (originalEntriesRead++ < originalEntries.Count)
+                while (originalEntriesSource.MoveNext())
                 {
-                    continue;
+                    if (originalEntriesRead++ < originalEntries.Count)
+                    {
+                        continue;
+                    }
+                    originalEntries.Add(originalEntriesSource.Current);
+                    break;
                 }
-                originalEntries.Add(originalEntriesSource.Current);
-                break;
+            }
+            catch
+            {
+                // A faulted iterator can report EOF on its next MoveNext. Restart
+                // the parser on retry, skipping the already cached identities.
+                originalEntriesSource.Dispose();
+                originalEntriesSource = LoadEntries(Volumes).GetEnumerator();
+                originalEntriesRead = 0;
+                throw;
             }
             if (index == originalEntries.Count)
             {
@@ -139,11 +167,39 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     public void RemoveEntry(TEntry entry)
     {
-        if (!removedEntries.Contains(entry))
+        if (MarkRemoved(entry))
         {
-            removedEntries.Add(entry);
             RebuildModifiedCollection();
         }
+    }
+
+    private bool MarkRemoved(TEntry entry)
+    {
+        if (removedEntries.Contains(entry))
+        {
+            return false;
+        }
+        var pending = newEntries.Contains(entry);
+        var original = pending ? -1 : originalEntries.IndexOf(entry);
+        if (!pending && original < 0)
+        {
+            return false;
+        }
+        // Unindexed originals will be skipped when the scan reaches them.
+        if (
+            keyCounts is not null
+            && (pending || original < indexedOriginalCount)
+            && entry.Key is { } path
+        )
+        {
+            var key = NormalizeKey(path);
+            if (--keyCounts[key] == 0)
+            {
+                keyCounts.Remove(key);
+            }
+        }
+        removedEntries.Add(entry);
+        return true;
     }
 
     void IWritableArchive.RemoveEntry(IArchiveEntry entry) => RemoveEntry((TEntry)entry);
@@ -174,35 +230,58 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         {
             key = key.Substring(1);
         }
-        if (DoesKeyMatchExisting(key))
+        var normalized = NormalizeKey(key);
+        if (DoesKeyMatchExisting(normalized))
         {
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateEntry(key, source, size, modified, closeStream);
-        newEntries.Add(entry);
-        RebuildModifiedCollection();
+        if (!TryAppendEntry(entry, normalized))
+        {
+            RebuildModifiedCollection();
+        }
         return entry;
     }
 
     private bool DoesKeyMatchExisting(string key)
     {
-        foreach (
-            var path in OldEntries
-                .Concat(newEntries)
-                .Where(x => !removedEntries.Contains(x))
-                .Select(x => x.Key)
-        )
+        if (keyCounts?.ContainsKey(key) == true)
         {
-            if (path is not null && KeysMatch(path, key))
+            return true;
+        }
+        if (!originalEntriesLoaded || indexedOriginalCount < originalEntries.Count)
+        {
+            foreach (var entry in LoadOriginalEntries(indexedOriginalCount))
             {
-                return true;
+                if (IndexOriginal(entry, key))
+                {
+                    return true;
+                }
             }
         }
         return false;
     }
 
-    private bool KeysMatch(string left, string right) =>
-        string.Equals(NormalizeKey(left), NormalizeKey(right), StringComparison.OrdinalIgnoreCase);
+    private void IndexKey(string key)
+    {
+        keyCounts ??= new(StringComparer.OrdinalIgnoreCase);
+        keyCounts.TryGetValue(key, out var count);
+        keyCounts[key] = count + 1;
+    }
+
+    // Both loaders expose the same cached objects. Commit the prefix one entry at
+    // a time so an early match or cancellation can resume through either API.
+    private bool IndexOriginal(TEntry entry, string candidate)
+    {
+        string? normalized = null;
+        if (!removedEntries.Contains(entry) && entry.Key is { } path)
+        {
+            normalized = NormalizeKey(path);
+            IndexKey(normalized);
+        }
+        indexedOriginalCount++;
+        return string.Equals(normalized, candidate, StringComparison.OrdinalIgnoreCase);
+    }
 
     private string NormalizeKey(string key)
     {
@@ -250,13 +329,16 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         {
             key = key.Substring(1);
         }
-        if (DoesKeyMatchExisting(key))
+        var normalized = NormalizeKey(key);
+        if (DoesKeyMatchExisting(normalized))
         {
             throw new ArchiveException("Cannot add entry with duplicate key: " + key);
         }
         var entry = CreateDirectoryEntry(key, modified);
-        newEntries.Add(entry);
-        RebuildModifiedCollection();
+        if (!TryAppendEntry(entry, normalized))
+        {
+            RebuildModifiedCollection();
+        }
         return entry;
     }
 

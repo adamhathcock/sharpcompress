@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using SharpCompress.Common;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Reduce;
 
@@ -11,6 +12,9 @@ public partial class ReduceStream : Stream
     private readonly Stream inStream;
 
     private long inByteCount;
+    private readonly byte[] input;
+    private int inputIndex;
+    private int inputLength;
     private const int EOF = 1234;
 
     private readonly int factor;
@@ -28,6 +32,11 @@ public partial class ReduceStream : Stream
     {
         inStream = inStr;
         compressedSize = compsize;
+        // ZIP isolates known-size payloads in a substream. Arbitrary caller streams
+        // may need their unread tail, so retain exact reads for those.
+        input = new byte[
+            inStr is ReadOnlySubStream && compsize > 0 ? (int)Math.Min(1024, compsize) : 1
+        ];
         unCompressedSize = unCompSize;
         inByteCount = 0;
         outBytesCount = 0;
@@ -40,11 +49,11 @@ public partial class ReduceStream : Stream
         length = 0;
         distance = 0;
 
-        windowsBuffer = new byte[WSIZE];
+        // ZIP Reduce encodes a distance minus one in eight low bits plus
+        // the factor's high bits. Keep the old fallback for non-ZIP callers.
+        windowsBuffer = new byte[factor is >= 1 and <= 4 ? 256 << factor : 0x4000];
 
         outByte = 0;
-
-        LoadBitLengthTable();
     }
 
     public static ReduceStream Create(Stream inStr, long compsize, long unCompSize, int factor)
@@ -90,9 +99,8 @@ public partial class ReduceStream : Stream
     }
 
     private const int RunLengthCode = 144;
-    private const int WSIZE = 0x4000;
 
-    private readonly uint[] mask_bits = new uint[]
+    private static readonly uint[] mask_bits = new uint[]
     {
         0x0000,
         0x0001,
@@ -117,22 +125,14 @@ public partial class ReduceStream : Stream
     private ulong bitBuffer;
     private bool _inputExhausted;
 
-    private int NEXTBYTE()
+    private int NextByte()
     {
-        if (inByteCount == compressedSize)
+        if (inputIndex == inputLength && !Refill())
         {
-            _inputExhausted = true;
             return EOF;
         }
-
         inByteCount++;
-        int b = inStream.ReadByte();
-        if (b < 0)
-        {
-            _inputExhausted = true;
-            return EOF;
-        }
-        return b;
+        return input[inputIndex++];
     }
 
     private void READBITS(int nbits, out byte zdest)
@@ -140,7 +140,7 @@ public partial class ReduceStream : Stream
         if (nbits > bitBufferCount)
         {
             int temp;
-            while (bitBufferCount <= 8 * (int)(4 - 1) && (temp = NEXTBYTE()) != EOF)
+            while (bitBufferCount <= 8 * (int)(4 - 1) && (temp = NextByte()) != EOF)
             {
                 bitBuffer |= (ulong)temp << bitBufferCount;
                 bitBufferCount += 8;
@@ -151,12 +151,12 @@ public partial class ReduceStream : Stream
         bitBufferCount -= nbits;
     }
 
-    private byte[] bitCountTable = [];
+    private static readonly byte[] bitCountTable = CreateBitCountTable();
 
-    private void LoadBitLengthTable()
+    private static byte[] CreateBitCountTable()
     {
         byte[] bitPos = { 0, 2, 4, 8, 16, 32, 64, 128, 255 };
-        bitCountTable = new byte[256];
+        var table = new byte[256];
 
         for (byte i = 1; i <= 8; i++)
         {
@@ -164,9 +164,10 @@ public partial class ReduceStream : Stream
             int vMax = bitPos[i];
             for (int j = vMin; j <= vMax; j++)
             {
-                bitCountTable[j] = i;
+                table[j] = i;
             }
         }
+        return table;
     }
 
     private byte[][] nextByteTable = [];
@@ -177,7 +178,7 @@ public partial class ReduceStream : Stream
         for (int x = 255; x >= 0; x--)
         {
             READBITS(6, out byte Slen);
-            nextByteTable[x] = new byte[Slen];
+            nextByteTable[x] = Slen == 0 ? Array.Empty<byte>() : new byte[Slen];
             for (int i = 0; i < Slen; i++)
             {
                 READBITS(8, out nextByteTable[x][i]);
@@ -211,6 +212,7 @@ public partial class ReduceStream : Stream
 
     public override int Read(byte[] buffer, int offset, int count)
     {
+        var windowSize = windowsBuffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
         {
@@ -229,7 +231,7 @@ public partial class ReduceStream : Stream
                     buffer[offset + (countIndex++)] = nextByte;
                     windowsBuffer[windowIndex++] = nextByte;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowSize)
                     {
                         windowIndex = 0;
                     }
@@ -243,7 +245,7 @@ public partial class ReduceStream : Stream
                     buffer[offset + (countIndex++)] = RunLengthCode;
                     windowsBuffer[windowIndex++] = RunLengthCode;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowSize)
                     {
                         windowIndex = 0;
                     }
@@ -262,7 +264,7 @@ public partial class ReduceStream : Stream
                 int distanceHighByte = (lengthDistanceByte << factor) & distanceMask;
                 distance = windowIndex - (distanceHighByte + GetNextByte() + 1);
 
-                distance &= WSIZE - 1;
+                distance &= windowSize - 1;
             }
 
             while (length != 0 && countIndex < count)
@@ -272,12 +274,12 @@ public partial class ReduceStream : Stream
                 windowsBuffer[windowIndex++] = nextByte;
                 outBytesCount++;
 
-                if (distance == WSIZE)
+                if (distance == windowSize)
                 {
                     distance = 0;
                 }
 
-                if (windowIndex == WSIZE)
+                if (windowIndex == windowSize)
                 {
                     windowIndex = 0;
                 }

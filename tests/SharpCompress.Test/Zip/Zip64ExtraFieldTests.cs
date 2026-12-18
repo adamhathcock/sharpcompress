@@ -26,20 +26,18 @@ public class Zip64ExtraFieldTests
     [InlineData(ulong.MaxValue)]
     public void Zip64_Extra_Field_Rejects_Out_Of_Range_Sizes(ulong size)
     {
-        var field = CreateExtraField(size);
-
-        Assert.Throws<ArchiveException>(() => field.Process(0, uint.MaxValue, 0, 0));
-        Assert.Throws<ArchiveException>(() => field.Process(uint.MaxValue, 0, 0, 0));
+        Assert.Throws<ArchiveException>(() =>
+            CreateExtraField(size).Process(0, uint.MaxValue, 0, 0)
+        );
+        Assert.Throws<ArchiveException>(() =>
+            CreateExtraField(size).Process(uint.MaxValue, 0, 0, 0)
+        );
     }
 
     private static Zip64ExtendedInformationExtraField CreateExtraField(ulong size)
     {
         var data = new byte[sizeof(ulong)];
         BinaryPrimitives.WriteUInt64LittleEndian(data, size);
-        return new Zip64ExtendedInformationExtraField(
-            ExtraDataType.Zip64ExtendedInformationExtraField,
-            (ushort)data.Length,
-            data
-        );
+        return new Zip64ExtendedInformationExtraField(data);
     }
 }

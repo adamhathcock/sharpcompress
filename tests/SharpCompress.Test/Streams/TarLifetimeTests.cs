@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Compressors.ZStandard;
 using SharpCompress.Factories;
 using SharpCompress.IO;
 using SharpCompress.Providers;
@@ -20,6 +22,277 @@ namespace SharpCompress.Test.Streams;
 
 public class TarLifetimeTests : TestBase
 {
+    [Theory]
+    [InlineData(false, "tar.zst", false)]
+    [InlineData(true, "tar.zst", false)]
+    [InlineData(false, "zip", false)]
+    [InlineData(true, "", false)]
+    [InlineData(false, "tar.zst", true)]
+    [InlineData(true, "tar.zst", true)]
+    [InlineData(false, "tar.zst", false, false)]
+    [InlineData(true, "tar.zst", false, false)]
+    [InlineData(false, "", true, false)]
+    [InlineData(true, "", true, false)]
+    [InlineData(false, "tar.bz2", true, true, CompressionType.BZip2)]
+    [InlineData(true, "", true, false, CompressionType.BZip2)]
+    public async Task Probe_Replays_One_Block_Or_Reopens_For_Long_Names(
+        bool async,
+        string hint,
+        bool longName,
+        bool seekable = true,
+        CompressionType type = CompressionType.ZStandard
+    )
+    {
+        var name = longName ? new string('x', 150) : "random.bin";
+        var content = new byte[200_000];
+        new Random(42).NextBytes(content);
+        using var archive = new MemoryStream();
+        using (
+            Stream compressed =
+                type == CompressionType.BZip2
+                    ? SharpCompress.Compressors.BZip2.BZip2Stream.Create(
+                        archive,
+                        SharpCompress.Compressors.CompressionMode.Compress,
+                        false,
+                        leaveOpen: true
+                    )
+                    : new CompressionStream(archive)
+        )
+        using (
+            var writer = WriterFactory.OpenWriter(
+                compressed,
+                ArchiveType.Tar,
+                new WriterOptions(CompressionType.None) { LeaveStreamOpen = true }
+            )
+        )
+        using (var source = new MemoryStream(content))
+        {
+            writer.Write(name, source);
+        }
+        archive.Position = 0;
+        using Stream input = seekable ? archive : new ForwardOnlyStream(archive);
+        var provider = new CountingProvider(type);
+        var options = ReaderOptions.ForExternalStream with
+        {
+            ExtensionHint = hint,
+            Providers = CompressionProviderRegistry.Default.With(provider),
+        };
+        using var output = new MemoryStream();
+        if (async)
+        {
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                input,
+                options,
+                CancellationToken.None
+            );
+            Assert.True(await reader.MoveToNextEntryAsync(CancellationToken.None));
+            Assert.Equal(name, reader.Entry.Key);
+            await reader.WriteEntryToAsync(output, CancellationToken.None);
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(input, options);
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Equal(name, reader.Entry.Key);
+            reader.WriteEntryTo(output);
+        }
+        Assert.Equal(content, output.ToArray());
+        Assert.Equal(longName ? 2 : 1, provider.Starts);
+        Assert.True(input.CanRead);
+    }
+
+    public static IEnumerable<object[]> ReplayCases()
+    {
+        foreach (
+            var (type, extension) in new[]
+            {
+                (CompressionType.BZip2, "tar.bz2"),
+                (CompressionType.Lzw, "tar.Z"),
+            }
+        )
+        {
+            foreach (var hint in new[] { extension, "", "zip" })
+            {
+                foreach (var seekable in new[] { false, true })
+                {
+                    foreach (var async in new[] { false, true })
+                    {
+                        yield return [type, extension, hint, seekable, async];
+                    }
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ReplayCases))]
+    public async Task Reader_Reuses_Decoder_Through_Extraction(
+        CompressionType type,
+        string extension,
+        string hint,
+        bool seekable,
+        bool async
+    )
+    {
+        var data = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Tar." + extension));
+        // The BZip2 fixture uses DOS-encoded bytes for its last name.
+        var textName =
+            type == CompressionType.Lzw
+                ? "tect.txt"
+                : Encoding.UTF8.GetString(new byte[] { 0xe2, 0xa5, 0xe1, 0xe2 }) + ".txt";
+        var files = new[]
+        {
+            ("exe/test.exe", "exe/test.exe"),
+            ("jpg/test.jpg", "jpg/test.jpg"),
+            (textName, "тест.txt"),
+        };
+        using var source = new MemoryStream(data);
+        using Stream input = seekable ? source : new ForwardOnlyStream(source);
+        var provider = new CountingProvider(type);
+        var options = ReaderOptions.ForExternalStream with
+        {
+            ExtensionHint = hint,
+            ArchiveEncoding = new ArchiveEncoding { Default = Encoding.UTF8 },
+            Providers = CompressionProviderRegistry.Default.With(provider),
+        };
+        var reader = async
+            ? (TarReader)await ReaderFactory.OpenAsyncReader(input, options, CancellationToken.None)
+            : (TarReader)ReaderFactory.OpenReader(input, options);
+        var index = 0;
+        try
+        {
+            while (
+                async
+                    ? await reader.MoveToNextEntryAsync(CancellationToken.None)
+                    : reader.MoveToNextEntry()
+            )
+            {
+                if (reader.Entry.IsDirectory)
+                {
+                    continue;
+                }
+                var (name, original) = files[index++];
+                Assert.Equal(name, reader.Entry.Key);
+                var expected = File.ReadAllBytes(Path.Combine(ORIGINAL_FILES_PATH, original));
+                Assert.Equal(expected.LongLength, reader.Entry.Size);
+                using var output = new MemoryStream();
+                if (async)
+                {
+                    await reader.WriteEntryToAsync(output, CancellationToken.None);
+                }
+                else
+                {
+                    reader.WriteEntryTo(output);
+                }
+                Assert.Equal(expected, output.ToArray());
+            }
+        }
+        finally
+        {
+            if (async)
+            {
+                await reader.DisposeAsync();
+            }
+            else
+            {
+                reader.Dispose();
+            }
+        }
+        Assert.Equal(files.Length, index);
+        Assert.Equal(1, provider.Starts);
+        Assert.True(input.CanRead);
+    }
+
+    [Theory]
+    [InlineData("Tar.tar.bz2", false)]
+    [InlineData("Tar.tar.bz2", true)]
+    [InlineData("Tar.tar.Z", false)]
+    [InlineData("Tar.tar.Z", true)]
+    public async Task Retained_Probe_Disposes_Before_First_Entry(string filename, bool leaveOpen)
+    {
+        var data = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, filename));
+        var options = new ReaderOptions { LeaveStreamOpen = leaveOpen };
+        using var source = new MemoryStream(data);
+        using (var reader = ReaderFactory.OpenReader(source, options))
+        {
+            Assert.True(Assert.IsType<TarReader>(reader).ReusesProbe);
+        }
+        Assert.Equal(leaveOpen, source.CanRead);
+
+        using var input = new ForwardOnlyStream(new MemoryStream(data));
+        await using (
+            var reader = await ReaderFactory.OpenAsyncReader(input, options, CancellationToken.None)
+        )
+        {
+            Assert.True(Assert.IsType<TarReader>(reader).ReusesProbe);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                await reader.MoveToNextEntryAsync(new CancellationToken(true))
+            );
+        }
+        Assert.Equal(leaveOpen, input.CanRead);
+    }
+
+    [Theory]
+    [InlineData("Tar.tar.bz2")]
+    [InlineData("Tar.tar.Z")]
+    public async Task Invalid_Compressed_Probe_Leaves_Caller_Stream_Open(string filename)
+    {
+        var data = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, filename));
+        if (filename.EndsWith(".Z", StringComparison.Ordinal))
+        {
+            data[2] |= 0x20; // Reserved LZW header bit.
+        }
+        else
+        {
+            Array.Resize(ref data, 16); // Truncate the first BZip2 block.
+        }
+        using var input = new MemoryStream(data);
+        var factory = new TarFactory();
+        Assert.ThrowsAny<SharpCompressException>(() =>
+            factory.OpenReader(input, ReaderOptions.ForExternalStream)
+        );
+        Assert.True(input.CanRead);
+        input.Position = 0;
+        await Assert.ThrowsAnyAsync<SharpCompressException>(async () =>
+            await factory.OpenAsyncReader(
+                input,
+                ReaderOptions.ForExternalStream,
+                CancellationToken.None
+            )
+        );
+        Assert.True(input.CanRead);
+    }
+
+    private sealed class CountingProvider(CompressionType type) : CompressionProviderBase
+    {
+        public int Starts { get; private set; }
+        public override CompressionType CompressionType => type;
+        public override bool SupportsCompression => false;
+        public override bool SupportsDecompression => true;
+
+        public override Stream CreateCompressStream(Stream destination, int compressionLevel) =>
+            throw new NotSupportedException();
+
+        public override Stream CreateDecompressStream(Stream source)
+        {
+            Starts++;
+            return CompressionProviderRegistry.Default.CreateDecompressStream(type, source);
+        }
+
+        public override ValueTask<Stream> CreateDecompressStreamAsync(
+            Stream source,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Starts++;
+            return CompressionProviderRegistry.Default.CreateDecompressStreamAsync(
+                type,
+                source,
+                cancellationToken
+            );
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

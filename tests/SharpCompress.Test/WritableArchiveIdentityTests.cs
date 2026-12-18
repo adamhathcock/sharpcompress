@@ -18,6 +18,100 @@ namespace SharpCompress.Test;
 public class WritableArchiveIdentityTests
 {
     [Theory]
+    [InlineData(ArchiveType.Zip, false)]
+    [InlineData(ArchiveType.Zip, true)]
+    [InlineData(ArchiveType.Tar, false)]
+    [InlineData(ArchiveType.Tar, true)]
+    public async Task Failed_Duplicate_Scan_Retries_Without_Losing_The_Tail(
+        ArchiveType type,
+        bool useAsync
+    )
+    {
+        using var data = CreateArchive(type, "first", "second", "last");
+        using var input = new CountingReadStream(data);
+        using var archive = (IWritableArchive)
+            ArchiveFactory.OpenArchive(input, ReaderOptions.ForExternalStream);
+        var asyncArchive = (IWritableAsyncArchive)archive;
+        var first = useAsync
+            ? await asyncArchive.EntriesAsync.FirstAsync()
+            : archive.Entries.First();
+        input.AfterRead = () => throw new IOException("transient read failure");
+        var error =
+            type == ArchiveType.Tar ? typeof(IncompleteArchiveException) : typeof(IOException);
+        if (useAsync)
+        {
+            await Assert.ThrowsAsync(error, async () =>
+                await asyncArchive.AddDirectoryEntryAsync("last")
+            );
+            input.AfterRead = null;
+            await Assert.ThrowsAsync<ArchiveException>(async () =>
+                await asyncArchive.AddDirectoryEntryAsync("last")
+            );
+        }
+        else
+        {
+            Assert.Throws(error, () => archive.AddDirectoryEntry("last"));
+            input.AfterRead = null;
+            Assert.Throws<ArchiveException>(() => archive.AddDirectoryEntry("last"));
+        }
+        archive.RemoveEntry(first);
+        archive.AddDirectoryEntry("first");
+        Assert.Equal(new[] { "second", "last", "first" }, archive.Entries.Select(e => e.Key));
+    }
+
+    [Fact]
+    public async Task Appends_Keep_The_Live_Collection_Across_Deferred_Rebuilds()
+    {
+        using var archive = (ZipArchive)ZipArchive.CreateArchive();
+        var first = archive.AddDirectoryEntry("one");
+        var view = archive.Entries;
+        var second = await archive.AddEntryAsync("two", Stream.Null, false);
+        Assert.Same(view, archive.Entries);
+        Assert.Equal(new[] { first, second }, view);
+        using (archive.PauseEntryRebuilding())
+        {
+            await archive.RemoveEntryAsync(first);
+            await archive.AddDirectoryEntryAsync("three");
+        }
+        archive.AddDirectoryEntry("four");
+        Assert.Same(view, archive.Entries);
+        Assert.Equal(new[] { "two", "three", "four" }, view.Select(e => e.Key));
+        Assert.Same(second, view.First());
+    }
+
+    [Theory]
+    [InlineData(ArchiveType.Zip)]
+    [InlineData(ArchiveType.Tar)]
+    public async Task Duplicate_Scan_Resumes_After_Early_Match_And_Cancellation(ArchiveType type)
+    {
+        using var data = CreateArchive(type, "same", "SAME", "last");
+        using var input = new CountingReadStream(data);
+        using var archive = (IWritableArchive)
+            ArchiveFactory.OpenArchive(input, ReaderOptions.ForExternalStream);
+        var asyncArchive = (IWritableAsyncArchive)archive;
+        var first = archive.Entries.First();
+        var read = input.BytesRead;
+        Assert.Throws<ArchiveException>(() => archive.AddDirectoryEntry("same"));
+        Assert.Equal(read, input.BytesRead);
+        using var cancellation = new CancellationTokenSource();
+        input.AfterRead = cancellation.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await asyncArchive.AddDirectoryEntryAsync("new", cancellationToken: cancellation.Token)
+        );
+        input.AfterRead = null;
+        archive.AddDirectoryEntry("new");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await asyncArchive.AddDirectoryEntryAsync("new", cancellationToken: cancellation.Token)
+        );
+        archive.RemoveEntry(first);
+        await asyncArchive.RemoveEntryAsync(first);
+        Assert.Throws<ArchiveException>(() => archive.AddDirectoryEntry("same"));
+        await asyncArchive.RemoveEntryAsync(archive.Entries.First());
+        archive.AddDirectoryEntry("same");
+        Assert.Equal(new[] { "last", "new", "same" }, archive.Entries.Select(e => e.Key));
+    }
+
+    [Theory]
     [InlineData(ArchiveType.Zip, false, false)]
     [InlineData(ArchiveType.Zip, false, true)]
     [InlineData(ArchiveType.Zip, true, false)]

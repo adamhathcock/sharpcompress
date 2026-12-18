@@ -32,7 +32,7 @@ internal class ZipCentralDirectoryEntry
     internal uint Crc { get; set; }
     internal ulong Compressed { get; set; }
     internal ulong Decompressed { get; set; }
-    internal ushort Zip64HeaderOffset { get; set; }
+    internal uint Zip64HeaderOffset { get; set; }
     internal ulong HeaderOffset { get; }
     internal bool UsesDataDescriptor { get; set; }
     internal bool UsesZip64 { get; set; }
@@ -102,7 +102,15 @@ internal class ZipCentralDirectoryEntry
         stream.Write(extra);
     }
 
-    internal byte[] CreateDataDescriptor()
+    internal void FillZip64Patch(Span<byte> patch)
+    {
+        BinaryPrimitives.WriteUInt16LittleEndian(patch, 0x0001);
+        BinaryPrimitives.WriteUInt16LittleEndian(patch.Slice(2), 16);
+        BinaryPrimitives.WriteUInt64LittleEndian(patch.Slice(4), Decompressed);
+        BinaryPrimitives.WriteUInt64LittleEndian(patch.Slice(12), Compressed);
+    }
+
+    internal int FillDataDescriptor(Span<byte> descriptor)
     {
         if (!UsesZip64 && (Compressed >= uint.MaxValue || Decompressed >= uint.MaxValue))
         {
@@ -112,20 +120,19 @@ internal class ZipCentralDirectoryEntry
         }
 
         // APPNOTE 4.3.9.2: ZIP64 descriptors use 8-byte sizes even for small entries.
-        var descriptor = new byte[UsesZip64 ? 24 : 16];
         BinaryPrimitives.WriteUInt32LittleEndian(descriptor, ZipHeaderFactory.POST_DATA_DESCRIPTOR);
-        BinaryPrimitives.WriteUInt32LittleEndian(descriptor.AsSpan(4), Crc);
+        BinaryPrimitives.WriteUInt32LittleEndian(descriptor.Slice(4), Crc);
         if (UsesZip64)
         {
-            BinaryPrimitives.WriteUInt64LittleEndian(descriptor.AsSpan(8), Compressed);
-            BinaryPrimitives.WriteUInt64LittleEndian(descriptor.AsSpan(16), Decompressed);
+            BinaryPrimitives.WriteUInt64LittleEndian(descriptor.Slice(8), Compressed);
+            BinaryPrimitives.WriteUInt64LittleEndian(descriptor.Slice(16), Decompressed);
         }
         else
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(descriptor.AsSpan(8), (uint)Compressed);
-            BinaryPrimitives.WriteUInt32LittleEndian(descriptor.AsSpan(12), (uint)Decompressed);
+            BinaryPrimitives.WriteUInt32LittleEndian(descriptor.Slice(8), (uint)Compressed);
+            BinaryPrimitives.WriteUInt32LittleEndian(descriptor.Slice(12), (uint)Decompressed);
         }
-        return descriptor;
+        return UsesZip64 ? 24 : 16;
     }
 
     internal uint Write(Stream outputStream)

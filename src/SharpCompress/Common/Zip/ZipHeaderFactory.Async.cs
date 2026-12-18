@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using SharpCompress;
 using SharpCompress.Common.Zip.Headers;
@@ -10,6 +11,7 @@ namespace SharpCompress.Common.Zip;
 
 internal partial class ZipHeaderFactory
 {
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     protected async ValueTask<ZipHeader?> ReadHeader(
         uint headerBytes,
         AsyncBinaryReader reader,
@@ -86,6 +88,7 @@ internal partial class ZipHeaderFactory
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     protected async ValueTask<LocalEntryHeader> ReadLocalHeader(AsyncBinaryReader reader)
     {
         var entryHeader = new LocalEntryHeader(_archiveEncoding);

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
+using SharpCompress.Common;
 using SharpCompress.IO;
 using SharpCompress.Readers;
 using Xunit;
@@ -22,6 +23,105 @@ public class SourceStreamLengthTests
         .Range(0, 1000)
         .Select(i => (byte)(i % 251))
         .ToArray();
+
+    [Fact]
+    public void Seek_Indexes_Only_Visited_Parts_And_Prefers_Earlier_Boundaries()
+    {
+        var parts = new[]
+        {
+            new MemoryStream(new byte[] { 1, 2 }),
+            new MemoryStream(),
+            new MemoryStream(new byte[] { 3, 4 }),
+            new MemoryStream(new byte[] { 5 }),
+        };
+        var loads = 0;
+        using var source = new SourceStream(
+            parts[0],
+            i =>
+            {
+                loads++;
+                return i < parts.Length ? parts[i] : null;
+            },
+            new ReaderOptions()
+        );
+        Assert.Equal(3, source.Seek(3, SeekOrigin.Begin));
+        Assert.Equal(2, loads);
+        Assert.Equal(4, source.Length);
+        Assert.Equal(4, source.ReadByte());
+        Assert.Equal(5, source.Seek(1, SeekOrigin.Current));
+        Assert.Equal(3, loads);
+        Assert.Equal(2, source.Seek(-3, SeekOrigin.End));
+        Assert.Same(parts[0], ((IStreamStack)source).BaseStream());
+        Assert.Equal(3, source.ReadByte());
+        Assert.Equal(4, source.Seek(4, SeekOrigin.Begin));
+        Assert.Same(parts[2], ((IStreamStack)source).BaseStream());
+        source.IsVolumes = true;
+        source.SetStream(3);
+        Assert.Equal(0, source.Seek(0, SeekOrigin.Begin));
+        Assert.Equal(1, source.Length);
+        Assert.Equal(5, source.ReadByte());
+        source.IsVolumes = false;
+        Assert.Equal(3, source.Seek(3, SeekOrigin.Begin));
+        Assert.Equal(4, source.ReadByte());
+        Assert.Throws<ArchiveOperationException>(() => source.Seek(6, SeekOrigin.Begin));
+        Assert.Equal(1, source.Seek(1, SeekOrigin.Begin));
+        Assert.Equal(2, source.ReadByte());
+    }
+
+    [Fact]
+    public void Seek_Does_Not_Index_Past_Consecutive_Empty_Parts()
+    {
+        using var source = new SourceStream(
+            new MemoryStream(),
+            i => i == 1 ? new MemoryStream() : null,
+            new ReaderOptions()
+        );
+        Assert.Throws<ArchiveOperationException>(() => source.Seek(1, SeekOrigin.Begin));
+        Assert.Throws<ArchiveOperationException>(() => source.Seek(1, SeekOrigin.Begin));
+        Assert.Equal(0, source.Seek(0, SeekOrigin.Begin));
+    }
+
+    [Fact]
+    public void ReadByte_Crosses_Empty_Parts_And_Stops_At_Eof()
+    {
+        using var first = new MemoryStream(new byte[] { 255 });
+        using var empty = new MemoryStream();
+        using var last = new MemoryStream(new byte[] { 0 });
+        using var source = new SourceStream(
+            first,
+            i =>
+                i switch
+                {
+                    1 => empty,
+                    2 => last,
+                    _ => null,
+                },
+            ReaderOptions.ForExternalStream
+        );
+        Assert.Equal(255, source.ReadByte());
+        Assert.Equal(0, source.ReadByte());
+        Assert.Equal(-1, source.ReadByte());
+        Assert.Equal(2, source.Position);
+    }
+
+#if NET8_0_OR_GREATER
+    [Fact]
+    public void ReadByte_Warmed_Loop_Does_Not_Allocate()
+    {
+        using var part = new MemoryStream(Data);
+        using var source = new SourceStream(part, _ => null, ReaderOptions.ForExternalStream);
+        source.ReadByte();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var sum = 0;
+        for (var i = 1; i < Data.Length; i++)
+        {
+            sum += source.ReadByte();
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(Data.Sum(b => (int)b), sum);
+        Assert.Equal(0, allocated);
+    }
+#endif
 
     [Fact]
     public void Read_SinglePart_ReadsLengthOnce()

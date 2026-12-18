@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using SharpCompress.Common;
 using SharpCompress.Compressors.PPMd.I1;
 
 namespace SharpCompress.Compressors.PPMd;
@@ -7,7 +8,7 @@ namespace SharpCompress.Compressors.PPMd;
 public class PpmdProperties
 {
     private int _allocatorSize;
-    internal Allocator? _allocator;
+    private Allocator? _encoderAllocator;
 
     public PpmdProperties()
         : this(16 << 20, 6) { }
@@ -57,13 +58,23 @@ public class PpmdProperties
         {
             if (Version == PpmdVersion.I1)
             {
-                _allocator ??= new Allocator();
-
-                _allocator.Start(value);
+                DictionarySizeLimits.Validate(value, DictionarySizeLimits.Ppmd, "PPMd");
+                if (value != _allocatorSize)
+                {
+                    _encoderAllocator = null;
+                }
             }
-            // Keep the serialized properties in sync with the allocator if Start rejects the size.
             _allocatorSize = value;
         }
+    }
+
+    // ZipWriter reuses its settings across sequential entries. Decoders instead
+    // own their arenas so sharing settings cannot alias two live models.
+    internal Allocator GetEncoderAllocator()
+    {
+        var allocator = _encoderAllocator ??= new Allocator();
+        allocator.Start(AllocatorSize);
+        return allocator;
     }
 
     public byte[] Properties

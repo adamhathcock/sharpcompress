@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -22,41 +23,42 @@ public partial class ReduceStream
         return stream;
     }
 
-    private async ValueTask<int> NEXTBYTEAsync(CancellationToken cancellationToken)
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<bool> RefillAsync(CancellationToken cancellationToken)
     {
-        if (inByteCount == compressedSize)
+        // Refill only when every previously fetched byte has been consumed.
+        if (_inputExhausted || inByteCount == compressedSize)
         {
             _inputExhausted = true;
-            return EOF;
+            return false;
         }
-
-        byte[] buffer = new byte[1];
-        int bytesRead = await inStream
-            .ReadAsync(buffer, 0, 1, cancellationToken)
+        var count =
+            compressedSize < 0 ? 1 : (int)Math.Min(input.Length, compressedSize - inByteCount);
+        inputLength = await inStream
+            .ReadAsync(input, 0, count, cancellationToken)
             .ConfigureAwait(false);
-        if (bytesRead == 0)
-        {
-            _inputExhausted = true;
-            return EOF;
-        }
-
-        inByteCount++;
-        return buffer[0];
+        inputIndex = 0;
+        _inputExhausted = inputLength == 0;
+        return !_inputExhausted;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<byte> READBITSAsync(int nbits, CancellationToken cancellationToken)
     {
         if (nbits > bitBufferCount)
         {
-            int temp;
             while (bitBufferCount <= 8 * (int)(4 - 1))
             {
-                temp = await NEXTBYTEAsync(cancellationToken).ConfigureAwait(false);
-                if (temp == EOF)
+                if (
+                    inputIndex == inputLength
+                    && !await RefillAsync(cancellationToken).ConfigureAwait(false)
+                )
                 {
                     break;
                 }
-                bitBuffer |= (ulong)temp << bitBufferCount;
+                inByteCount++;
+                bitBuffer |= (ulong)input[inputIndex++] << bitBufferCount;
                 bitBufferCount += 8;
             }
         }
@@ -72,7 +74,7 @@ public partial class ReduceStream
         for (int x = 255; x >= 0; x--)
         {
             byte Slen = await READBITSAsync(6, cancellationToken).ConfigureAwait(false);
-            nextByteTable[x] = new byte[Slen];
+            nextByteTable[x] = Slen == 0 ? Array.Empty<byte>() : new byte[Slen];
             for (int i = 0; i < Slen; i++)
             {
                 nextByteTable[x][i] = await READBITSAsync(8, cancellationToken)
@@ -81,6 +83,7 @@ public partial class ReduceStream
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<byte> GetNextByteAsync(CancellationToken cancellationToken)
     {
         if (nextByteTable[outByte].Length == 0)
@@ -112,8 +115,18 @@ public partial class ReduceStream
         int offset,
         int count,
         CancellationToken cancellationToken
+    ) =>
+        await ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken)
+            .ConfigureAwait(false);
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        var count = buffer.Length;
         int countIndex = 0;
         while (countIndex < count && outBytesCount < unCompressedSize)
         {
@@ -129,10 +142,10 @@ public partial class ReduceStream
                 byte nextByte = await GetNextByteAsync(cancellationToken).ConfigureAwait(false);
                 if (nextByte != RunLengthCode)
                 {
-                    buffer[offset + (countIndex++)] = nextByte;
+                    buffer.Span[countIndex++] = nextByte;
                     windowsBuffer[windowIndex++] = nextByte;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowsBuffer.Length)
                     {
                         windowIndex = 0;
                     }
@@ -143,10 +156,10 @@ public partial class ReduceStream
                 nextByte = await GetNextByteAsync(cancellationToken).ConfigureAwait(false);
                 if (nextByte == 0)
                 {
-                    buffer[offset + (countIndex++)] = RunLengthCode;
+                    buffer.Span[countIndex++] = RunLengthCode;
                     windowsBuffer[windowIndex++] = RunLengthCode;
                     outBytesCount++;
-                    if (windowIndex == WSIZE)
+                    if (windowIndex == windowsBuffer.Length)
                     {
                         windowIndex = 0;
                     }
@@ -171,22 +184,22 @@ public partial class ReduceStream
                         + 1
                     );
 
-                distance &= WSIZE - 1;
+                distance &= windowsBuffer.Length - 1;
             }
 
             while (length != 0 && countIndex < count)
             {
                 byte nextByte = windowsBuffer[distance++];
-                buffer[offset + (countIndex++)] = nextByte;
+                buffer.Span[countIndex++] = nextByte;
                 windowsBuffer[windowIndex++] = nextByte;
                 outBytesCount++;
 
-                if (distance == WSIZE)
+                if (distance == windowsBuffer.Length)
                 {
                     distance = 0;
                 }
 
-                if (windowIndex == WSIZE)
+                if (windowIndex == windowsBuffer.Length)
                 {
                     windowIndex = 0;
                 }
@@ -210,11 +223,7 @@ public partial class ReduceStream
             return 0;
         }
 
-        byte[] arrayBuffer = new byte[buffer.Length];
-        int result = await ReadAsync(arrayBuffer, 0, arrayBuffer.Length, cancellationToken)
-            .ConfigureAwait(false);
-        arrayBuffer.AsMemory(0, result).CopyTo(buffer);
-        return result;
+        return await ReadCoreAsync(buffer, cancellationToken).ConfigureAwait(false);
     }
 #endif
 }

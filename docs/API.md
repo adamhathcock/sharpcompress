@@ -421,8 +421,14 @@ at assignment. Format and engine restrictions still apply.
 
 These are dictionary/window or model limits, not total-memory, output-size, or
 concurrency limits. Pool rounding and allocator overhead can increase actual memory.
-Shared PPMd allocators also apply the model limit during compression. Fixed/bounded
-codecs retain their format-defined bounds. Custom providers must enforce their own
+PPMd I1 checks the model limit when setting `PpmdProperties.AllocatorSize` and
+when opening an encoder or decoder. Reading or serializing these settings alone
+does not allocate the dictionary. Each I1 decoder owns its dictionary and drops
+its reference on disposal, even when decoders use the same settings. Sequential
+encoders can reuse a dictionary through the same settings, as `ZipWriter` does.
+Use separate settings for simultaneous encoders.
+
+Fixed/bounded codecs retain their format-defined bounds. Custom providers must enforce their own
 limits. Zstandard's one-shot `Unwrap` APIs retain their existing output-size bounds.
 
 ### ReaderOptions

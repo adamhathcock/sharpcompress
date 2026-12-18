@@ -9,6 +9,21 @@ namespace SharpCompress.Test.Streams;
 
 public class SharpCompressStreamErrorTest
 {
+    [Fact]
+    public void ReadByte_Replays_Recorded_Bytes_Then_Continues_From_Source()
+    {
+        using var input = new MemoryStream(new byte[] { 1, 2, 3 });
+        using var stream = SharpCompressStream.Create(new NonSeekableStreamWrapper(input), 128);
+        stream.StartRecording();
+        Assert.Equal(1, stream.ReadByte());
+        stream.Rewind(true);
+        Assert.Equal(1, stream.ReadByte());
+        Assert.Equal(2, stream.ReadByte());
+        using var pass = SharpCompressStream.CreateNonDisposing(input);
+        Assert.Equal(3, pass.ReadByte());
+        Assert.Equal(-1, pass.ReadByte());
+    }
+
     private class NonSeekableStreamWrapper : Stream
     {
         private readonly Stream _baseStream;
