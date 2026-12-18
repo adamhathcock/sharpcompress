@@ -120,6 +120,29 @@ internal static class DirectoryManagement
         string fullDestinationDirectoryPath
     )
     {
+        // GetFullPath collapses ".." before the filesystem follows links. A named component
+        // could be a link created even later in the archive, so only allow leading "..".
+        var seenNamedComponent = false;
+        foreach (
+            var part in linkTarget.Split(
+                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                StringSplitOptions.RemoveEmptyEntries
+            )
+        )
+        {
+            if (part == ".." && seenNamedComponent)
+            {
+                throw new ExtractionException(
+                    "Entry is trying to create a symbolic link whose target contains '..' after a named path component."
+                );
+            }
+
+            if (part is not ("." or ".."))
+            {
+                seenNamedComponent = true;
+            }
+        }
+
         var destinationDirectory = Path.GetDirectoryName(destinationFileName)
             .NotNull("Destination directory is null");
         var fullLinkTargetPath = Path.GetFullPath(Path.Combine(destinationDirectory, linkTarget));
