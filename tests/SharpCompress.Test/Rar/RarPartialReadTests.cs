@@ -42,6 +42,66 @@ public class RarPartialReadTests : TestBase
         Assert.False(await asyncEntries.MoveNextAsync());
     }
 
+    // Literal streams verified with RAR 7.22. RAR 1.5 exits Huffman-only mode
+    // three bytes before the first write. Both have a single byte after the fourth.
+    [Theory]
+    [InlineData("Rar15.large_entry.rar", false)]
+    [InlineData("Rar15.large_entry.rar", true)]
+    [InlineData("Rar20.large_entry.rar", false)]
+    [InlineData("Rar20.large_entry.rar", true)]
+    public async Task Legacy_Rar_Stops_Early_And_Resumes_Through_Last_Byte(
+        string archiveName,
+        bool useAsync
+    )
+    {
+        using var source = new CountingStream(
+            File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, archiveName))
+        );
+        var expected = new byte[256 * 1024 + 1];
+        if (archiveName.StartsWith("Rar20", System.StringComparison.Ordinal))
+        {
+            for (var i = 0; i < expected.Length; i++)
+            {
+                expected[i] = (byte)(i & 255);
+            }
+        }
+        using var actual = new MemoryStream();
+        var prefix = new byte[64];
+        if (useAsync)
+        {
+            await using var archive = await RarArchive.OpenAsyncArchive(
+                source,
+                ReaderOptions.ForExternalStream,
+                CancellationToken.None
+            );
+            await foreach (var entry in archive.EntriesAsync)
+            {
+                var before = source.BytesRead;
+                using var stream = await entry.OpenEntryStreamAsync(CancellationToken.None);
+                Assert.Equal(
+                    prefix.Length,
+                    await stream.ReadAsync(prefix, 0, prefix.Length, CancellationToken.None)
+                );
+                Assert.True(source.BytesRead - before < entry.CompressedSize / 2);
+                actual.Write(prefix, 0, prefix.Length);
+                await stream.CopyToAsync(actual, 1000, CancellationToken.None);
+            }
+        }
+        else
+        {
+            using var archive = RarArchive.OpenArchive(source, ReaderOptions.ForExternalStream);
+            var entry = archive.Entries.Single();
+            var before = source.BytesRead;
+            using var stream = entry.OpenEntryStream();
+            Assert.Equal(prefix.Length, stream.Read(prefix, 0, prefix.Length));
+            Assert.True(source.BytesRead - before < entry.CompressedSize / 2);
+            actual.Write(prefix, 0, prefix.Length);
+            stream.CopyTo(actual, 1000);
+        }
+        Assert.True(source.CanRead);
+        Assert.Equal(expected, actual.ToArray());
+    }
+
     // One 256 KiB entry of barely compressible data, compressed with -m3 (RAR4: rar 6.24 -ma4, RAR5: rar 7.12)
     [Theory]
     [InlineData("Rar.large_entry.rar")]

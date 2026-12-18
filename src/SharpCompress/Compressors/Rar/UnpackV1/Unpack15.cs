@@ -218,6 +218,9 @@ internal partial class Unpack
         0xb0,
     };
 
+    private bool ShouldWriteLegacyWindow() =>
+        ((unpPtr - wrPtr) & PackDef.MAXWINMASK) >= EARLY_WRITE_SIZE;
+
     private void unpack15(bool solid)
     {
         if (suspended)
@@ -238,15 +241,16 @@ internal partial class Unpack
             {
                 unpPtr = wrPtr;
             }
-            --destUnpSize;
-        }
-        if (destUnpSize >= 0)
-        {
-            getFlagsBuf();
-            FlagsCnt = 8;
+            // A suspended decoder can still have unused bits in FlagBuf.
+            if (destUnpSize > 0)
+            {
+                getFlagsBuf();
+                FlagsCnt = 8;
+            }
         }
 
-        while (destUnpSize >= 0)
+        // RarStream resumes only for a positive remaining size, even for a one-byte tail.
+        while (destUnpSize > 0)
         {
             unpPtr &= PackDef.MAXWINMASK;
 
@@ -254,7 +258,7 @@ internal partial class Unpack
             {
                 break;
             }
-            if (((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 270 && wrPtr != unpPtr)
+            if (ShouldWriteLegacyWindow())
             {
                 oldUnpWriteBuf();
                 if (suspended)
