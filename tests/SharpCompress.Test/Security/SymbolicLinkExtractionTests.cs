@@ -80,6 +80,76 @@ public class SymbolicLinkExtractionTests : TestBase
         Assert.False(File.Exists(Path.Combine(targetDirectory, "secret.txt")));
     }
 
+    [Theory]
+    [InlineData("ReaderAll", false)]
+    [InlineData("ReaderAll", true)]
+    [InlineData("Archive", false)]
+    [InlineData("Archive", true)]
+    [InlineData("AsyncReaderAll", false)]
+    [InlineData("AsyncReaderAll", true)]
+    [InlineData("AsyncArchive", false)]
+    [InlineData("AsyncArchive", true)]
+    public async Task SymbolicLinkChain_ShouldRejectParentTraversalBeforeInvokingHandler(
+        string api,
+        bool chainedLinkFirst
+    )
+    {
+        var destinationDirectory = GetScratchPath("extract");
+        var archivePath = GetScratch2Path("symbolic-link-chain.tar");
+        Directory.CreateDirectory(destinationDirectory);
+        var links = new[] { ("d/x", ".."), ("a", "d/x/../secret.txt") };
+        using (var stream = File.Create(archivePath))
+        {
+            foreach (var (name, target) in chainedLinkFirst ? links.Reverse() : links)
+            {
+                WriteTarEntry(stream, name, (byte)'2', target, Array.Empty<byte>());
+            }
+            stream.Write(new byte[TarBlockSize * 2]);
+        }
+
+        var handlerCalls = 0;
+        var options = new ExtractionOptions
+        {
+            SymbolicLinkHandler = (path, target) =>
+            {
+                handlerCalls++;
+                Assert.Equal("..", target);
+                CreateReparsePoint(path, target);
+            },
+        };
+
+        var exception = await ExtractAsync(api, archivePath, destinationDirectory, options);
+
+        Assert.IsType<ExtractionException>(exception);
+        Assert.Equal(chainedLinkFirst ? 0 : 1, handlerCalls);
+    }
+
+    [Theory]
+    [InlineData("../lib/file")]
+    [InlineData("./../../lib/file")]
+    public async Task SymbolicLinkTargetWithLeadingParents_ShouldReachHandlerUnchanged(
+        string target
+    )
+    {
+        var destinationDirectory = GetScratchPath("extract");
+        var archivePath = GetScratch2Path("relative-link.tar");
+        Directory.CreateDirectory(destinationDirectory);
+        using (var stream = File.Create(archivePath))
+        {
+            WriteTarEntry(stream, "app/bin/link", (byte)'2', target, Array.Empty<byte>());
+            stream.Write(new byte[TarBlockSize * 2]);
+        }
+
+        string? receivedTarget = null;
+        var options = new ExtractionOptions
+        {
+            SymbolicLinkHandler = (_, value) => receivedTarget = value,
+        };
+
+        Assert.Null(await ExtractAsync("Archive", archivePath, destinationDirectory, options));
+        Assert.Equal(target, receivedTarget);
+    }
+
     private static void CreateReparsePoint(string linkPath, string linkTarget)
     {
         if (OperatingSystem.IsWindows())
