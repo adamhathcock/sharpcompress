@@ -75,6 +75,16 @@ internal sealed class DecodeTable
     // 'ushort' saves some memory and even provides a little speed gain
     // comparting to 'uint' here.
     public readonly ushort[] DecodeNum = new ushort[LARGEST_TABLE_SIZE];
+
+    public void Reset()
+    {
+        MaxNum = QuickBits = 0;
+        DecodeLen.AsSpan().Clear();
+        DecodePos.AsSpan().Clear();
+        QuickLen.AsSpan().Clear();
+        QuickNum.AsSpan().Clear();
+        DecodeNum.AsSpan().Clear();
+    }
 };
 
 internal struct UnpackBlockHeader
@@ -87,21 +97,21 @@ internal struct UnpackBlockHeader
     public bool TablePresent;
 };
 
-internal struct UnpackBlockTables
+internal sealed class UnpackBlockTables
 {
-    public DecodeTable LD; // Decode literals.
-    public DecodeTable DD; // Decode distances.
-    public DecodeTable LDD; // Decode lower bits of distances.
-    public DecodeTable RD; // Decode repeating distances.
-    public DecodeTable BD; // Decode bit lengths in Huffman table.
+    public readonly DecodeTable LD = new(); // Decode literals.
+    public readonly DecodeTable DD = new(); // Decode distances.
+    public readonly DecodeTable LDD = new(); // Decode lower bits of distances.
+    public readonly DecodeTable RD = new(); // Decode repeating distances.
+    public readonly DecodeTable BD = new(); // Decode bit lengths in Huffman table.
 
-    public void Init()
+    public void Reset()
     {
-        LD = new DecodeTable();
-        DD = new DecodeTable();
-        LDD = new DecodeTable();
-        RD = new DecodeTable();
-        BD = new DecodeTable();
+        LD.Reset();
+        DD.Reset();
+        LDD.Reset();
+        RD.Reset();
+        BD.Reset();
     }
 };
 
@@ -275,7 +285,7 @@ internal partial class Unpack
     private int ReadBorder;
 
     private UnpackBlockHeader BlockHeader;
-    private UnpackBlockTables BlockTables;
+    private readonly UnpackBlockTables BlockTables = new();
 
     private size_t WriteBorder;
 

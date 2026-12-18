@@ -19,6 +19,32 @@ namespace SharpCompress.Test.Rar;
 
 public class RarUnpackScratchTests : TestBase
 {
+    [Fact]
+    public void Rar5_Reset_Clears_And_Reuses_All_Decode_Tables()
+    {
+        var tables = new UnpackBlockTables();
+        var original = new[] { tables.LD, tables.DD, tables.LDD, tables.RD, tables.BD };
+        foreach (var table in original)
+        {
+            table.MaxNum = table.QuickBits = 1;
+            table.DecodeLen[0] = table.DecodePos[0] = 1;
+            table.QuickLen[0] = 1;
+            table.QuickNum[0] = table.DecodeNum[0] = 1;
+        }
+
+        tables.Reset();
+
+        Assert.Equal(original, new[] { tables.LD, tables.DD, tables.LDD, tables.RD, tables.BD });
+        foreach (var table in original)
+        {
+            Assert.Equal(
+                0u,
+                table.MaxNum | table.QuickBits | table.DecodeLen[0] | table.DecodePos[0]
+            );
+            Assert.Equal(0, table.QuickLen[0] | table.QuickNum[0] | table.DecodeNum[0]);
+        }
+    }
+
     [Theory]
     [InlineData("Rar5.rar")]
     [InlineData("Rar5.solid.rar")]
