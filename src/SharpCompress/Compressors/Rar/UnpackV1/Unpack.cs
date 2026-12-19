@@ -112,28 +112,25 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
 
     private int lowDistRepCount;
 
-    private static readonly int[] DBitLengthCounts =
+    // RAR 2.9–4 distance slots are fixed across entries and decoder resumes.
+    private static readonly (int Distance, int Bits)[] DistanceSlots29 = CreateDistanceSlots29();
+
+    private static (int Distance, int Bits)[] CreateDistanceSlots29()
     {
-        4,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        2,
-        14,
-        0,
-        12,
-    };
+        ReadOnlySpan<byte> counts = [4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 14, 0, 12];
+        var slots = new (int Distance, int Bits)[PackDef.DC];
+        var slot = 0;
+        var distance = 1;
+        for (var bits = 0; bits < counts.Length; bits++)
+        {
+            for (var i = 0; i < counts[bits]; i++)
+            {
+                slots[slot++] = (distance, bits);
+                distance += 1 << bits;
+            }
+        }
+        return slots;
+    }
 
     private FileHeader fileHeader;
 
@@ -225,26 +222,7 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
 
     private void Unpack29(bool solid)
     {
-        Span<int> DDecode = stackalloc int[PackDef.DC];
-        Span<byte> DBits = stackalloc byte[PackDef.DC];
-
         int Bits;
-
-        if (DDecode[1] == 0)
-        {
-            int Dist = 0,
-                BitLength = 0,
-                Slot = 0;
-            for (var I = 0; I < DBitLengthCounts.Length; I++, BitLength++)
-            {
-                var count = DBitLengthCounts[I];
-                for (var J = 0; J < count; J++, Slot++, Dist += (1 << BitLength))
-                {
-                    DDecode[Slot] = Dist;
-                    DBits[Slot] = (byte)BitLength;
-                }
-            }
-        }
 
         FileExtracted = true;
 
@@ -410,8 +388,8 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
                 }
 
                 var DistNumber = this.decodeNumber(DD);
-                var Distance = DDecode[DistNumber] + 1;
-                if ((Bits = DBits[DistNumber]) > 0)
+                (var Distance, Bits) = DistanceSlots29[DistNumber];
+                if (Bits > 0)
                 {
                     if (DistNumber > 9)
                     {

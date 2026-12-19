@@ -106,26 +106,7 @@ internal sealed partial class Unpack
 
     private async ValueTask Unpack29Async(bool solid, CancellationToken cancellationToken = default)
     {
-        int[] DDecode = new int[PackDef.DC];
-        byte[] DBits = new byte[PackDef.DC];
-
         int Bits;
-
-        if (DDecode[1] == 0)
-        {
-            int Dist = 0,
-                BitLength = 0,
-                Slot = 0;
-            for (var I = 0; I < DBitLengthCounts.Length; I++, BitLength++)
-            {
-                var count = DBitLengthCounts[I];
-                for (var J = 0; J < count; J++, Slot++, Dist += (1 << BitLength))
-                {
-                    DDecode[Slot] = Dist;
-                    DBits[Slot] = (byte)BitLength;
-                }
-            }
-        }
 
         FileExtracted = true;
 
@@ -292,8 +273,8 @@ internal sealed partial class Unpack
                 }
 
                 var DistNumber = this.decodeNumber(DD);
-                var Distance = DDecode[DistNumber] + 1;
-                if ((Bits = DBits[DistNumber]) > 0)
+                (var Distance, Bits) = DistanceSlots29[DistNumber];
+                if (Bits > 0)
                 {
                     if (DistNumber > 9)
                     {
