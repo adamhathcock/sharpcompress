@@ -326,7 +326,7 @@ public partial class SharpCompressStream
             {
                 if (!LeaveStreamOpen)
                 {
-                    await stream.DisposeAsyncCompat().ConfigureAwait(false);
+                    await stream.DisposeAsync().ConfigureAwait(false);
                 }
             }
             finally

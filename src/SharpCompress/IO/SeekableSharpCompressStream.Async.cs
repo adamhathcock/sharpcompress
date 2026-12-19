@@ -46,7 +46,7 @@ internal sealed partial class SeekableSharpCompressStream
         _isDisposed = true;
         if (!LeaveStreamOpen)
         {
-            await _stream.DisposeAsyncCompat().ConfigureAwait(false);
+            await _stream.DisposeAsync().ConfigureAwait(false);
         }
         await base.DisposeAsync().ConfigureAwait(false);
     }

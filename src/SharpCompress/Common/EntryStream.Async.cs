@@ -43,7 +43,7 @@ public partial class EntryStream
             }
         }
         await base.DisposeAsync().ConfigureAwait(false);
-        await _stream.DisposeAsyncCompat().ConfigureAwait(false);
+        await _stream.DisposeAsync().ConfigureAwait(false);
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
