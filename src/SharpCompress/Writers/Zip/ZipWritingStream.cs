@@ -155,11 +155,7 @@ public partial class ZipWriter
             }
             catch
             {
-#if SYNC_ONLY
-                encryptionStream.Dispose();
-#else
-                await encryptionStream.DisposeAsyncCompat().ConfigureAwait(false);
-#endif
+                await encryptionStream.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
         }
@@ -531,7 +527,7 @@ public partial class ZipWriter
 
             try
             {
-                await writeStream.DisposeAsyncCompat().ConfigureAwait(false);
+                await writeStream.DisposeAsync().ConfigureAwait(false);
                 if (!limitsExceeded)
                 {
                     await WritePostCompressionDataAsync(CancellationToken.None)
@@ -542,7 +538,7 @@ public partial class ZipWriter
             {
                 if (encryptionStream is not null)
                 {
-                    await encryptionStream.DisposeAsyncCompat().ConfigureAwait(false);
+                    await encryptionStream.DisposeAsync().ConfigureAwait(false);
                 }
             }
 

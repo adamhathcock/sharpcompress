@@ -582,7 +582,7 @@ public class TarFactory
                     {
                         if (reader?.ReusesProbe != true)
                         {
-                            await decoder.DisposeAsyncCompat().ConfigureAwait(false);
+                            await decoder.DisposeAsync().ConfigureAwait(false);
                         }
                     }
                     transferred = true;

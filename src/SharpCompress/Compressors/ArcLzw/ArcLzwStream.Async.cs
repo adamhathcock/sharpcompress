@@ -53,11 +53,7 @@ public partial class ArcLzwStream
         }
         catch
         {
-#if SYNC_ONLY
-            data.Dispose();
-#else
-            await data.DisposeAsyncCompat().ConfigureAwait(false);
-#endif
+            await data.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }

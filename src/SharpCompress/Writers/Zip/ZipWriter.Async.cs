@@ -55,7 +55,7 @@ public partial class ZipWriter
         }
         finally
         {
-            await output.DisposeAsyncCompat().ConfigureAwait(false);
+            await output.DisposeAsync().ConfigureAwait(false);
         }
         // base.DisposeAsync() is a no-op since _isDisposed is already set
         await base.DisposeAsync().ConfigureAwait(false);

@@ -93,7 +93,7 @@ public sealed class BZip2CompressionProvider : CompressionProviderBase
         }
         catch
         {
-            await buffered.DisposeAsyncCompat().ConfigureAwait(false);
+            await buffered.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }

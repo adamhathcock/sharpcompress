@@ -51,7 +51,7 @@ internal sealed partial class ProgressReportingStream
     {
         if (!_leaveOpen)
         {
-            await _baseStream.DisposeAsyncCompat().ConfigureAwait(false);
+            await _baseStream.DisposeAsync().ConfigureAwait(false);
         }
         await base.DisposeAsync().ConfigureAwait(false);
     }

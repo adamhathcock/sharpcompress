@@ -147,7 +147,7 @@ public class ForwardOnlyStream : AsyncDisposableStream
     {
         if (!_isDisposed)
         {
-            await _stream.DisposeAsyncCompat();
+            await _stream.DisposeAsync();
             _isDisposed = true;
         }
         await base.DisposeAsync();

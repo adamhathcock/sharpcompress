@@ -19,6 +19,6 @@
     <PackageVersion Include="System.Text.Encoding.CodePages" Version="10.0.16" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
-    <PackageVersion Include="Zomp.SyncMethodGenerator" Version="2.0.71" />
+    <PackageVersion Include="Zomp.SyncMethodGenerator" Version="2.0.75" />
   </ItemGroup>
 </Project>

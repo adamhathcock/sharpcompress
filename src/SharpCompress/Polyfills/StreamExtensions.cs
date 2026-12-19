@@ -9,6 +9,12 @@ namespace SharpCompress;
 
 public static class StreamExtensions
 {
+#if !STREAM_DISPOSEASYNC
+    // Use a classic extension method so the sync generator binds to Stream.Dispose().
+    internal static ValueTask DisposeAsync(this Stream stream) =>
+        new AsyncDisposeScope(stream).DisposeAsync();
+#endif
+
     extension(Stream stream)
     {
         public void Skip(long advanceAmount)
@@ -31,13 +37,6 @@ public static class StreamExtensions
         /// every target framework.
         /// </summary>
         internal AsyncDisposeScope DisposeAsyncScope() => new(stream);
-
-        /// <summary>
-        /// Disposes this stream, asynchronously where the runtime type supports it. Use where the static
-        /// type is <see cref="Stream"/>, which has no <c>DisposeAsync</c> on .NET Framework 4.8 /
-        /// .NET Standard 2.0.
-        /// </summary>
-        internal ValueTask DisposeAsyncCompat() => new AsyncDisposeScope(stream).DisposeAsync();
 
         public async ValueTask SkipAsync(CancellationToken cancellationToken = default)
         {

@@ -22,6 +22,23 @@ public class AsyncDisposalCompatibilityTests
     }
 
     [Fact]
+    public async ValueTask Stream_DisposeAsync_Uses_Runtime_Async_Disposable()
+    {
+        var source = new AsyncDisposeOnlyStream(true);
+        Stream stream = source;
+        await stream.DisposeAsync().ConfigureAwait(false);
+        Assert.True(source.AsyncDisposed);
+    }
+
+    [Fact]
+    public async ValueTask Stream_DisposeAsync_Closes_MemoryStream()
+    {
+        Stream stream = new MemoryStream();
+        await stream.DisposeAsync().ConfigureAwait(false);
+        Assert.False(stream.CanRead);
+    }
+
+    [Fact]
     public async ValueTask Stream_Disposal_Scope_Uses_Runtime_Async_Disposable()
     {
         var source = new AsyncDisposeOnlyStream(true);

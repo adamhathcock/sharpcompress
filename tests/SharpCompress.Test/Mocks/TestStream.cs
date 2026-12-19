@@ -56,7 +56,7 @@ public class TestStream(Stream stream, bool read, bool write, bool seek) : Async
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
-        await stream.DisposeAsyncCompat();
+        await stream.DisposeAsync();
         IsDisposed = true;
     }
 

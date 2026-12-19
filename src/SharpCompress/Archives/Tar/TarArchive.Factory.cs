@@ -251,11 +251,7 @@ public partial class TarArchive
         }
         catch
         {
-#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_0_OR_GREATER
             await sourceStream.DisposeAsync().ConfigureAwait(false);
-#else
-            sourceStream.Dispose();
-#endif
             throw;
         }
     }

@@ -80,7 +80,7 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
             {
                 if (decodedProbe is not null)
                 {
-                    await decodedProbe.DisposeAsyncCompat().ConfigureAwait(false);
+                    await decodedProbe.DisposeAsync().ConfigureAwait(false);
                 }
             }
             finally
@@ -92,7 +92,7 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         {
             if (ownedSource is not null)
             {
-                await ownedSource.DisposeAsyncCompat().ConfigureAwait(false);
+                await ownedSource.DisposeAsync().ConfigureAwait(false);
             }
         }
     }

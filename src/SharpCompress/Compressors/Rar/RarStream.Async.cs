@@ -25,7 +25,7 @@ internal partial class RarStream
         ReleaseReadBuffer();
         try
         {
-            await readStream.DisposeAsyncCompat().ConfigureAwait(false);
+            await readStream.DisposeAsync().ConfigureAwait(false);
         }
         finally
         {

@@ -7,7 +7,7 @@ public abstract partial class Volume
 {
     public virtual async ValueTask DisposeAsync()
     {
-        await _actualStream.DisposeAsyncCompat().ConfigureAwait(false);
+        await _actualStream.DisposeAsync().ConfigureAwait(false);
         GC.SuppressFinalize(this);
     }
 }

@@ -34,7 +34,7 @@ internal partial class WinzipAesCryptoStream
         finally
         {
             ReleaseResources();
-            await _stream.DisposeAsyncCompat().ConfigureAwait(false);
+            await _stream.DisposeAsync().ConfigureAwait(false);
         }
         await base.DisposeAsync().ConfigureAwait(false);
     }
