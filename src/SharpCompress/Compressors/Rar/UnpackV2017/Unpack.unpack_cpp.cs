@@ -309,10 +309,8 @@ internal sealed partial class Unpack : BitInput
             OldDistPtr = 0;
             LastDist = LastLength = 0;
             //    memset(Window,0,MaxWinSize);
-            //memset(&BlockTables,0,sizeof(BlockTables));
-            BlockTables = new UnpackBlockTables();
-            // sharpcompress: no default ctor for struct
-            BlockTables.Init();
+            // Non-solid entries start with empty tables; solid entries inherit them.
+            BlockTables.Reset();
             UnpPtr = WrPtr = 0;
             WriteBorder = Math.Min(MaxWinSize, UNPACK_MAX_WRITE) & MaxWinMask;
         }

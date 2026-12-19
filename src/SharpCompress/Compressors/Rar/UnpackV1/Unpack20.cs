@@ -236,10 +236,9 @@ internal partial class Unpack
                     return;
                 }
             }
-            --destUnpSize;
         }
 
-        while (destUnpSize >= 0)
+        while (destUnpSize > 0)
         {
             unpPtr &= PackDef.MAXWINMASK;
 
@@ -250,7 +249,7 @@ internal partial class Unpack
                     break;
                 }
             }
-            if (((wrPtr - unpPtr) & PackDef.MAXWINMASK) < 270 && wrPtr != unpPtr)
+            if (ShouldWriteLegacyWindow())
             {
                 oldUnpWriteBuf();
                 if (suspended)
