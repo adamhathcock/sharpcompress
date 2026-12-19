@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.GZip;
@@ -130,8 +129,7 @@ public class AsyncTests : TestBase
     [Fact]
     public async ValueTask Async_With_Cancellation_Token()
     {
-        using var cts = new CancellationTokenSource();
-        cts.CancelAfter(10000); // 10 seconds should be plenty
+        var token = TestContext.Current.CancellationToken;
 
         var testArchive = Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar.gz");
 #if NETFRAMEWORK
@@ -141,10 +139,10 @@ public class AsyncTests : TestBase
 #endif
         await using var reader = await ReaderFactory.OpenAsyncReader(
             new AsyncOnlyStream(stream),
-            cancellationToken: cts.Token
+            cancellationToken: token
         );
 
-        await reader.WriteAllToDirectoryAsync(SCRATCH_FILES_PATH, cancellationToken: cts.Token);
+        await reader.WriteAllToDirectoryAsync(SCRATCH_FILES_PATH, cancellationToken: token);
 
         // Just verify some files were extracted
         var extractedFiles = Directory.GetFiles(
