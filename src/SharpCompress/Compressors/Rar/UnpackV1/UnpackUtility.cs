@@ -16,6 +16,14 @@ internal static class UnpackUtility
         long bitField = input.GetBits() & 0xfffe;
         var decodeLen = dec.DecodeLen;
 
+        // Short (frequent) codes: one table lookup
+        if (bitField < decodeLen[dec.QuickBits])
+        {
+            var code = (int)(bitField >> (16 - dec.QuickBits));
+            input.AddBits(dec.QuickLen[code]);
+            return dec.QuickNum[code];
+        }
+
         // Binary search to find the bit length - faster than nested ifs
         int bits = FindDecodeBits(bitField, decodeLen);
 
@@ -115,5 +123,23 @@ internal static class UnpackUtility
             }
         }
         dec.MaxNum = size;
+
+        // Quick decode tables (as unrar's MakeDecodeTables): for every QuickBits-bit prefix of a code
+        // that is not longer than QuickBits, its bit length and alphabet item
+        var quickSize = 1 << dec.QuickBits;
+        var decodeLen = dec.DecodeLen;
+        for (var code = 0; code < quickSize; code++)
+        {
+            long bitField = code << (16 - dec.QuickBits);
+            var bits = FindDecodeBits(bitField, decodeLen);
+            var n = dec.DecodePos[bits] + (int)((bitField - decodeLen[bits - 1]) >> (16 - bits));
+            if (n >= dec.MaxNum)
+            {
+                n = 0;
+            }
+
+            dec.QuickLen[code] = (byte)bits;
+            dec.QuickNum[code] = (ushort)dec.DecodeNum[n];
+        }
     }
 }
