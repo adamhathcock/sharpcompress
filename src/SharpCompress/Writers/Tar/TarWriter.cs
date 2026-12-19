@@ -155,12 +155,25 @@ public partial class TarWriter : AbstractWriter
         header.Metadata = metadata;
         header.Write(OutputStream.NotNull(), HeaderBuffer);
         var progressStream = WrapWithProgress(source, filename);
-        size = progressStream.TransferTo(
+        var written = progressStream.TransferTo(
             OutputStream.NotNull(),
             realSize,
             WriterOptions.BufferSize
         );
-        PadTo512(size.Value);
+        ThrowIfShort(filename, written, realSize);
+        PadTo512(written);
+    }
+
+    // The header already promises realSize bytes. Padding a shorter entry
+    // to 512 would put the next header where readers expect data.
+    private static void ThrowIfShort(string filename, long written, long expected)
+    {
+        if (written < expected)
+        {
+            throw new ArchiveOperationException(
+                $"The source stream for '{filename}' ended after {written} of {expected} bytes."
+            );
+        }
     }
 
     private void PadTo512(long size)

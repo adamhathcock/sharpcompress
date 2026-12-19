@@ -137,6 +137,7 @@ public partial class TarWriter
                 cancellationToken
             )
             .ConfigureAwait(false);
+        ThrowIfShort(filename, written, realSize);
         await PadTo512Async(written, cancellationToken).ConfigureAwait(false);
     }
 
