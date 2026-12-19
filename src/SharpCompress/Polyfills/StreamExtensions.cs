@@ -9,6 +9,11 @@ namespace SharpCompress;
 
 public static class StreamExtensions
 {
+#if !STREAM_DISPOSEASYNC
+    // Use a classic extension method so the sync generator binds to Stream.Dispose().
+    internal static ValueTask DisposeAsync(this Stream stream) => stream.DisposeAsyncCompat();
+#endif
+
     extension(Stream stream)
     {
         public void Skip(long advanceAmount)

@@ -82,11 +82,7 @@ internal partial class MarkHeader
         {
             if (!leaveStreamOpen)
             {
-#if SYNC_ONLY
-                stream.Dispose();
-#else
-                await stream.DisposeAsyncCompat().ConfigureAwait(false);
-#endif
+                await stream.DisposeAsync().ConfigureAwait(false);
             }
             throw new InvalidFormatException("Error trying to read rar signature.", e);
         }

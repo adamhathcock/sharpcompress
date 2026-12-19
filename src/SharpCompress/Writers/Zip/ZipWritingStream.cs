@@ -155,11 +155,7 @@ public partial class ZipWriter
             }
             catch
             {
-#if SYNC_ONLY
-                encryptionStream.Dispose();
-#else
-                await encryptionStream.DisposeAsyncCompat().ConfigureAwait(false);
-#endif
+                await encryptionStream.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
         }
