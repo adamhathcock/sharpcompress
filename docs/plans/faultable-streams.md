@@ -1,0 +1,214 @@
+# Entry stream failures and disposal
+
+**Phases 1 and 2 complete.** The audit used `12f84527` (PR #1553 plus the TAR disposal fix).
+Six fixtures reproduced a second exception during disposal in 11 sync/async
+cases. Start with ARJ method 1: its decoder already implements `IFaultableStream`,
+but only marks cancellation during decoding as a fault. RAR and the LZMA-based
+paths need separate decisions about which stream owns the failure.
+
+## Progress
+
+- [x] Phase 1 — Inventory reader streams, trace cleanup, reproduce failures and prioritize follow-up.
+- [x] Phase 2 — Define when a failure prevents reaching the next entry and when the reader can recover.
+- [ ] Phase 3 — Decide how wrappers expose faults and how cleanup releases resources after a failed drain.
+- [ ] Phase 4 — Fix confirmed cases by format, each with a failing regression test first.
+- [ ] Phase 5 — Verify consistent behavior across sync/async, partial reads, cancellation and stream ownership.
+
+## Phase 1: where cleanup can fail
+
+[`AbstractReader`](../../src/SharpCompress/Readers/AbstractReader.cs) and its
+[async counterpart](../../src/SharpCompress/Readers/AbstractReader.Async.cs)
+wrap the file part's decoded stream in `EntryStream`, except for the RAR and
+7Zip construction paths below. `WriteEntryTo` also opens and disposes this
+stream. Advancing past an unopened entry can instead skip known compressed
+bytes directly when a raw stream is available. That path bypasses `EntryStream`.
+
+1. [`EntryStream.Dispose`](../../src/SharpCompress/Common/EntryStream.cs) and
+   [`DisposeAsync`](../../src/SharpCompress/Common/EntryStream.Async.cs) normally
+   drain an unfinished entry. `ShouldSkipToEndOfEntry` checks completion and
+   reader cancellation first. It checks `IFaultableStream` only on the immediate
+   stream. A reported fault cancels the reader and suppresses the drain.
+2. If draining throws, execution never reaches inner disposal. The disposed
+   flag is already set, so a second disposal cannot finish cleanup. A drain
+   exception can also replace the original exception during stack unwinding.
+3. Suppressing the drain still allows decoder repositioning and inner disposal.
+   Sync cleanup looks up Deflate/LZMA in `IStreamStack`; async cleanup checks
+   `BaseStream()` and uses `FlushAsync`. Review both before changing this path.
+   TAR additionally skips unread data and padding itself unless faulted.
+4. Direct archive entry streams generally bypass `EntryStream`. For example,
+   `TarArchiveEntry` returns the part stream directly. The reader cancellation
+   policy applies to readers, including readers obtained from archives.
+   Optional checksum validation in `ReaderExtractor` and `ArchiveEntryExtractor`
+   wraps the returned stream externally. A validation failure at a known
+   boundary can have different recovery semantics from a mid-entry failure.
+
+### Reader inventory
+
+Chains run from the immediate child of `EntryStream` toward the input. The
+table covers built-in readers and default providers; custom providers can
+return different streams. Empty entries may use `Stream.Null`.
+
+| Reader | Construction and cleanup implications |
+| --- | --- |
+| [TAR](../../src/SharpCompress/Common/Tar/TarReadOnlySubStream.cs) | `TarReadOnlySubStream` → plain input or wrapper decoder (GZip, BZip2, LZip, XZ, Zstandard or LZW). Premature EOF sets `IsFaulted` and prevents both padding skips. An exception thrown by the decoder bypasses that EOF check. |
+| [ARJ](../../src/SharpCompress/Common/Arj/ArjFilePart.cs) | Stored: `ReadOnlySubStream`; methods 1–3: `LhaStream<Lh7DecoderCfg>`; method 4: `LHDecoderStream`. Only [LhaStream](../../src/SharpCompress/Compressors/Arj/LhaStream.Async.cs) signals a fault, on cancellation inside `DecodeAsync`. Pre-cancelled reads exit before decoding. |
+| [RAR](../../src/SharpCompress/Readers/Rar/RarReader.cs) | `RarCrcStream` or `RarBLAKE2spStream` → unpacker and multi-volume input. Integrity checks occur on reads. `RarStream` disposes the volume stream. Distinguish incomplete unpacking from a checksum failure at the boundary. |
+| [ZIP](../../src/SharpCompress/Common/Zip/StreamingZipFilePart.Async.cs) | Provider decoder or stored stream over optional crypto and packed input. Stored data can use `DataDescriptorStream`. Descriptor or ZIP64 entries can add a non-disposing `SharpCompressStream` around the decoder; it does not forward fault state. Test both shapes. |
+| [GZip](../../src/SharpCompress/Common/GZip/GZipFilePart.cs) | Deflate provider over the input after header processing. `GZipChecksumValidationStream` is added by extraction with validation enabled. Opening a raw reader entry alone does not exercise that validation. |
+| [LZW](../../src/SharpCompress/Common/Lzw/LzwFilePart.cs) | LZW provider over input. Plain `.Z` has no reliable expected output length for this probe. |
+| [ACE](../../src/SharpCompress/Common/Ace/AceFilePart.cs) | Stored `ReadOnlySubStream`; unsupported methods fail before an entry stream is returned. |
+| [ARC](../../src/SharpCompress/Common/Arc/ArcFilePart.cs) | `ReadOnlySubStream`, `RunLength90Stream`, `SqueezeStream` or `ArcLzwStream`, depending on method. `ArcEntry.Size` throws `NotImplementedException`; skip that comparison. |
+| [7Zip](../../src/SharpCompress/Archives/SevenZip/SevenZipArchive.cs) | `ExtractAllEntries` uses `SevenZipReader` → `ReadOnlySubStream` → shared folder decoder. Async entry construction uses the same path. Rewind is disabled, the substream leaves the folder open, and the reader disposes it on folder change or shutdown. |
+
+`ReadOnlySubStream` itself only disposes its input when it owns it. Neither it
+nor `SharpCompressStream` implements `IFaultableStream`. A hidden fault in
+those wrappers is a design risk; the probes below do not establish that
+either wrapper hid a reported fault.
+
+## Reproduction and results
+
+Local .NET 10, macOS arm64, default providers. No fixtures were modified.
+For each case in [tests/TestArchives/Archives](../../tests/TestArchives/Archives):
+
+1. Run once on the intact bytes and once on `new MemoryStream(bytes, 0, bytes.Length / 2, false)`.
+   Use `ReaderOptions.ForExternalStream` and `ReaderFactory.OpenReader` or
+   `OpenAsyncReader`. For 7Zip use `SevenZipArchive` and `ExtractAllEntries`
+   (or their async equivalents). For the standalone GZip check explicitly use
+   `GZipReader` on `Tar.tar.gz` to bypass TAR detection.
+2. Move through every entry, including directories. Open the entry stream,
+   record the declared size when available, and read until zero with an
+   8,192-byte buffer (`Read(byte[], offset, count)` or `ReadAsync(Memory<byte>)`).
+   Count bytes returned by completed calls.
+3. Catch the read exception **before** disposing. Independently catch
+   `Dispose` or `DisposeAsync`, inspect its stack and record `reader.Cancelled`.
+   Stop on the first exception or short entry. Dispose the reader and input.
+   Entry numbers below are one-based. All intact controls reached the end.
+
+### Confirmed duplicate exceptions
+
+Each affected entry declared 40,372 bytes. The second exception had the same
+type as the first, its stack included `EntryStream.SkipEntry` or `SkipEntryAsync`,
+and `Cancelled` stayed false. These failures occurred during the retry,
+before the inner stream's own disposal.
+
+| Half-length fixture | Entry | Bytes returned | Sync read and disposal | Async read and disposal |
+| --- | ---: | ---: | --- | --- |
+| `Arj.method1.arj` | 2 | 8,192 | `IncompleteArchiveException` | `IncompleteArchiveException` |
+| `Rar.rar` | 3 | 10,504 | `ArchiveOperationException` | `ArchiveOperationException` |
+| `Rar5.rar` | 2 | 13,383 | `ArchiveOperationException` | `ArchiveOperationException` |
+| `Zip.lzma.zip` | 5 | 8,192 | `DataErrorException` | `IncompleteArchiveException` |
+| `Tar.tar.lz` | 5 | 8,192 | `DataErrorException` | `IncompleteArchiveException` |
+| `Tar.tar.xz` | 5 | 8,192 | `DataErrorException` | Reader open failed with `InvalidFormatException` |
+
+### Other outcomes
+
+- **Expected fault handling:** `Tar.tar`, `Tar.tar.gz` and `Tar.tar.Z` raised
+  `IncompleteArchiveException` on entry 5 in both modes. Disposal succeeded
+  and the reader was cancelled.
+- **Short reads without a reported fault:** `Zip.deflate.zip` (13,118 bytes),
+  `Arj.method4.arj` (11,463) and `Ace.store.ace` (5,319) each returned fewer
+  than 40,372 bytes in both modes. Standalone GZip returned 60,470 bytes
+  versus 105,472 intact; its truncated trailer cannot supply a trustworthy
+  size. Investigate detection separately. Propagating fault state alone
+  cannot fix an undetected short read.
+- **Failure outside entry reads:** `Tar.tar.bz2`, `Tar.tar.zst` and
+  `7Zip.solid.7z` failed during reader setup; `Zip.bzip2.zip` failed opening
+  entry 5; `Zip.deflate.dd.zip` failed advancing to entry 4. As a separate
+  corrupt-input check, the unmodified `TarCorrupted.tar` failed advancing
+  to entry 66 with `IncompleteArchiveException` in both modes.
+- **Inconclusive:** `Arc.uncompressed.arc`, `Arc.squeezed.arc` and
+  `large_test.txt.Z` reached the end without a reported error. That does
+  not establish that all expected output was delivered.
+
+The probe used seekable inputs and a single cut point. It did not exercise
+all codecs, non-seekable wrappers, multi-volume loss, encrypted data, or
+failures inside an already-open solid folder. Keep those as targeted
+follow-ups. Existing TAR truncation, corrupt TAR and ARJ async tests passed
+(35 tests):
+
+```sh
+dotnet test tests/SharpCompress.Test -f net10.0 --filter 'FullyQualifiedName~TarTruncatedEntryTests|FullyQualifiedName~Tar_Corrupted|FullyQualifiedName~ArjReaderAsyncTests'
+```
+
+## Phase 2: failure and disposal contract
+
+This section defines the target behavior for the remaining phases. It applies
+to sync and async reader entry streams, including explicit skips and the
+implicit skips performed by disposal. Direct archive streams share the cleanup
+rules; only a reader can be cancelled. No new public API is required.
+
+### When to report a fault
+
+The stream that knows the format or decoder state sets `IsFaulted` before
+propagating a failure if it can no longer safely finish the entry. Finishing
+includes consuming required padding, restoring the input position and retaining
+any decoder state needed by the next entry in a solid archive. Once set, the
+flag remains true for that stream. Reading the flag must never perform I/O.
+
+Base the decision on the state at the failure site. The same exception type
+can occur before any input is consumed or after a decoder has lost its place.
+
+| Event | Required behavior |
+| --- | --- |
+| Argument error or cancellation before decoding starts | Preserve the error and stream state. A valid retry can continue at the same byte. |
+| Zero-length read or positive short read | Keep the entry open. Neither result establishes EOF. |
+| Healthy partial read followed by disposal | Drain and align normally unless the reader was explicitly cancelled. The next entry must remain readable. |
+| Premature EOF with required bytes outstanding | Report truncation and mark the stream faulted. A shorter payload must not be treated as successful completion. |
+| Decoder failure or cancellation after consuming input | Allow retry only if the decoder can resume consistently. Otherwise mark the stream faulted and propagate the original exception, including cancellation. |
+| Checksum mismatch after the boundary is established | Report the mismatch once. Allow advancement only if the next position and any shared decoder state are valid. Never repeat validation during cleanup. |
+| Destination write failure or caller cancellation outside the decoder | Do not infer decoder damage. Preserve the caller's error and follow normal partial-read cleanup when safe. |
+
+If the format cannot establish whether the reader can resume safely after a
+decoder failure, cancel the reader. A decoder fault does not authorize seeking
+past compressed data or reconstructing shared state from an assumed offset.
+
+### Error precedence and lifecycle
+
+1. **Read or explicit skip fails irrecoverably.** Propagate the original
+   exception with its stack intact. Further reads or skips on the faulted
+   entry must fail without touching input. Preserve existing format-specific
+   exceptions for these explicit retries. Disposal must neither retry the
+   operation nor throw the same error again.
+2. **Disposal discovers the first failure.** Stop the drain or repositioning
+   operation immediately. Propagate that failure after cleanup, even when a
+   later cleanup step also fails. If the boundary is unsafe, cancel the reader
+   before disposal exits. A second disposal is a no-op.
+3. **Release resources on every path.** Attempt each owned cleanup once,
+   including after a failed drain. Skip decoder flush, padding, validation
+   and repositioning that would consume or replay faulted input. Respect
+   `LeaveStreamOpen` and ownership of shared folder and volume streams.
+   Surface an independent cleanup error when it is the first failure. Where
+   SharpCompress controls both the operation and cleanup, preserve the first
+   exception if both fail. A stream cannot observe unrelated exceptions
+   unwinding through a caller's own `using` block.
+4. **Advancement.** By the time a faulted entry is disposed, its reader must
+   report `Cancelled`. Subsequent `MoveToNextEntry` and `MoveToNextEntryAsync`
+   must throw `ReaderCancelledException` without reading another header.
+   Explicit reader cancellation is sufficient to suppress draining; it does
+   not by itself mean the decoder faulted.
+
+### Acceptance checks for implementation
+
+- Use [ARJ cancellation tests](../../tests/SharpCompress.Test/Arj/ArjReaderAsyncTests.cs)
+  as controls for pre-cancellation and interrupted decoding. Add method 1
+  truncation: the first read fails, disposal performs no further reads and
+  advancement reports cancellation.
+- Use [TAR truncation tests](../../tests/SharpCompress.Test/Tar/TarTruncatedEntryTests.cs)
+  as the EOF control. Repeat with `Tar.tar.lz` to cover an exception thrown
+  below the TAR substream. Check explicit retry without additional input.
+- Inject a first failure during disposal, then a secondary cleanup failure.
+  Assert exception identity, cancellation, disposal counts, and external
+  stream ownership. Repeat with an earlier read failure and with a healthy
+  partially read entry followed by a second entry.
+- Exercise `ReadByte`, array and memory reads, zero-length requests, explicit
+  skip and `WriteEntryTo` where applicable. Run sync and async paths, including
+  async-only input. Verify a boundary-safe checksum failure permits advancement.
+
+### Handoff to Phase 3
+
+Choose how an outer wrapper reports an inner fault and how cleanup preserves
+the first error. Compare TAR over LZip with ZIP both with and without a
+non-disposing wrapper. Account for two current `EntryStream` details: a
+zero-length read returning zero sets `_completed`, which bypasses the fault
+check, and a failed drain exits before inner disposal. Resolve these before
+rolling out the contract by format.
