@@ -8,3 +8,12 @@ internal interface IFaultableStream
 {
     bool IsFaulted { get; }
 }
+
+/// <summary>
+/// The entry failed validation after consuming its last packed byte. An independent
+/// next entry can still be read, but a solid decoder may depend on the damaged data.
+/// </summary>
+internal interface IEntryBoundary
+{
+    bool AtEntryBoundary { get; }
+}

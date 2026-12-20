@@ -24,14 +24,14 @@ public partial class EntryStream
             return;
         }
         _isDisposed = true;
-        var failed = CancelIfFaulted();
+        var failed = CheckForFault();
         try
         {
-            if (!_reader.Cancelled && !_completed)
+            if (!failed && !_reader.Cancelled && !_completed)
             {
                 await SkipEntryAsync().ConfigureAwait(false);
             }
-            if (DecoderToRewind() is { } decoder)
+            if (!failed && DecoderToRewind() is { } decoder)
             {
                 await decoder.FlushAsync().ConfigureAwait(false);
             }
@@ -39,7 +39,7 @@ public partial class EntryStream
         catch
         {
             failed = true;
-            _reader.Cancel();
+            CancelUnlessAtBoundary();
             if (!_preserveFailure)
             {
                 throw;

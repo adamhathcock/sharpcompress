@@ -9,9 +9,19 @@ using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Rar;
 
-internal partial class RarStream : AsyncDisposableStream, IFaultableStream
+internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEntryBoundary
 {
     public bool IsFaulted { get; private set; }
+    public bool AtEntryBoundary { get; private set; }
+
+    protected InvalidFormatException ChecksumMismatch(string message)
+    {
+        IsFaulted = true;
+        AtEntryBoundary =
+            _position == Length
+            && readStream is MultiVolumeReadOnlyStreamBase { PartConsumed: true };
+        return new InvalidFormatException(message);
+    }
 
     private readonly IRarUnpack unpack;
     private readonly FileHeader fileHeader;

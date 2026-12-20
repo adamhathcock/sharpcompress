@@ -34,19 +34,22 @@ public partial class EntryStream : AsyncDisposableStream
             return;
         }
         _isDisposed = true;
-        var failed = CancelIfFaulted();
+        var failed = CheckForFault();
         try
         {
-            if (!_reader.Cancelled && !_completed)
+            if (!failed && !_reader.Cancelled && !_completed)
             {
                 SkipEntry();
             }
-            DecoderToRewind()?.Flush();
+            if (!failed)
+            {
+                DecoderToRewind()?.Flush();
+            }
         }
         catch
         {
             failed = true;
-            _reader.Cancel();
+            CancelUnlessAtBoundary();
             if (!_preserveFailure)
             {
                 throw;
@@ -66,14 +69,22 @@ public partial class EntryStream : AsyncDisposableStream
         }
     }
 
-    private bool CancelIfFaulted()
+    private bool CheckForFault()
     {
         if (_stream is not IFaultableStream { IsFaulted: true })
         {
             return false;
         }
-        _reader.Cancel();
+        CancelUnlessAtBoundary();
         return true;
+    }
+
+    private void CancelUnlessAtBoundary()
+    {
+        if (_stream is not IEntryBoundary { AtEntryBoundary: true } || _reader.Entry.IsSolid)
+        {
+            _reader.Cancel();
+        }
     }
 
     private Stream? DecoderToRewind()
