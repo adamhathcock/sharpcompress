@@ -47,7 +47,11 @@ internal static partial class TarHeaderFactory
                         break;
                     case StreamingMode.Streaming:
                         {
-                            header.PackedStream = new TarReadOnlySubStream(stream, header.Size);
+                            header.PackedStream = new TarReadOnlySubStream(
+                                stream,
+                                header.Size,
+                                drainOnDispose: false
+                            );
                         }
                         break;
                     default:

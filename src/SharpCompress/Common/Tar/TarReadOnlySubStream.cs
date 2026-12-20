@@ -1,21 +1,27 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
 
 namespace SharpCompress.Common.Tar;
 
-internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
+internal partial class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
 {
     private readonly Stream _stream;
+
+    // Reader entries are drained by EntryStream unless the reader was cancelled.
+    // Direct archive streams own their own alignment.
+    private readonly bool _drainOnDispose;
 
     private bool _isDisposed;
     private bool _isPositionedAtNextEntry;
     private long _amountRead;
 
-    public TarReadOnlySubStream(Stream stream, long bytesToRead)
+    public TarReadOnlySubStream(Stream stream, long bytesToRead, bool drainOnDispose = true)
     {
         _stream = stream;
+        _drainOnDispose = drainOnDispose;
         BytesLeftToRead = bytesToRead;
     }
 
@@ -28,7 +34,7 @@ internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
         }
 
         _isDisposed = true;
-        if (disposing)
+        if (disposing && _drainOnDispose)
         {
             AdvanceToNextHeader();
         }
@@ -44,7 +50,10 @@ internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
         }
 
         _isDisposed = true;
-        await AdvanceToNextHeaderAsync().ConfigureAwait(false);
+        if (_drainOnDispose)
+        {
+            await AdvanceToNextHeaderAsync().ConfigureAwait(false);
+        }
 
         GC.SuppressFinalize(this);
         await base.DisposeAsync().ConfigureAwait(false);
@@ -57,10 +66,15 @@ internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
     // The header promised more data than the source holds: a truncated archive, or a
     // compressed tar whose decompressor stopped early. Returning 0 here would hand out a
     // short entry, and the forward-only reader would then end without an error.
-    private IncompleteArchiveException EntryDataEnded()
+    private static IncompleteArchiveException EntryDataEnded() =>
+        new("Unexpected end of stream reading TAR entry data.");
+
+    private void ThrowIfFaulted()
     {
-        IsFaulted = true;
-        return new("Unexpected end of stream reading TAR entry data.");
+        if (IsFaulted)
+        {
+            throw new InvalidOperationException("The TAR entry cannot resume after a failed read.");
+        }
     }
 
     private void AdvanceToNextHeader()
@@ -131,88 +145,81 @@ internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
         set => throw new NotSupportedException();
     }
 
-    public override int Read(byte[] buffer, int offset, int count)
+    public override int ReadByte()
     {
-        if (BytesLeftToRead <= 0)
+        ThrowIfFaulted();
+        try
         {
-            AdvanceToNextHeader();
-            return 0;
-        }
-        if (BytesLeftToRead < count)
-        {
-            count = (int)BytesLeftToRead;
-        }
-        var read = _stream.Read(buffer, offset, count);
-        if (read > 0)
-        {
-            BytesLeftToRead -= read;
-            _amountRead += read;
+            if (BytesLeftToRead <= 0)
+            {
+                AdvanceToNextHeader();
+                return -1;
+            }
+            var value = _stream.ReadByte();
+            if (value == -1)
+            {
+                throw EntryDataEnded();
+            }
+            --BytesLeftToRead;
+            ++_amountRead;
             if (BytesLeftToRead == 0)
             {
                 AdvanceToNextHeader();
             }
+            return value;
         }
-        else if (count > 0)
+        catch
         {
-            throw EntryDataEnded();
+            IsFaulted = true;
+            throw;
         }
-        return read;
     }
 
-    public override int ReadByte()
-    {
-        if (BytesLeftToRead <= 0)
-        {
-            AdvanceToNextHeader();
-            return -1;
-        }
-        var value = _stream.ReadByte();
-        if (value == -1)
-        {
-            throw EntryDataEnded();
-        }
-        --BytesLeftToRead;
-        ++_amountRead;
-        if (BytesLeftToRead == 0)
-        {
-            AdvanceToNextHeader();
-        }
-        return value;
-    }
-
-    public override async System.Threading.Tasks.Task<int> ReadAsync(
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    public override async Task<int> ReadAsync(
         byte[] buffer,
         int offset,
         int count,
-        System.Threading.CancellationToken cancellationToken
+        CancellationToken cancellationToken
     )
     {
-        if (BytesLeftToRead <= 0)
+        ThrowHelper.ValidateReadArguments(buffer, offset, count);
+        cancellationToken.ThrowIfCancellationRequested();
+        ThrowIfFaulted();
+        try
         {
-            await AdvanceToNextHeaderAsync().ConfigureAwait(false);
-            return 0;
-        }
-        if (BytesLeftToRead < count)
-        {
-            count = (int)BytesLeftToRead;
-        }
-        var read = await _stream
-            .ReadAsync(buffer, offset, count, cancellationToken)
-            .ConfigureAwait(false);
-        if (read > 0)
-        {
-            BytesLeftToRead -= read;
-            _amountRead += read;
-            if (BytesLeftToRead == 0)
+            if (BytesLeftToRead <= 0)
             {
                 await AdvanceToNextHeaderAsync().ConfigureAwait(false);
+                return 0;
             }
+            if (BytesLeftToRead < count)
+            {
+                count = (int)BytesLeftToRead;
+            }
+            var read = await _stream
+                .ReadAsync(buffer, offset, count, cancellationToken)
+                .ConfigureAwait(false);
+            if (read > 0)
+            {
+                BytesLeftToRead -= read;
+                _amountRead += read;
+                if (BytesLeftToRead == 0)
+                {
+                    await AdvanceToNextHeaderAsync().ConfigureAwait(false);
+                }
+            }
+            else if (count > 0)
+            {
+                throw EntryDataEnded();
+            }
+            return read;
         }
-        else if (count > 0)
+        catch
         {
-            throw EntryDataEnded();
+            IsFaulted = true;
+            throw;
         }
-        return read;
     }
 
 #if !LEGACY_DOTNET
@@ -221,30 +228,40 @@ internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
         System.Threading.CancellationToken cancellationToken = default
     )
     {
-        if (BytesLeftToRead <= 0)
+        cancellationToken.ThrowIfCancellationRequested();
+        ThrowIfFaulted();
+        try
         {
-            await AdvanceToNextHeaderAsync().ConfigureAwait(false);
-            return 0;
-        }
-        if (BytesLeftToRead < buffer.Length)
-        {
-            buffer = buffer.Slice(0, (int)BytesLeftToRead);
-        }
-        var read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        if (read > 0)
-        {
-            BytesLeftToRead -= read;
-            _amountRead += read;
-            if (BytesLeftToRead == 0)
+            if (BytesLeftToRead <= 0)
             {
                 await AdvanceToNextHeaderAsync().ConfigureAwait(false);
+                return 0;
             }
+            if (BytesLeftToRead < buffer.Length)
+            {
+                buffer = buffer.Slice(0, (int)BytesLeftToRead);
+            }
+            var read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read > 0)
+            {
+                BytesLeftToRead -= read;
+                _amountRead += read;
+                if (BytesLeftToRead == 0)
+                {
+                    await AdvanceToNextHeaderAsync().ConfigureAwait(false);
+                }
+            }
+            else if (buffer.Length > 0)
+            {
+                throw EntryDataEnded();
+            }
+            return read;
         }
-        else if (buffer.Length > 0)
+        catch
         {
-            throw EntryDataEnded();
+            IsFaulted = true;
+            throw;
         }
-        return read;
     }
 #endif
 

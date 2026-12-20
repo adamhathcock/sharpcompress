@@ -230,6 +230,20 @@ public partial class LzmaStream
         _bufferedAsyncInputReady || (!_isLzma2 && _rangeDecoder!.CanBufferLzmaInput);
 #endif
 
+    private bool CanResumeRead(Exception error, long startPosition)
+    {
+#if !LEGACY_DOTNET
+        // Buffered LZMA keeps a partial fill and checks cancellation before entering
+        // the decoder. Once this read produced output it cannot replay that output.
+        return error is OperationCanceledException
+            && !_isLzma2
+            && _position == startPosition
+            && CanDecodeBufferedInput;
+#else
+        return false;
+#endif
+    }
+
     public override async Task<int> ReadAsync(
         byte[] buffer,
         int offset,
@@ -238,11 +252,34 @@ public partial class LzmaStream
     )
     {
         ThrowIfDisposed();
+        ThrowHelper.ValidateReadArguments(buffer, offset, count);
+        cancellationToken.ThrowIfCancellationRequested();
         if (count > 0)
         {
             EnsureReadMode(ReadMode.Asynchronous);
         }
 
+        var startPosition = _position;
+        try
+        {
+            return await ReadCoreAsync(buffer, offset, count, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception error) when (!CanResumeRead(error, startPosition))
+        {
+            _faulted = true;
+            throw;
+        }
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<int> ReadCoreAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
         if (_endReached)
         {
             return 0;
@@ -363,11 +400,30 @@ public partial class LzmaStream
     )
     {
         ThrowIfDisposed();
+        cancellationToken.ThrowIfCancellationRequested();
         if (!buffer.IsEmpty)
         {
             EnsureReadMode(ReadMode.Asynchronous);
         }
 
+        var startPosition = _position;
+        try
+        {
+            return await ReadCoreAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!CanResumeRead(error, startPosition))
+        {
+            _faulted = true;
+            throw;
+        }
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
+    )
+    {
         if (_endReached)
         {
             return 0;

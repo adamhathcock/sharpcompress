@@ -1,6 +1,6 @@
 # Entry stream failures and disposal
 
-**Phases 1–3 complete.** The audit used `12f84527` (PR #1553 plus the TAR disposal fix).
+**Phases 1–4 complete.** The audit used `12f84527` (PR #1553 plus the TAR disposal fix).
 Six fixtures reproduced a second exception during disposal in 11 sync/async
 cases. Start with ARJ method 1: its decoder already implements `IFaultableStream`,
 but only marks cancellation during decoding as a fault. RAR and the LZMA-based
@@ -11,7 +11,7 @@ paths need separate decisions about which stream owns the failure.
 - [x] Phase 1 — Inventory reader streams, trace cleanup, reproduce failures and prioritize follow-up.
 - [x] Phase 2 — Define when a failure prevents reaching the next entry and when the reader can recover.
 - [x] Phase 3 — Decide how wrappers expose faults and how cleanup releases resources after a failed drain.
-- [ ] Phase 4 — Fix confirmed cases by format, each with a failing regression test first.
+- [x] Phase 4 — Fix confirmed cases by format, each with a failing regression test first.
 - [ ] Phase 5 — Verify consistent behavior across sync/async, partial reads, cancellation and stream ownership.
 
 ## Phase 1: where cleanup can fail
@@ -216,3 +216,22 @@ drain cancels the reader and inner disposal runs in `finally`. Reader-owned
 copy and skip operations mark an exception in flight so cleanup cannot replace
 it. A zero-length request no longer marks an entry complete. See
 [EntryStreamDisposalTests](../../tests/SharpCompress.Test/EntryStreamDisposalTests.cs).
+
+## Phase 4: confirmed failures
+
+All 11 duplicate exceptions in the audit reproduced in
+[EntryStreamFaultTests](../../tests/SharpCompress.Test/EntryStreamFaultTests.cs)
+before the format fixes and passed afterward.
+
+- ARJ marks failures inside LHA decoding, after argument and cancellation checks.
+- RAR marks failed unpacking and premature end of output. CRC and BLAKE2
+  checks run after unpacking, so they can distinguish an error at EOF.
+- ZIP's LZMA decoder reports failures, preserving the resumable buffered
+  input fill when cancellation occurred before any output was delivered.
+- TAR reports exceptions thrown while reading the payload or padding,
+  including nested LZip and XZ failures. Only direct archive streams drain
+  on inner disposal; the reader owns that decision for streaming entries.
+
+The silent short reads and failures before opening an entry in Phase 1
+remain separate detection issues. These changes address cleanup after a
+reported failure.

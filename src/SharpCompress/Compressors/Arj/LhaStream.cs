@@ -31,8 +31,7 @@ public sealed partial class LhaStream<TDecoderConfig> : Stream, IFaultableStream
     private readonly int _originalSize;
     private int _producedBytes = 0;
 
-    // Set when a read is canceled after it has started consuming decoder state; the
-    // decoder can no longer be trusted to be in sync with the bit stream.
+    // A failed decode may have consumed bits without finishing the current command.
     private bool _faulted;
 
     bool IFaultableStream.IsFaulted => _faulted;
