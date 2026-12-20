@@ -1,8 +1,8 @@
 namespace SharpCompress.IO;
 
 /// <summary>
-/// A decompression stream whose decoder can fall out of sync with its input, after which
-/// neither further reads nor skipping to the end of the entry are possible.
+/// An entry stream that can encounter an unrecoverable error, after which
+/// disposal must not attempt to drain the remaining entry data.
 /// </summary>
 internal interface IFaultableStream
 {

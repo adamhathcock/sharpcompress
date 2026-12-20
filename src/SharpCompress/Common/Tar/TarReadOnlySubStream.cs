@@ -5,7 +5,7 @@ using SharpCompress.IO;
 
 namespace SharpCompress.Common.Tar;
 
-internal class TarReadOnlySubStream : AsyncDisposableStream
+internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
 {
     private readonly Stream _stream;
 
@@ -52,9 +52,20 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
 
     private long BytesLeftToRead { get; set; }
 
+    public bool IsFaulted { get; private set; }
+
+    // The header promised more data than the source holds: a truncated archive, or a
+    // compressed tar whose decompressor stopped early. Returning 0 here would hand out a
+    // short entry, and the forward-only reader would then end without an error.
+    private IncompleteArchiveException EntryDataEnded()
+    {
+        IsFaulted = true;
+        return new("Unexpected end of stream reading TAR entry data.");
+    }
+
     private void AdvanceToNextHeader()
     {
-        if (_isPositionedAtNextEntry)
+        if (_isPositionedAtNextEntry || IsFaulted)
         {
             return;
         }
@@ -79,7 +90,7 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
 
     private async ValueTask AdvanceToNextHeaderAsync()
     {
-        if (_isPositionedAtNextEntry)
+        if (_isPositionedAtNextEntry || IsFaulted)
         {
             return;
         }
@@ -141,6 +152,10 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
                 AdvanceToNextHeader();
             }
         }
+        else if (count > 0)
+        {
+            throw EntryDataEnded();
+        }
         return read;
     }
 
@@ -152,14 +167,15 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
             return -1;
         }
         var value = _stream.ReadByte();
-        if (value != -1)
+        if (value == -1)
         {
-            --BytesLeftToRead;
-            ++_amountRead;
-            if (BytesLeftToRead == 0)
-            {
-                AdvanceToNextHeader();
-            }
+            throw EntryDataEnded();
+        }
+        --BytesLeftToRead;
+        ++_amountRead;
+        if (BytesLeftToRead == 0)
+        {
+            AdvanceToNextHeader();
         }
         return value;
     }
@@ -192,6 +208,10 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
                 await AdvanceToNextHeaderAsync().ConfigureAwait(false);
             }
         }
+        else if (count > 0)
+        {
+            throw EntryDataEnded();
+        }
         return read;
     }
 
@@ -219,6 +239,10 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
             {
                 await AdvanceToNextHeaderAsync().ConfigureAwait(false);
             }
+        }
+        else if (buffer.Length > 0)
+        {
+            throw EntryDataEnded();
         }
         return read;
     }

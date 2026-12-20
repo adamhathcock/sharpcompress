@@ -64,7 +64,7 @@ public partial class EntryStream : AsyncDisposableStream
             return false;
         }
 
-        // A faulted decoder cannot be drained to the entry boundary, so the reader is left
+        // A faulted stream cannot be drained to the entry boundary, so the reader is left
         // mid-entry and must be cancelled rather than reporting an unrelated error from the skip.
         if (_stream is IFaultableStream { IsFaulted: true })
         {
