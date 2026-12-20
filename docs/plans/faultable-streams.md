@@ -1,6 +1,6 @@
 # Entry stream failures and disposal
 
-**Phases 1 and 2 complete.** The audit used `12f84527` (PR #1553 plus the TAR disposal fix).
+**Phases 1–3 complete.** The audit used `12f84527` (PR #1553 plus the TAR disposal fix).
 Six fixtures reproduced a second exception during disposal in 11 sync/async
 cases. Start with ARJ method 1: its decoder already implements `IFaultableStream`,
 but only marks cancellation during decoding as a fault. RAR and the LZMA-based
@@ -10,7 +10,7 @@ paths need separate decisions about which stream owns the failure.
 
 - [x] Phase 1 — Inventory reader streams, trace cleanup, reproduce failures and prioritize follow-up.
 - [x] Phase 2 — Define when a failure prevents reaching the next entry and when the reader can recover.
-- [ ] Phase 3 — Decide how wrappers expose faults and how cleanup releases resources after a failed drain.
+- [x] Phase 3 — Decide how wrappers expose faults and how cleanup releases resources after a failed drain.
 - [ ] Phase 4 — Fix confirmed cases by format, each with a failing regression test first.
 - [ ] Phase 5 — Verify consistent behavior across sync/async, partial reads, cancellation and stream ownership.
 
@@ -204,11 +204,15 @@ past compressed data or reconstructing shared state from an assumed offset.
   skip and `WriteEntryTo` where applicable. Run sync and async paths, including
   async-only input. Verify a boundary-safe checksum failure permits advancement.
 
-### Handoff to Phase 3
+## Phase 3: shared implementation
 
-Choose how an outer wrapper reports an inner fault and how cleanup preserves
-the first error. Compare TAR over LZip with ZIP both with and without a
-non-disposing wrapper. Account for two current `EntryStream` details: a
-zero-length read returning zero sets `_completed`, which bypasses the fault
-check, and a failed drain exits before inner disposal. Resolve these before
-rolling out the contract by format.
+`SharpCompressStream` and `ReadOnlySubStream` forward an immediate child's
+fault through the internal interface. This covers nested transparent wrappers
+without walking arbitrary provider stacks. Format-aware streams must report
+their own failures where they know the decoder can no longer resume.
+
+`EntryStream` checks for a fault before attempting drain or rewind. A failed
+drain cancels the reader and inner disposal runs in `finally`. Reader-owned
+copy and skip operations mark an exception in flight so cleanup cannot replace
+it. A zero-length request no longer marks an entry complete. See
+[EntryStreamDisposalTests](../../tests/SharpCompress.Test/EntryStreamDisposalTests.cs).

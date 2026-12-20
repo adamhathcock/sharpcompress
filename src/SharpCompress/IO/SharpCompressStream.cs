@@ -16,12 +16,14 @@ namespace SharpCompress.IO;
 /// (such as passthrough vs buffered mode and buffer size) for the underlying
 /// stream and usage scenario.
 /// </remarks>
-public partial class SharpCompressStream : Stream, IStreamStack
+public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStream
 #if !STREAM_DISPOSEASYNC
         , IAsyncDisposable
 #endif
 {
     public virtual Stream BaseStream() => stream;
+
+    bool IFaultableStream.IsFaulted => stream is IFaultableStream { IsFaulted: true };
 
     private readonly Stream stream;
     private bool isDisposed;

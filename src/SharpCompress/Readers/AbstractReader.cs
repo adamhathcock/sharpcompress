@@ -176,7 +176,15 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
         }
         //don't know the size so we have to try to decompress to skip
         using var s = OpenEntryStream();
-        s.SkipEntry();
+        try
+        {
+            s.SkipEntry();
+        }
+        catch
+        {
+            s.PreserveFailure();
+            throw;
+        }
     }
 
     public void WriteEntryTo(Stream writableStream) =>
@@ -205,9 +213,17 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
 
     internal void Write(Stream writeStream, int bufferSize)
     {
-        using Stream s = OpenEntryStream();
-        var sourceStream = WrapWithProgress(s, Entry);
-        sourceStream.CopyTo(writeStream, bufferSize);
+        using var s = OpenEntryStream();
+        try
+        {
+            var sourceStream = WrapWithProgress(s, Entry);
+            sourceStream.CopyTo(writeStream, bufferSize);
+        }
+        catch
+        {
+            s.PreserveFailure();
+            throw;
+        }
     }
 
     private Stream WrapWithProgress(Stream source, Entry entry)

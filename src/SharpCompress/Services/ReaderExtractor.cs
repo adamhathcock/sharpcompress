@@ -94,24 +94,32 @@ internal sealed partial class ReaderExtractor : IReaderExtractor
     )
     {
         using var entryStream = reader.OpenEntryStream();
-        var checkedStream = IEntryExtensions.WrapWithChecksumValidation(
-            reader.Entry,
-            entryStream,
-            options
-        );
-        var sourceStream = ExtractionStreamHelper.WrapWithProgress(
-            checkedStream,
-            reader.Entry,
-            reader.Entry.Options.Progress
-        );
-        if (budget is null)
+        try
         {
-            sourceStream.CopyTo(writableStream, options.BufferSize);
+            var checkedStream = IEntryExtensions.WrapWithChecksumValidation(
+                reader.Entry,
+                entryStream,
+                options
+            );
+            var sourceStream = ExtractionStreamHelper.WrapWithProgress(
+                checkedStream,
+                reader.Entry,
+                reader.Entry.Options.Progress
+            );
+            if (budget is null)
+            {
+                sourceStream.CopyTo(writableStream, options.BufferSize);
+            }
+            else
+            {
+                // Don't drain the remaining decompressed data when the entry stream is disposed.
+                budget.CopyTo(sourceStream, writableStream, options.BufferSize, reader.Cancel);
+            }
         }
-        else
+        catch
         {
-            // Don't drain the remaining decompressed data when the entry stream is disposed.
-            budget.CopyTo(sourceStream, writableStream, options.BufferSize, reader.Cancel);
+            entryStream.PreserveFailure();
+            throw;
         }
     }
 }

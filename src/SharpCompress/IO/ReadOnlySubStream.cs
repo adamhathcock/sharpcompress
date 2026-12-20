@@ -3,9 +3,11 @@ using System.IO;
 
 namespace SharpCompress.IO;
 
-internal partial class ReadOnlySubStream : Stream, IStreamStack
+internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStream
 {
     Stream IStreamStack.BaseStream() => _stream;
+
+    bool IFaultableStream.IsFaulted => _stream is IFaultableStream { IsFaulted: true };
 
     private readonly Stream _stream;
     private readonly bool _leaveOpen;

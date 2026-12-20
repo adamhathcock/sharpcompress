@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.IO;
 
 namespace SharpCompress.Common;
 
@@ -25,25 +24,39 @@ public partial class EntryStream
             return;
         }
         _isDisposed = true;
-        if (ShouldSkipToEndOfEntry())
+        var failed = CancelIfFaulted();
+        try
         {
-            await SkipEntryAsync().ConfigureAwait(false);
-        }
-
-        //Need a safe standard approach to this - it's okay for compression to overreads. Handling needs to be standardised
-        if (_rewindDecoderOnDispose && _stream is IStreamStack ss)
-        {
-            if (ss.BaseStream() is SharpCompress.Compressors.Deflate.DeflateStream deflateStream)
+            if (!_reader.Cancelled && !_completed)
             {
-                await deflateStream.FlushAsync().ConfigureAwait(false);
+                await SkipEntryAsync().ConfigureAwait(false);
             }
-            else if (ss.BaseStream() is SharpCompress.Compressors.LZMA.LzmaStream lzmaStream)
+            if (DecoderToRewind() is { } decoder)
             {
-                await lzmaStream.FlushAsync().ConfigureAwait(false);
+                await decoder.FlushAsync().ConfigureAwait(false);
             }
         }
-        await base.DisposeAsync().ConfigureAwait(false);
-        await _stream.DisposeAsync().ConfigureAwait(false);
+        catch
+        {
+            failed = true;
+            _reader.Cancel();
+            if (!_preserveFailure)
+            {
+                throw;
+            }
+        }
+        finally
+        {
+            await base.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await _stream.DisposeAsync().ConfigureAwait(false);
+            }
+            catch when (failed || _preserveFailure)
+            {
+                // Preserve the original read, drain or rewind failure.
+            }
+        }
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
@@ -57,7 +70,7 @@ public partial class EntryStream
         var read = await _stream
             .ReadAsync(buffer, offset, count, cancellationToken)
             .ConfigureAwait(false);
-        if (read <= 0)
+        if (read == 0 && count > 0)
         {
             _completed = true;
         }
@@ -71,7 +84,7 @@ public partial class EntryStream
     )
     {
         var read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        if (read <= 0)
+        if (read == 0 && !buffer.IsEmpty)
         {
             _completed = true;
         }
