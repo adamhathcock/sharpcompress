@@ -38,6 +38,23 @@ now return `long?` rather than `long`. Handle `null` as unspecified, or use
 `entry.UserId ?? 0` (and the same pattern for the other properties) if your
 application depends on the old zero fallback. A stored zero is an explicit value.
 
+### Truncated TAR entries and reader failures
+
+In 0.50.12, a TAR entry could return fewer bytes than its header declared
+without reporting an error. In 0.51, reading or skipping the entry throws
+`IncompleteArchiveException` if the source ends early. For compressed TAR
+files, the decoder may report its own error first.
+
+Handle errors around the entire `using` or `await using` block. Disposing a
+partially read entry can uncover truncation while skipping the remaining data.
+If the decoder has already reported an unrecoverable failure, disposal skips
+the retry and preserves the original error.
+
+Discard partial output. After disposing a forward-only reader's entry stream,
+check `reader.Cancelled` before continuing. If it is `true`, stop reading:
+advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
+RAR can leave the reader usable when it has fully consumed the entry.
+
 ### Custom options implementations
 
 `IReaderOptions` and `IWriterOptions` now inherit `IParallelismOptions`. Custom
