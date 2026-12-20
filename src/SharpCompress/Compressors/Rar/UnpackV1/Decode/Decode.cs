@@ -41,6 +41,14 @@ internal class Decode
     /// </summary>
     internal int QuickBits { get; }
 
+    /// <summary>
+    /// Whether the current table decodes through <see cref="QuickLen"/> and <see cref="QuickNum"/>.
+    /// Off when one code length covers most of the expected symbols: then the search in
+    /// <see cref="DecodeLen"/> takes the same branches nearly every time, the CPU predicts them and
+    /// decodes faster than through the lookup, whose result the next symbol's bit position waits for.
+    /// </summary>
+    internal bool UseQuick { get; set; }
+
     /// <summary>Bit length of the code that starts with each <see cref="QuickBits"/>-bit value</summary>
     internal byte[] QuickLen { get; }
 
