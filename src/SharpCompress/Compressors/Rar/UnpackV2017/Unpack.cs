@@ -165,7 +165,13 @@ internal partial class Unpack : IRarUnpack
 
     public bool Suspended { get; set; }
 
-    public long DestSize => DestUnpSize;
+    // Bytes of the entry not handed out yet. Unpack5 counts what it hands out in WrittenFileSize and
+    // leaves DestUnpSize at the entry size (UnstoreFile lowers DestUnpSize instead). RarStream resumes
+    // the decoder only while this is above 0: had it stayed at the entry size, a Read after the last
+    // write would run Unpack5 once more, which (not suspended) starts the entry anew and resets the
+    // window that the next entry of a solid archive continues from.
+    public long DestSize =>
+        fileHeader.IsStored ? DestUnpSize : Math.Max(0, DestUnpSize - WrittenFileSize);
 
     public int ReadChar()
     {

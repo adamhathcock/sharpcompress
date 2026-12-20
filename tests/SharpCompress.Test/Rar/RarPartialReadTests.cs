@@ -189,42 +189,61 @@ public class RarPartialReadTests : TestBase
         Assert.Equal(expected, actual.ToArray());
     }
 
-    // Solid RAR 2.9-4 archive (rar 6.24 -ma4 -m3 -s -ds) whose first entry is exactly 64 KiB, so an early
-    // write hands out its last bytes before the decoder reads the end-of-block symbol after them, which
-    // says that the next entry starts with new tables. Reading in pieces smaller than 64 KiB suspends
-    // the decoder at that write: it must still read that symbol, or the next entry fails its CRC.
-    private const string SolidEntryEndsAtEarlyWrite = "Rar.solid_entry_ends_at_early_write.rar";
+    // Solid archives whose first entry ends at an early write (64 KiB steps), read in small and in
+    // large pieces. Rar.solid_entry_ends_at_early_write.rar (rar 6.24 -ma4 -m3 -s -ds): the first entry
+    // is exactly 64 KiB, so an early write hands out its last bytes before the decoder reads the
+    // end-of-block symbol after them, which says that the next entry starts with new tables; the
+    // decoder must still read it, or the next entry fails its CRC. Rar5.solid_entry_ends_at_early_write.rar
+    // (rar 7.12 -m3 -s -ds): the first entry is 70,000 bytes; a Read after its last write must not
+    // start the entry anew, which would reset the window the next entry continues from.
+    public static TheoryData<string, int> SolidEntryEndsAtEarlyWrite =>
+        new()
+        {
+            { "Rar.solid_entry_ends_at_early_write.rar", 1000 },
+            { "Rar.solid_entry_ends_at_early_write.rar", 1024 * 1024 },
+            { "Rar5.solid_entry_ends_at_early_write.rar", 1000 },
+            { "Rar5.solid_entry_ends_at_early_write.rar", 1024 * 1024 },
+        };
 
-    private static readonly long[] SolidEntrySizes = { 65536, 20000, 2000 };
+    private static long[] SolidEntrySizes(string archiveName) =>
+        archiveName.StartsWith("Rar5", System.StringComparison.Ordinal)
+            ? new long[] { 70000, 3000 }
+            : new long[] { 65536, 20000, 2000 };
 
-    [Fact]
-    public void Solid_Entry_Ending_At_An_Early_Write_Leaves_The_Next_Entry_Intact()
+    [Theory]
+    [MemberData(nameof(SolidEntryEndsAtEarlyWrite))]
+    public void Solid_Entry_Ending_At_An_Early_Write_Leaves_The_Next_Entry_Intact(
+        string archiveName,
+        int pieceSize
+    )
     {
-        using var archive = RarArchive.OpenArchive(
-            Path.Combine(TEST_ARCHIVES_PATH, SolidEntryEndsAtEarlyWrite)
-        );
+        using var archive = RarArchive.OpenArchive(Path.Combine(TEST_ARCHIVES_PATH, archiveName));
         var sizes = archive
             .Entries.Where(e => !e.IsDirectory)
             .Select(e =>
             {
                 using var stream = e.OpenEntryStream();
-                return ReadInPieces(stream);
+                return ReadInPieces(stream, pieceSize);
             })
             .ToArray();
-        Assert.Equal(SolidEntrySizes, sizes);
+        Assert.Equal(SolidEntrySizes(archiveName), sizes);
     }
 
-    [Fact]
-    public async Task Solid_Entry_Ending_At_An_Early_Write_Leaves_The_Next_Entry_Intact_Async()
+    [Theory]
+    [MemberData(nameof(SolidEntryEndsAtEarlyWrite))]
+    public async Task Solid_Entry_Ending_At_An_Early_Write_Leaves_The_Next_Entry_Intact_Async(
+        string archiveName,
+        int pieceSize
+    )
     {
         await using var archive = await RarArchive.OpenAsyncArchive(
-            Path.Combine(TEST_ARCHIVES_PATH, SolidEntryEndsAtEarlyWrite)
+            Path.Combine(TEST_ARCHIVES_PATH, archiveName)
         );
         var sizes = new System.Collections.Generic.List<long>();
         await foreach (var entry in archive.EntriesAsync)
         {
             using var stream = await entry.OpenEntryStreamAsync(CancellationToken.None);
-            var buffer = new byte[1000];
+            var buffer = new byte[pieceSize];
             long total = 0;
             int read;
             while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
@@ -233,28 +252,30 @@ public class RarPartialReadTests : TestBase
             }
             sizes.Add(total);
         }
-        Assert.Equal(SolidEntrySizes, sizes);
+        Assert.Equal(SolidEntrySizes(archiveName), sizes);
     }
 
-    [Fact]
-    public void Solid_Entry_Ending_At_An_Early_Write_Leaves_The_Next_Entry_Intact_Reader()
+    [Theory]
+    [MemberData(nameof(SolidEntryEndsAtEarlyWrite))]
+    public void Solid_Entry_Ending_At_An_Early_Write_Leaves_The_Next_Entry_Intact_Reader(
+        string archiveName,
+        int pieceSize
+    )
     {
-        using var file = File.OpenRead(
-            Path.Combine(TEST_ARCHIVES_PATH, SolidEntryEndsAtEarlyWrite)
-        );
+        using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, archiveName));
         using var reader = RarReader.OpenReader(file);
         var sizes = new System.Collections.Generic.List<long>();
         while (reader.MoveToNextEntry())
         {
             using var stream = reader.OpenEntryStream();
-            sizes.Add(ReadInPieces(stream));
+            sizes.Add(ReadInPieces(stream, pieceSize));
         }
-        Assert.Equal(SolidEntrySizes, sizes);
+        Assert.Equal(SolidEntrySizes(archiveName), sizes);
     }
 
-    private static long ReadInPieces(Stream stream)
+    private static long ReadInPieces(Stream stream, int pieceSize)
     {
-        var buffer = new byte[1000];
+        var buffer = new byte[pieceSize];
         long total = 0;
         int read;
         while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
