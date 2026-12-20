@@ -5,7 +5,7 @@ using SharpCompress.IO;
 
 namespace SharpCompress.Common.Tar;
 
-internal class TarReadOnlySubStream : AsyncDisposableStream
+internal class TarReadOnlySubStream : AsyncDisposableStream, IFaultableStream
 {
     private readonly Stream _stream;
 
@@ -52,15 +52,20 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
 
     private long BytesLeftToRead { get; set; }
 
+    public bool IsFaulted { get; private set; }
+
     // The header promised more data than the source holds: a truncated archive, or a
     // compressed tar whose decompressor stopped early. Returning 0 here would hand out a
     // short entry, and the forward-only reader would then end without an error.
-    private static IncompleteArchiveException EntryDataEnded() =>
-        new("Unexpected end of stream reading TAR entry data.");
+    private IncompleteArchiveException EntryDataEnded()
+    {
+        IsFaulted = true;
+        return new("Unexpected end of stream reading TAR entry data.");
+    }
 
     private void AdvanceToNextHeader()
     {
-        if (_isPositionedAtNextEntry)
+        if (_isPositionedAtNextEntry || IsFaulted)
         {
             return;
         }
@@ -85,7 +90,7 @@ internal class TarReadOnlySubStream : AsyncDisposableStream
 
     private async ValueTask AdvanceToNextHeaderAsync()
     {
-        if (_isPositionedAtNextEntry)
+        if (_isPositionedAtNextEntry || IsFaulted)
         {
             return;
         }

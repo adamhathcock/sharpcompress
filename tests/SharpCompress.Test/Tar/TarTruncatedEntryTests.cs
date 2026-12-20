@@ -50,6 +50,46 @@ public class TarTruncatedEntryTests
         }
     }
 
+    [Fact]
+    public void Tar_Disposing_Truncated_Entry_After_Read_Failure_Cancels_Reader()
+    {
+        using var stream = new ForwardOnlyStream(new MemoryStream(CreateTruncatedArchive()));
+        using var reader = ReaderFactory.OpenReader(stream, ReaderOptions.ForExternalStream);
+        Assert.True(reader.MoveToNextEntry());
+        using (var entry = reader.OpenEntryStream())
+        {
+            Assert.Throws<IncompleteArchiveException>(() => entry.CopyTo(Stream.Null));
+        }
+
+        Assert.True(reader.Cancelled);
+        Assert.Throws<ReaderCancelledException>(() => reader.MoveToNextEntry());
+    }
+
+    [Fact]
+    public async Task Tar_Disposing_Truncated_Entry_After_Read_Failure_Cancels_Reader_Async()
+    {
+        using var stream = new ForwardOnlyStream(new MemoryStream(CreateTruncatedArchive()));
+        using var asyncStream = new AsyncOnlyStream(stream, disposeStream: false);
+        var token = TestContext.Current.CancellationToken;
+        await using var reader = await ReaderFactory.OpenAsyncReader(
+            asyncStream,
+            ReaderOptions.ForExternalStream,
+            token
+        );
+        Assert.True(await reader.MoveToNextEntryAsync(token));
+        await using (var entry = await reader.OpenEntryStreamAsync(token))
+        {
+            await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+                entry.CopyToAsync(Stream.Null, 8192, token)
+            );
+        }
+
+        Assert.True(reader.Cancelled);
+        await Assert.ThrowsAsync<ReaderCancelledException>(async () =>
+            await reader.MoveToNextEntryAsync(token)
+        );
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
