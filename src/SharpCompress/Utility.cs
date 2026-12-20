@@ -307,6 +307,16 @@ internal static partial class Utility
     public static string TrimNulls(this string source) => source.Replace('\0', ' ').Trim();
 
     /// <summary>
+    /// Removes a leading Windows drive prefix such as "C:" from an entry name.
+    /// Only the drive prefix is removed: colons elsewhere are valid in tar and
+    /// zip entry names (for example "logs/12:30.txt").
+    /// </summary>
+    internal static string RemoveDrivePrefix(string name) =>
+        name.Length >= 2 && name[1] == ':' && (name[0] | 0x20) is >= 'a' and <= 'z'
+            ? name.Substring(2)
+            : name;
+
+    /// <summary>
     /// Swap the endianness of a UINT32
     /// </summary>
     /// <param name="number">The UINT32 you want to swap his endianness</param>
