@@ -17,7 +17,7 @@ internal static class UnpackUtility
         var decodeLen = dec.DecodeLen;
 
         // Short (frequent) codes: one table lookup
-        if (dec.UseQuick && bitField < decodeLen[dec.QuickBits])
+        if (bitField < dec.QuickLimit)
         {
             var code = (int)(bitField >> (16 - dec.QuickBits));
             input.AddBits(dec.QuickLen[code]);
@@ -85,7 +85,7 @@ internal static class UnpackUtility
     }
 
     /// <summary>Use the quick tables only while no code length covers this share of the symbols</summary>
-    private const double QUICK_MAX_TOP_SHARE = 0.75;
+    private const double QUICK_MAX_TOP_SHARE = 0.85;
 
     internal static void makeDecodeTables(
         Span<byte> lenTab,
@@ -129,17 +129,18 @@ internal static class UnpackUtility
 
         // A code of i bits stands for 1/2^i of the symbols, so lenCount[i] / 2^i is the expected share
         // of symbols with an i-bit code. Image data in comics often gives 85-90 % 8-bit codes, where the
-        // quick lookup is slower than the well-predicted search (see Decode.UseQuick).
+        // quick lookup is slower than the well-predicted search (see Decode.QuickLimit).
         double topShare = 0;
         for (i = 1; i < 16; i++)
         {
             topShare = Math.Max(topShare, lenCount[i] / (double)(1 << i));
         }
-        dec.UseQuick = topShare < QUICK_MAX_TOP_SHARE;
-        if (!dec.UseQuick)
+        if (topShare >= QUICK_MAX_TOP_SHARE)
         {
+            dec.QuickLimit = 0;
             return;
         }
+        dec.QuickLimit = dec.DecodeLen[dec.QuickBits];
 
         // Quick decode tables (as unrar's MakeDecodeTables): for every QuickBits-bit prefix of a code
         // that is not longer than QuickBits, its bit length and alphabet item
