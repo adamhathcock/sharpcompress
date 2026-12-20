@@ -579,6 +579,11 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
     {
         if (_faulted)
         {
+            // Preserve the LZMA2 retry error without entering an incomplete chunk.
+            if (_isLzma2)
+            {
+                throw new DataErrorException();
+            }
             throw new InvalidOperationException(
                 "The LZMA decoder cannot resume after a failed read."
             );

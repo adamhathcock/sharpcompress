@@ -233,10 +233,9 @@ public partial class LzmaStream
     private bool CanResumeRead(Exception error, long startPosition)
     {
 #if !LEGACY_DOTNET
-        // Buffered LZMA keeps a partial fill and checks cancellation before entering
-        // the decoder. Once this read produced output it cannot replay that output.
+        // Raw LZMA can resume a partial fill; LZMA2 needs a fully buffered chunk.
+        // Neither decoder can replay output already produced by this read.
         return error is OperationCanceledException
-            && !_isLzma2
             && _position == startPosition
             && CanDecodeBufferedInput;
 #else
