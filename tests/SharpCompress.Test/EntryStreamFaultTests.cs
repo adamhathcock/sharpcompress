@@ -31,6 +31,7 @@ public class EntryStreamFaultTests
             using (var entry = reader.OpenEntryStream())
             {
                 Assert.Throws(error, () => entry.CopyTo(Stream.Null, 8192));
+                Assert.Throws<InvalidOperationException>(() => entry.ReadByte());
             }
             Assert.True(reader.Cancelled);
             Assert.Throws<ReaderCancelledException>(() => reader.MoveToNextEntry());
@@ -65,6 +66,9 @@ public class EntryStreamFaultTests
             await using (var entry = await reader.OpenEntryStreamAsync(token))
             {
                 await Assert.ThrowsAsync(error, () => entry.CopyToAsync(Stream.Null, 8192, token));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    entry.ReadAsync(new byte[1], 0, 1, token)
+                );
             }
             Assert.True(reader.Cancelled);
             await Assert.ThrowsAsync<ReaderCancelledException>(async () =>

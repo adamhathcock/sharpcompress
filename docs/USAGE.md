@@ -225,6 +225,11 @@ using (var reader = ReaderFactory.OpenReader(stream))
 }
 ```
 
+An entry may fail after some bytes have already been copied. Discard partial
+output and dispose the entry stream before deciding whether to continue. If
+`reader.Cancelled` is true, stop reading the archive. See
+[forward-only reading](API.md#forward-only-reading) for details.
+
 ### Use WriterFactory to write all files from a directory in a streaming manner.
 
 ```C#

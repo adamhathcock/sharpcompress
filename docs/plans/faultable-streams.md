@@ -1,10 +1,9 @@
 # Entry stream failures and disposal
 
-**Phases 1–4 complete.** The audit used `12f84527` (PR #1553 plus the TAR disposal fix).
-Six fixtures reproduced a second exception during disposal in 11 sync/async
-cases. Start with ARJ method 1: its decoder already implements `IFaultableStream`,
-but only marks cancellation during decoding as a fault. RAR and the LZMA-based
-paths need separate decisions about which stream owns the failure.
+The audit used `12f84527` (PR #1553 plus the TAR disposal fix). Six fixtures
+reproduced a second exception during disposal in 11 sync/async cases.
+Phases 1 and 2 record the original behavior and design; Phases 3–5 describe
+the implementation and verification.
 
 ## Progress
 
@@ -12,9 +11,11 @@ paths need separate decisions about which stream owns the failure.
 - [x] Phase 2 — Define when a failure prevents reaching the next entry and when the reader can recover.
 - [x] Phase 3 — Decide how wrappers expose faults and how cleanup releases resources after a failed drain.
 - [x] Phase 4 — Fix confirmed cases by format, each with a failing regression test first.
-- [ ] Phase 5 — Verify consistent behavior across sync/async, partial reads, cancellation and stream ownership.
+- [x] Phase 5 — Verify consistent behavior across sync/async, partial reads, cancellation and stream ownership.
 
 ## Phase 1: where cleanup can fail
+
+The following observations describe the code at the audit commit.
 
 [`AbstractReader`](../../src/SharpCompress/Readers/AbstractReader.cs) and its
 [async counterpart](../../src/SharpCompress/Readers/AbstractReader.Async.cs)
@@ -181,7 +182,7 @@ past compressed data or reconstructing shared state from an assumed offset.
    SharpCompress controls both the operation and cleanup, preserve the first
    exception if both fail. A stream cannot observe unrelated exceptions
    unwinding through a caller's own `using` block.
-4. **Advancement.** By the time a faulted entry is disposed, its reader must
+4. **Advancement.** By the time an entry with an unsafe boundary is disposed, its reader must
    report `Cancelled`. Subsequent `MoveToNextEntry` and `MoveToNextEntryAsync`
    must throw `ReaderCancelledException` without reading another header.
    Explicit reader cancellation is sufficient to suppress draining; it does
@@ -212,7 +213,8 @@ without walking arbitrary provider stacks. Format-aware streams must report
 their own failures where they know the decoder can no longer resume.
 
 `EntryStream` checks for a fault before attempting drain or rewind. A failed
-drain cancels the reader and inner disposal runs in `finally`. Reader-owned
+drain cancels the reader unless it reached a safe, independent entry boundary.
+Inner disposal runs in `finally`. Reader-owned
 copy and skip operations mark an exception in flight so cleanup cannot replace
 it. A zero-length request no longer marks an entry complete. See
 [EntryStreamDisposalTests](../../tests/SharpCompress.Test/EntryStreamDisposalTests.cs).
@@ -235,3 +237,28 @@ before the format fixes and passed afterward.
 The silent short reads and failures before opening an entry in Phase 1
 remain separate detection issues. These changes address cleanup after a
 reported failure.
+
+## Phase 5: regression coverage
+
+| Scenario | Evidence |
+| --- | --- |
+| First read or drain error survives a second cleanup error; owned cleanup runs once | `EntryStreamDisposalTests` uses distinct exceptions and checks object identity, read counts and disposal counts. |
+| Nested wrappers, explicit skip, zero-length reads and external stream ownership | `EntryStreamDisposalTests` covers sync and async cleanup with `SharpCompressStream` and `ReadOnlySubStream`. |
+| Mid-entry decoder failure and explicit retry | `EntryStreamFaultTests` checks the original exception type, rejection of a subsequent read, reader cancellation, and external input lifetime. |
+| Destination failure followed by truncation, pre-cancellation, invalid arguments, partial reads and explicit reader cancellation | `TarTruncatedEntryTests` includes forward-only and async-only inputs and checks the next entry after a healthy partial read. |
+| Recoverable buffered cancellation | `LzmaStream_ResumesCanceledBufferedInputFill` and `Lzma2AsyncBufferingTests` check retry after a partial raw LZMA fill or a complete LZMA2 chunk. An incomplete LZMA2 chunk still reports `DataErrorException` on retry without consuming more input. |
+| Integrity failure at EOF | [RarCrcExtractionTests](../../tests/SharpCompress.Test/Rar/RarCrcExtractionTests.cs) covers CRC and BLAKE2 failures, independent advancement and solid cancellation. |
+
+The last check exposed a second validation attempt during RAR disposal.
+`RarStream` now reports the fault and uses `IEntryBoundary` to confirm both
+packed and unpacked lengths before allowing a non-solid reader to continue.
+This never changes the result of the original integrity check.
+
+### Final verification
+
+- .NET 10 on macOS arm64: 4,980 tests passed, zero failures or skips.
+- Release library build: `net48`, `netstandard2.0`, `netstandard2.1`, `net8.0`
+  and `net10.0` compiled without warnings or errors.
+- The `net48` test project compiled. Runtime tests were limited to .NET 10
+  because Mono was unavailable.
+- CSharpier and Git whitespace checks passed.

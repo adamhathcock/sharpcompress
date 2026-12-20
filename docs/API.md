@@ -309,6 +309,18 @@ using (var archive = ZipArchive.CreateArchive())
 
 ### Forward-Only Reading
 
+Choose one extraction method per entry. Dispose the stream returned by
+`OpenEntryStream()` or `OpenEntryStreamAsync()` before advancing. Disposal
+normally reads any remaining data and can report an error first encountered
+while skipping it.
+
+If a decoder reports an unrecoverable failure, disposal skips further decoding.
+Check `reader.Cancelled` after disposing the entry. When it is `true`, the
+next attempt to advance the reader throws `ReaderCancelledException`.
+A RAR checksum failure can leave the reader usable when the packed and unpacked
+data are fully consumed and the archive is non-solid. Discard the failed entry's
+output even when the reader can advance.
+
 ```csharp
 using (var stream = File.OpenRead("file.zip"))
 using (var reader = ReaderFactory.OpenReader(stream))
@@ -319,11 +331,7 @@ using (var reader = ReaderFactory.OpenReader(stream))
 
         if (!entry.IsDirectory)
         {
-            // Extract entry
-            reader.WriteEntryToDirectory(@"C:\output");
-            reader.WriteEntryToFile(@"C:\output\file.txt");
-
-            // Or get stream
+            // Alternatively, call WriteEntryToDirectory or WriteEntryToFile.
             using (var entryStream = reader.OpenEntryStream())
             {
                 entryStream.CopyTo(outputStream);
@@ -336,19 +344,14 @@ using (var reader = ReaderFactory.OpenReader(stream))
 using (var stream = File.OpenRead("file.zip"))
 await using (var reader = await ReaderFactory.OpenAsyncReader(stream))
 {
-    while (await reader.MoveToNextEntryAsync())
+    while (await reader.MoveToNextEntryAsync(cancellationToken))
     {
-        await reader.WriteEntryToFileAsync(
-            @"C:\output\" + reader.Entry.Key,
-            cancellationToken: cancellationToken
-        );
+        if (!reader.Entry.IsDirectory)
+        {
+            await using var entryStream = await reader.OpenEntryStreamAsync(cancellationToken);
+            await entryStream.CopyToAsync(outputStream, 81920, cancellationToken);
+        }
     }
-
-    // Async extraction of all entries
-    await reader.WriteAllToDirectoryAsync(
-        @"C:\output",
-        cancellationToken: cancellationToken
-    );
 }
 ```
 
