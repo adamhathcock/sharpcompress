@@ -32,6 +32,44 @@ public partial class SourceStream : Stream, IStreamStack
         return Read(singleByte, 0, 1) == 0 ? -1 : singleByte[0];
     }
 
+#if !LEGACY_DOTNET
+    public override int Read(Span<byte> buffer)
+    {
+        // Preserve dispatch to Read(byte[], int, int) for derived streams.
+        if (GetType() != typeof(SourceStream))
+        {
+            return base.Read(buffer);
+        }
+
+        int total = 0;
+        while (!buffer.IsEmpty)
+        {
+            var part = Current;
+            long length = CurrentLength;
+            int count = (int)Math.Min(buffer.Length, length - part.Position);
+            int read = part.Read(buffer.Slice(0, count));
+            total += read;
+            buffer = buffer.Slice(read);
+
+            if (!IsVolumes && !buffer.IsEmpty && part.Position == length)
+            {
+                // A zero-byte read at a part boundary can precede more data.
+                if (!SetStream(_stream + 1))
+                {
+                    break;
+                }
+                _prevSize += length;
+                Current.Seek(0, SeekOrigin.Begin);
+            }
+            else if (read == 0)
+            {
+                break;
+            }
+        }
+        return total;
+    }
+#endif
+
     public SourceStream(FileInfo file, Func<int, FileInfo?> getPart, ReaderOptions options)
         : this(null, null, file, getPart, options) { }
 

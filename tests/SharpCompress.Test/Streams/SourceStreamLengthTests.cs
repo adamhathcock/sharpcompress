@@ -148,6 +148,95 @@ public class SourceStreamLengthTests
     }
 
 #if !LEGACY_DOTNET
+    private sealed class ShortSpanPart(byte[] data) : MemoryStream(data, writable: false)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new InvalidOperationException("Expected direct span access.");
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty || Position == Length)
+            {
+                return 0;
+            }
+            buffer[0] = (byte)ReadByte();
+            return 1;
+        }
+    }
+
+    [Fact]
+    public void ReadSpan_Crosses_Empty_Parts_And_Preserves_Slices()
+    {
+        using var first = new ShortSpanPart([1, 2]);
+        using var empty = new ShortSpanPart([]);
+        using var last = new ShortSpanPart([3, 4]) { Position = 1 };
+        using var source = new SourceStream(
+            first,
+            i =>
+                i switch
+                {
+                    1 => empty,
+                    2 => last,
+                    _ => null,
+                },
+            ReaderOptions.ForExternalStream
+        );
+        Span<byte> output = stackalloc byte[6];
+        output.Fill(99);
+        Assert.Equal(2, source.Read(output.Slice(1, 2)));
+        Assert.Equal(0, source.Read(Span<byte>.Empty));
+        Assert.Single(source.Streams);
+        Assert.Equal(2, source.Read(output.Slice(3)));
+        Assert.Equal(new byte[] { 99, 1, 2, 3, 4, 99 }, output.ToArray());
+        Assert.Equal(4, source.Position);
+        Assert.Equal(0, source.Read(output));
+        source.Position = 1;
+        Assert.Equal(3, source.Read(output));
+        Assert.Equal(new byte[] { 2, 3, 4 }, output.Slice(0, 3).ToArray());
+    }
+
+    [Fact]
+    public void ReadSpan_Volume_Mode_Stops_At_Current_Part()
+    {
+        using var part = new ShortSpanPart([1, 2]);
+        using (
+            var source = new SourceStream(
+                part,
+                _ => throw new InvalidOperationException("Unexpected volume load."),
+                ReaderOptions.ForExternalStream
+            )
+            {
+                IsVolumes = true,
+            }
+        )
+        {
+            Span<byte> output = stackalloc byte[4];
+            Assert.Equal(2, source.Read(output));
+            Assert.Equal(2, source.Position);
+            Assert.Equal(0, source.Read(output));
+        }
+        Assert.True(part.CanRead);
+    }
+
+    private sealed class DerivedSource()
+        : SourceStream(Stream.Null, _ => null, ReaderOptions.ForExternalStream)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            buffer[offset] = 42;
+            return 1;
+        }
+    }
+
+    [Fact]
+    public void ReadSpan_Respects_Derived_Array_Override()
+    {
+        using var source = new DerivedSource();
+        Span<byte> buffer = stackalloc byte[1];
+        Assert.Equal(1, source.Read(buffer));
+        Assert.Equal(42, buffer[0]);
+    }
+
     [Fact]
     public async Task ReadAsyncMemory_SinglePart_ReadsLengthOnce()
     {

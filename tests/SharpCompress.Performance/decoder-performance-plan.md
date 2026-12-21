@@ -104,3 +104,21 @@ Warmed synchronous allocations were zero in both builds. The improvement
 comes from avoiding the wrapper's rental and copy. An array-only source
 may still rent internally. Inline async controls varied by less than 1%;
 yielding reads remained sensitive to scheduling.
+
+## Step 3c: SourceStream
+
+Compared `6969ee9` with direct synchronous span reads on .NET 10 using the
+same Release settings and four alternating processes per build. Each batch
+read 8 MiB from one `MemoryStream` or 257 unevenly split parts into a slice
+of stack storage. Times are medians of process medians in microseconds.
+
+| Slice | Parts | Span before → after | Array control before → after |
+| --- | ---: | ---: | ---: |
+| 64 B | 1 | 4,560 → 878 | 1,068 → 1,072 |
+| 64 B | 257 | 4,563 → 877 | 1,074 → 1,076 |
+| 4 KiB | 1 | 270 → 145 | 129 → 127 |
+| 4 KiB | 257 | 255 → 123 | 127 → 128 |
+
+Both versions allocated zero bytes in warmed batches. These measurements
+isolate wrapper overhead. Derived `SourceStream` types retain the inherited
+fallback for array overrides, and array-only parts can still rent internally.
