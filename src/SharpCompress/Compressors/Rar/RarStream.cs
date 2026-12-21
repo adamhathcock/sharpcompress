@@ -9,8 +9,20 @@ using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Rar;
 
-internal partial class RarStream : AsyncDisposableStream
+internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEntryBoundary
 {
+    public bool IsFaulted { get; private set; }
+    public bool AtEntryBoundary { get; private set; }
+
+    protected InvalidFormatException ChecksumMismatch(string message)
+    {
+        IsFaulted = true;
+        AtEntryBoundary =
+            _position == Length
+            && readStream is MultiVolumeReadOnlyStreamBase { PartConsumed: true };
+        return new InvalidFormatException(message);
+    }
+
     private readonly IRarUnpack unpack;
     private readonly FileHeader fileHeader;
     private readonly Stream readStream;
@@ -86,41 +98,8 @@ internal partial class RarStream : AsyncDisposableStream
 
     public override int Read(byte[] buffer, int offset, int count)
     {
-        if (count == 0)
-        {
-            return 0;
-        }
-
-        Initialize();
-        outTotal = 0;
-        if (tmpCount > 0)
-        {
-            var toCopy = tmpCount < count ? tmpCount : count;
-            Buffer.BlockCopy(tmpBuffer, tmpOffset, buffer, offset, toCopy);
-            tmpOffset += toCopy;
-            tmpCount -= toCopy;
-            offset += toCopy;
-            count -= toCopy;
-            outTotal += toCopy;
-        }
-        if (count > 0 && unpack.DestSize > 0)
-        {
-            outBuffer = buffer;
-            outOffset = offset;
-            outCount = count;
-            fetch = true;
-            unpack.DoUnpack();
-            fetch = false;
-        }
-        _position += outTotal;
-        if (count > 0 && outTotal == 0 && _position < Length)
-        {
-            // sanity check, eg if we try to decompress a redir entry
-            throw new ArchiveOperationException(
-                $"unpacked file size does not match header: expected {Length} found {_position}"
-            );
-        }
-        return outTotal;
+        ThrowHelper.ValidateReadArguments(buffer, offset, count);
+        return ReadImpl(buffer, offset, count);
     }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();

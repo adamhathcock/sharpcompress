@@ -122,34 +122,42 @@ internal sealed partial class ReaderExtractor
         await using var entryStream = await reader
             .OpenEntryStreamAsync(cancellationToken)
             .ConfigureAwait(false);
-        var checkedStream = IEntryExtensions.WrapWithChecksumValidation(
-            reader.Entry,
-            entryStream,
-            options
-        );
-        var sourceStream = ExtractionStreamHelper.WrapWithProgress(
-            checkedStream,
-            reader.Entry,
-            reader.Entry.Options.Progress
-        );
-        if (budget is null)
+        try
         {
-            await sourceStream
-                .CopyToAsync(writableStream, options.BufferSize, cancellationToken)
-                .ConfigureAwait(false);
+            var checkedStream = IEntryExtensions.WrapWithChecksumValidation(
+                reader.Entry,
+                entryStream,
+                options
+            );
+            var sourceStream = ExtractionStreamHelper.WrapWithProgress(
+                checkedStream,
+                reader.Entry,
+                reader.Entry.Options.Progress
+            );
+            if (budget is null)
+            {
+                await sourceStream
+                    .CopyToAsync(writableStream, options.BufferSize, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                // Don't drain the remaining decompressed data when the entry stream is disposed.
+                await budget
+                    .CopyToAsync(
+                        sourceStream,
+                        writableStream,
+                        options.BufferSize,
+                        reader.Cancel,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
         }
-        else
+        catch
         {
-            // Don't drain the remaining decompressed data when the entry stream is disposed.
-            await budget
-                .CopyToAsync(
-                    sourceStream,
-                    writableStream,
-                    options.BufferSize,
-                    reader.Cancel,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+            entryStream.PreserveFailure();
+            throw;
         }
     }
 }

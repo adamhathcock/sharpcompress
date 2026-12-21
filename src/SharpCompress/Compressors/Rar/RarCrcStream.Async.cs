@@ -41,7 +41,7 @@ internal partial class RarCrcStream : RarStream
         )
         {
             // NOTE: we use the last FileHeader in a multipart volume to check CRC
-            throw new InvalidFormatException("file crc mismatch: " + _key);
+            throw ChecksumMismatch("file crc mismatch: " + _key);
         }
 
         return result;
@@ -68,7 +68,7 @@ internal partial class RarCrcStream : RarStream
         )
         {
             // NOTE: we use the last FileHeader in a multipart volume to check CRC
-            throw new InvalidFormatException("file crc mismatch: " + _key);
+            throw ChecksumMismatch("file crc mismatch: " + _key);
         }
 
         return result;

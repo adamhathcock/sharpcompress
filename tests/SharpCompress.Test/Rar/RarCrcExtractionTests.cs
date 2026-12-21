@@ -17,6 +17,76 @@ namespace SharpCompress.Test.Rar;
 public class RarCrcExtractionTests : ArchiveTests
 {
     [Theory]
+    [InlineData("Rar.rar", false, false)]
+    [InlineData("Rar.rar", true, false)]
+    [InlineData("Rar5.rar", false, false)]
+    [InlineData("Rar5.rar", true, false)]
+    [InlineData("Rar5.crc_blake2.rar", false, false)]
+    [InlineData("Rar5.crc_blake2.rar", true, false)]
+    [InlineData("Rar.solid.rar", false, true)]
+    [InlineData("Rar5.solid.rar", true, true)]
+    public async Task Reader_Reports_Bad_Checksum_Once_And_Only_Advances_Independent_Entries(
+        string archiveName,
+        bool useAsync,
+        bool solid
+    )
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, archiveName);
+        var token = TestContext.Current.CancellationToken;
+        if (useAsync)
+        {
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                path,
+                cancellationToken: token
+            );
+            while (await reader.MoveToNextEntryAsync(token) && reader.Entry.IsDirectory) { }
+            CorruptReaderChecksum(reader.Entry);
+            await using (var entry = await reader.OpenEntryStreamAsync(token))
+            {
+                await Assert.ThrowsAsync<InvalidFormatException>(() =>
+                    entry.CopyToAsync(Stream.Null, 8192, token)
+                );
+            }
+            if (solid)
+            {
+                Assert.True(reader.Cancelled);
+                await Assert.ThrowsAsync<ReaderCancelledException>(async () =>
+                    await reader.MoveToNextEntryAsync(token)
+                );
+                return;
+            }
+            Assert.False(reader.Cancelled);
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            await reader.WriteEntryToAsync(Stream.Null, token);
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(path);
+            while (reader.MoveToNextEntry() && reader.Entry.IsDirectory) { }
+            CorruptReaderChecksum(reader.Entry);
+            using (var entry = reader.OpenEntryStream())
+            {
+                Assert.Throws<InvalidFormatException>(() => entry.CopyTo(Stream.Null));
+            }
+            if (solid)
+            {
+                Assert.True(reader.Cancelled);
+                Assert.Throws<ReaderCancelledException>(() => reader.MoveToNextEntry());
+                return;
+            }
+            Assert.False(reader.Cancelled);
+            Assert.True(reader.MoveToNextEntry());
+            reader.WriteEntryTo(Stream.Null);
+        }
+
+        void CorruptReaderChecksum(IEntry entry)
+        {
+            Assert.Equal(solid, entry.IsSolid);
+            Assert.IsType<RarReaderEntry>(entry).FileHeader.FileCrc.NotNull()[0] ^= 0xff;
+        }
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
 #if !LEGACY_DOTNET

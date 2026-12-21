@@ -10,8 +10,12 @@ using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
 
-public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
+public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFaultableStream
 {
+    // A failed block may have advanced the range decoder without delivering its output.
+    private bool _faulted;
+    bool IFaultableStream.IsFaulted => _faulted;
+
     private readonly Stream? _inputStream;
     private readonly long _inputSize;
     private readonly long _outputSize;
@@ -350,11 +354,25 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
     public override int Read(byte[] buffer, int offset, int count)
     {
         ThrowIfDisposed();
+        ThrowHelper.ValidateReadArguments(buffer, offset, count);
         if (count > 0)
         {
             EnsureReadMode(ReadMode.Synchronous);
         }
 
+        try
+        {
+            return ReadCore(buffer, offset, count);
+        }
+        catch
+        {
+            _faulted = true;
+            throw;
+        }
+    }
+
+    private int ReadCore(byte[] buffer, int offset, int count)
+    {
         if (_endReached)
         {
             return 0;
@@ -464,6 +482,19 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         ThrowIfDisposed();
         EnsureReadMode(ReadMode.Synchronous);
 
+        try
+        {
+            return ReadByteCore();
+        }
+        catch
+        {
+            _faulted = true;
+            throw;
+        }
+    }
+
+    private int ReadByteCore()
+    {
         if (_endReached)
         {
             return -1;
@@ -546,6 +577,17 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
     private void EnsureReadMode(ReadMode readMode)
     {
+        if (_faulted)
+        {
+            // Preserve the LZMA2 retry error without entering an incomplete chunk.
+            if (_isLzma2)
+            {
+                throw new DataErrorException();
+            }
+            throw new InvalidOperationException(
+                "The LZMA decoder cannot resume after a failed read."
+            );
+        }
         if (_readMode == ReadMode.None)
         {
             _readMode = readMode;

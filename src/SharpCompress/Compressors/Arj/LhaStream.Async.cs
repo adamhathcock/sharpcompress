@@ -17,11 +17,7 @@ public sealed partial class LhaStream<TDecoderConfig>
         CancellationToken cancellationToken
     )
     {
-        ThrowHelper.ThrowIfNull(buffer);
-        if (offset < 0 || count < 0 || (offset + count) > buffer.Length)
-        {
-            throw new ArgumentOutOfRangeException(nameof(offset));
-        }
+        ThrowHelper.ValidateReadArguments(buffer, offset, count);
 
         if (_producedBytes >= _originalSize)
         {
@@ -271,9 +267,7 @@ public sealed partial class LhaStream<TDecoderConfig>
 
         if (_faulted)
         {
-            throw new InvalidOperationException(
-                "The stream cannot be read after a read was canceled while decoding."
-            );
+            throw new InvalidOperationException("The stream cannot be read after decoding failed.");
         }
 
         if (_producedBytes >= _originalSize)
@@ -288,7 +282,7 @@ public sealed partial class LhaStream<TDecoderConfig>
             produced = await DecodeAsync(buffer, offset, limit, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch
         {
             _faulted = true;
             throw;

@@ -119,7 +119,81 @@ public class TarTruncatedEntryTests
         }
     }
 
-    private static byte[] CreateTruncatedArchive()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tar_Destination_Error_Survives_Failed_Drain(bool useAsync)
+    {
+        using var input = new ForwardOnlyStream(new MemoryStream(CreateTruncatedArchive()));
+        // A fixed-capacity destination fails on the first write, before the next
+        // read exposes the truncated payload during disposal.
+        using var output = new MemoryStream(Array.Empty<byte>());
+        if (useAsync)
+        {
+            var token = TestContext.Current.CancellationToken;
+            using var asyncInput = new AsyncOnlyStream(input, disposeStream: false);
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                asyncInput,
+                ReaderOptions.ForExternalStream,
+                token
+            );
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            await Assert.ThrowsAsync<NotSupportedException>(async () =>
+                await reader.WriteEntryToAsync(output, token)
+            );
+            Assert.True(reader.Cancelled);
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(input, ReaderOptions.ForExternalStream);
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Throws<NotSupportedException>(() => reader.WriteEntryTo(output));
+            Assert.True(reader.Cancelled);
+        }
+    }
+
+    [Fact]
+    public async Task Tar_PreCancelled_And_Partial_Reads_Preserve_Alignment()
+    {
+        using var input = new ForwardOnlyStream(new MemoryStream(CreateArchive()));
+        using var asyncInput = new AsyncOnlyStream(input, disposeStream: false);
+        var token = TestContext.Current.CancellationToken;
+        await using var reader = await ReaderFactory.OpenAsyncReader(
+            asyncInput,
+            ReaderOptions.ForExternalStream,
+            token
+        );
+        Assert.True(await reader.MoveToNextEntryAsync(token));
+        await using (var entry = await reader.OpenEntryStreamAsync(token))
+        {
+            var buffer = new byte[1];
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                entry.ReadAsync(buffer, 0, 1, new CancellationToken(true))
+            );
+            Assert.Equal(1, await entry.ReadAsync(buffer, 0, 1, token));
+        }
+        Assert.False(reader.Cancelled);
+        Assert.True(await reader.MoveToNextEntryAsync(token));
+        Assert.Equal("second.bin", reader.Entry.Key);
+        await reader.WriteEntryToAsync(Stream.Null, token);
+    }
+
+    [Fact]
+    public void Tar_Invalid_Arguments_Leave_Entry_Readable_And_Cancel_Stops_Drain()
+    {
+        using var input = new MemoryStream(CreateArchive());
+        using var reader = ReaderFactory.OpenReader(input, ReaderOptions.ForExternalStream);
+        Assert.True(reader.MoveToNextEntry());
+        var entry = reader.OpenEntryStream();
+        Assert.Throws<ArgumentOutOfRangeException>(() => entry.Read(new byte[1], 1, 1));
+        Assert.Equal(0, entry.ReadByte());
+        var position = input.Position;
+        reader.Cancel();
+        entry.Dispose();
+        Assert.Equal(position, input.Position);
+    }
+
+    private static byte[] CreateArchive()
     {
         using var output = new MemoryStream();
         using (var writer = new TarWriter(output, new TarWriterOptions(CompressionType.None, true)))
@@ -127,8 +201,13 @@ public class TarTruncatedEntryTests
             writer.Write("first.bin", new MemoryStream(new byte[3000]), null);
             writer.Write("second.bin", new MemoryStream(new byte[10]), null);
         }
+        return output.ToArray();
+    }
+
+    private static byte[] CreateTruncatedArchive()
+    {
         var truncated = new byte[512 + 1000];
-        Array.Copy(output.ToArray(), truncated, truncated.Length);
+        Array.Copy(CreateArchive(), truncated, truncated.Length);
         return truncated;
     }
 

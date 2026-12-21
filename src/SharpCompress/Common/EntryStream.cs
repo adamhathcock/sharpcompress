@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
@@ -15,6 +14,11 @@ public partial class EntryStream : AsyncDisposableStream
     private readonly bool _rewindDecoderOnDispose;
     private bool _completed;
     private bool _isDisposed;
+    private bool _preserveFailure;
+
+    // A caller inside the library has already observed a copy or skip failure.
+    // Still attempt normal cleanup, but don't replace the exception being propagated.
+    internal void PreserveFailure() => _preserveFailure = true;
 
     internal EntryStream(IReader reader, Stream stream, bool rewindDecoderOnDispose = true)
     {
@@ -30,49 +34,68 @@ public partial class EntryStream : AsyncDisposableStream
             return;
         }
         _isDisposed = true;
-        if (ShouldSkipToEndOfEntry())
+        var failed = CheckForFault();
+        try
         {
-            SkipEntry();
-        }
-
-        //Need a safe standard approach to this - it's okay for compression to overreads. Handling needs to be standardised
-        if (_rewindDecoderOnDispose && _stream is IStreamStack ss)
-        {
-            if (
-                ss.GetStream<SharpCompress.Compressors.Deflate.DeflateStream>()
-                is SharpCompress.Compressors.Deflate.DeflateStream deflateStream
-            )
+            if (!failed && !_reader.Cancelled && !_completed)
             {
-                deflateStream.Flush(); //Deflate over reads. Knock it back
+                SkipEntry();
             }
-            else if (
-                ss.GetStream<SharpCompress.Compressors.LZMA.LzmaStream>()
-                is SharpCompress.Compressors.LZMA.LzmaStream lzmaStream
-            )
+            if (!failed)
             {
-                lzmaStream.Flush(); //Lzma over reads. Knock it back
+                DecoderToRewind()?.Flush();
             }
         }
-        base.Dispose(disposing);
-        _stream.Dispose();
+        catch
+        {
+            failed = true;
+            CancelUnlessAtBoundary();
+            if (!_preserveFailure)
+            {
+                throw;
+            }
+        }
+        finally
+        {
+            base.Dispose(disposing);
+            try
+            {
+                _stream.Dispose();
+            }
+            catch when (failed || _preserveFailure)
+            {
+                // Preserve the original read, drain or rewind failure.
+            }
+        }
     }
 
-    private bool ShouldSkipToEndOfEntry()
+    private bool CheckForFault()
     {
-        if (_completed || _reader.Cancelled)
+        if (_stream is not IFaultableStream { IsFaulted: true })
         {
             return false;
         }
+        CancelUnlessAtBoundary();
+        return true;
+    }
 
-        // A faulted stream cannot be drained to the entry boundary, so the reader is left
-        // mid-entry and must be cancelled rather than reporting an unrelated error from the skip.
-        if (_stream is IFaultableStream { IsFaulted: true })
+    private void CancelUnlessAtBoundary()
+    {
+        if (_stream is not IEntryBoundary { AtEntryBoundary: true } || _reader.Entry.IsSolid)
         {
             _reader.Cancel();
-            return false;
         }
+    }
 
-        return true;
+    private Stream? DecoderToRewind()
+    {
+        // Deflate and LZMA can read past the entry. Only rewind at a valid boundary.
+        if (_reader.Cancelled || !_rewindDecoderOnDispose || _stream is not IStreamStack stack)
+        {
+            return null;
+        }
+        return (Stream?)stack.GetStream<Compressors.Deflate.DeflateStream>()
+            ?? stack.GetStream<Compressors.LZMA.LzmaStream>();
     }
 
     public override bool CanRead => true;

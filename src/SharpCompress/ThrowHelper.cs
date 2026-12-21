@@ -6,6 +6,20 @@ namespace SharpCompress;
 
 internal static class ThrowHelper
 {
+    // Reject caller errors before a decoder starts consuming input.
+    internal static void ValidateReadArguments(byte[] buffer, int offset, int count)
+    {
+        ThrowIfNull(buffer, nameof(buffer));
+        if ((uint)offset > (uint)buffer.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        }
+        if ((uint)count > (uint)(buffer.Length - offset))
+        {
+            throw new ArgumentOutOfRangeException(nameof(count));
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ThrowIfNull([NotNull] object? argument, string? paramName = null)
     {

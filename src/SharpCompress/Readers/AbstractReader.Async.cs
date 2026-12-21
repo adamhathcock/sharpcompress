@@ -111,7 +111,15 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         }
         //don't know the size so we have to try to decompress to skip
         await using var s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
-        await s.SkipEntryAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await s.SkipEntryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            s.PreserveFailure();
+            throw;
+        }
     }
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
@@ -143,10 +151,18 @@ public abstract partial class AbstractReader<TEntry, TVolume>
     private async ValueTask WriteAsync(Stream writeStream, CancellationToken cancellationToken)
     {
         await using var s = await OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
-        var sourceStream = WrapWithProgress(s, Entry);
-        await sourceStream
-            .CopyToAsync(writeStream, Options.BufferSize, cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            var sourceStream = WrapWithProgress(s, Entry);
+            await sourceStream
+                .CopyToAsync(writeStream, Options.BufferSize, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            s.PreserveFailure();
+            throw;
+        }
     }
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]

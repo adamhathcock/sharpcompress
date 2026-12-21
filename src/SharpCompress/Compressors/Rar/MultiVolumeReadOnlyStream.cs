@@ -10,6 +10,7 @@ internal sealed partial class MultiVolumeReadOnlyStream : MultiVolumeReadOnlyStr
 {
     private long currentPosition;
     private long maxPosition;
+    internal override bool PartConsumed => currentPosition == maxPosition;
 
     private IEnumerator<RarFilePart> filePartEnumerator;
     private Stream? currentStream;

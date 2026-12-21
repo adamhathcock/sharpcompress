@@ -60,11 +60,13 @@ internal partial class RarStream
         int offset,
         int count,
         CancellationToken cancellationToken
-    ) => await ReadImplAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+    )
+    {
+        ThrowHelper.ValidateReadArguments(buffer, offset, count);
+        return await ReadImplAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+    }
 
-    /// <summary>
-    /// Internal async implementation of ReadAsync.
-    /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadImplAsync(
         byte[] buffer,
@@ -73,41 +75,56 @@ internal partial class RarStream
         CancellationToken cancellationToken
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsFaulted)
+        {
+            throw new InvalidOperationException(
+                "The RAR unpacker cannot resume after a failed read."
+            );
+        }
         if (count == 0)
         {
             return 0;
         }
 
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        outTotal = 0;
-        if (tmpCount > 0)
+        try
         {
-            var toCopy = tmpCount < count ? tmpCount : count;
-            Buffer.BlockCopy(tmpBuffer, tmpOffset, buffer, offset, toCopy);
-            tmpOffset += toCopy;
-            tmpCount -= toCopy;
-            offset += toCopy;
-            count -= toCopy;
-            outTotal += toCopy;
+            await InitializeAsync(cancellationToken).ConfigureAwait(false);
+            outTotal = 0;
+            if (tmpCount > 0)
+            {
+                var toCopy = tmpCount < count ? tmpCount : count;
+                Buffer.BlockCopy(tmpBuffer, tmpOffset, buffer, offset, toCopy);
+                tmpOffset += toCopy;
+                tmpCount -= toCopy;
+                offset += toCopy;
+                count -= toCopy;
+                outTotal += toCopy;
+            }
+            if (count > 0 && unpack.DestSize > 0)
+            {
+                outBuffer = buffer;
+                outOffset = offset;
+                outCount = count;
+                fetch = true;
+                await unpack.DoUnpackAsync(cancellationToken).ConfigureAwait(false);
+                fetch = false;
+            }
+            _position += outTotal;
+            if (count > 0 && outTotal == 0 && _position < Length)
+            {
+                // sanity check, eg if we try to decompress a redir entry
+                throw new ArchiveOperationException(
+                    $"unpacked file size does not match header: expected {Length} found {_position}"
+                );
+            }
+            return outTotal;
         }
-        if (count > 0 && unpack.DestSize > 0)
+        catch
         {
-            outBuffer = buffer;
-            outOffset = offset;
-            outCount = count;
-            fetch = true;
-            await unpack.DoUnpackAsync(cancellationToken).ConfigureAwait(false);
-            fetch = false;
+            IsFaulted = true;
+            throw;
         }
-        _position += outTotal;
-        if (count > 0 && outTotal == 0 && _position < Length)
-        {
-            // sanity check, eg if we try to decompress a redir entry
-            throw new ArchiveOperationException(
-                $"unpacked file size does not match header: expected {Length} found {_position}"
-            );
-        }
-        return outTotal;
     }
 
 #if !LEGACY_DOTNET
