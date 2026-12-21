@@ -77,22 +77,8 @@ public partial class TarWriter : AbstractWriter
     public override void Write(string filename, Stream source, DateTime? modificationTime) =>
         Write(filename, source, modificationTime, null);
 
-    private string NormalizeFilename(string filename)
-    {
-        filename = filename.Replace('\\', '/');
-
-#if LEGACY_DOTNET
-        var pos = filename.IndexOf(':');
-#else
-        var pos = filename.IndexOf(':', StringComparison.Ordinal);
-#endif
-        if (pos >= 0)
-        {
-            filename = filename.Remove(0, pos + 1);
-        }
-
-        return filename.Trim('/');
-    }
+    private string NormalizeFilename(string filename) =>
+        Utility.NormalizeTarOrZipEntryName(filename);
 
     private string NormalizeDirectoryName(string directoryName)
     {

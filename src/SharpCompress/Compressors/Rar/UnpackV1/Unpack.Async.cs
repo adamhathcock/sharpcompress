@@ -159,7 +159,11 @@ internal sealed partial class Unpack
                     return;
                 }
 
-                if (suspended)
+                // Once the entry is complete, RarStream asks for no more data, so a suspend here would
+                // leave the rest of this entry's packed data unread. In a solid archive the next
+                // entry continues from it (the tables for the next entry can follow the last data),
+                // so go on until this entry's input ends, as the final write at the end does.
+                if (suspended && destUnpSize > 0)
                 {
                     FileExtracted = false;
                     return;

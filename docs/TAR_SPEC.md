@@ -344,7 +344,7 @@ Writer path normalization is implemented in `TarWriter.NormalizeFilename` and `N
 Behavior:
 
 - backslashes are converted to `/`
-- drive prefixes before `:` are removed
+- a leading drive prefix is removed even after leading slashes (`/C:/dir/x.txt` becomes `dir/x.txt`); other colons are kept (`logs/12:30.txt` stays as is)
 - leading and trailing `/` are trimmed for file entries
 - directory entries are normalized to end with `/`
 

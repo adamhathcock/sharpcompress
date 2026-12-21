@@ -307,6 +307,20 @@ internal static partial class Utility
     public static string TrimNulls(this string source) => source.Replace('\0', ' ').Trim();
 
     /// <summary>
+    /// Normalizes TAR and ZIP entry names while preserving colons outside a drive prefix.
+    /// </summary>
+    internal static string NormalizeTarOrZipEntryName(string name)
+    {
+        // Leading separators can hide a drive prefix, as in "/C:/dir/file.txt".
+        name = name.Replace('\\', '/').TrimStart('/');
+        if (name.Length >= 2 && name[1] == ':' && (name[0] | 0x20) is >= 'a' and <= 'z')
+        {
+            name = name.Substring(2);
+        }
+        return name.Trim('/');
+    }
+
+    /// <summary>
     /// Swap the endianness of a UINT32
     /// </summary>
     /// <param name="number">The UINT32 you want to swap his endianness</param>
