@@ -404,7 +404,6 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
         // If more data needed and we're caught up, read from underlying stream
         if (count > 0 && _logicalPosition == streamPosition)
         {
-            // Use async read if stream doesn't support sync reads (e.g., AsyncOnlyStream)
             int read = stream.Read(buffer, offset, count);
             if (read > 0)
             {
@@ -417,6 +416,31 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
 
         return totalRead;
     }
+
+#if !LEGACY_DOTNET
+    private int Replay(Span<byte> destination)
+    {
+        long bytesFromEnd = streamPosition - _logicalPosition;
+        if (!_ringBuffer!.CanReadFromEnd(bytesFromEnd))
+        {
+            throw new ArchiveOperationException(
+                $"Ring buffer underflow: trying to read {bytesFromEnd} bytes back, "
+                    + $"but buffer only holds {_ringBuffer.Length} bytes."
+            );
+        }
+
+        int replayed = _ringBuffer.ReadFromEnd(bytesFromEnd, destination);
+        _logicalPosition += replayed;
+        return replayed;
+    }
+
+    private void RecordRead(ReadOnlySpan<byte> data)
+    {
+        _ringBuffer!.Write(data);
+        streamPosition += data.Length;
+        _logicalPosition += data.Length;
+    }
+#endif
 
     public override long Seek(long offset, SeekOrigin origin)
     {
@@ -466,8 +490,34 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
         {
             return stream.Read(buffer);
         }
-        // Fall back to base implementation for buffered modes
-        return base.Read(buffer);
+        // Stream.Read(Span) dispatches through Read(byte[], ...) for derived wrappers.
+        if (_ringBuffer is null || GetType() != typeof(SharpCompressStream))
+        {
+            return base.Read(buffer);
+        }
+
+        if (buffer.IsEmpty)
+        {
+            return 0;
+        }
+
+        int totalRead = 0;
+        if (_logicalPosition < streamPosition)
+        {
+            totalRead = Replay(buffer);
+            buffer = buffer.Slice(totalRead);
+        }
+
+        if (!buffer.IsEmpty && _logicalPosition == streamPosition)
+        {
+            int read = stream.Read(buffer);
+            if (read > 0)
+            {
+                RecordRead(buffer.Slice(0, read));
+                totalRead += read;
+            }
+        }
+        return totalRead;
     }
 
     public override void Write(ReadOnlySpan<byte> buffer)

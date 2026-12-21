@@ -77,3 +77,30 @@ One fresh non-array run took 3.471 ms after the change. Replay improved
 in every run. With `Task.Yield()` per fresh read, both versions allocated
 131,184 bytes per 1,024 reads and elapsed time varied with scheduling.
 These measurements isolate stream overhead; archive throughput was not measured.
+
+## Step 3b results
+
+`SharpCompressStream.Read(Span<byte>)` now reads directly into the caller's
+span when the factory creates a ring-buffered stream. Derived wrappers keep
+the `Stream.Read(Span<byte>)` fallback so their array overrides still run.
+The span and memory paths share replay and recording helpers. An experiment
+sharing helpers with array reads slowed that control by about 4%, so the
+array paths retain their previous implementation.
+
+Compared `ac56a07` with step 3b using the same Release settings and 64 MiB
+batches, alternating order across four processes per build. Synchronous
+reads used a 4 KiB slice of stack storage and an 8 KiB ring. Mixed reads
+rewound 2 KiB each time. Times are medians of process medians.
+
+| Read path | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Fresh span | 2.835 | 1.542 |
+| Replay span | 1.771 | 0.732 |
+| Mixed span | 2.390 | 1.168 |
+| Fresh span, array-only source | 2.758 | 2.360 |
+| Fresh array control | 1.478 | 1.502 |
+
+Warmed synchronous allocations were zero in both builds. The improvement
+comes from avoiding the wrapper's rental and copy. An array-only source
+may still rent internally. Inline async controls varied by less than 1%;
+yielding reads remained sensitive to scheduling.

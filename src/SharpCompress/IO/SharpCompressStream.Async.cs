@@ -148,39 +148,21 @@ public partial class SharpCompressStream
     )
     {
         int totalRead = 0;
-
-        // If logical position is behind stream position, read from ring buffer first
         if (_logicalPosition < streamPosition)
         {
-            long bytesFromEnd = streamPosition - _logicalPosition;
-
-            // Verify data is available in ring buffer
-            if (!_ringBuffer!.CanReadFromEnd(bytesFromEnd))
-            {
-                throw new ArchiveOperationException(
-                    $"Ring buffer underflow: trying to read {bytesFromEnd} bytes back, "
-                        + $"but buffer only holds {_ringBuffer.Length} bytes."
-                );
-            }
-
-            totalRead = _ringBuffer.ReadFromEnd(bytesFromEnd, buffer.Span);
-            _logicalPosition += totalRead;
+            totalRead = Replay(buffer.Span);
             buffer = buffer.Slice(totalRead);
         }
 
-        // If more data needed and we're caught up, read from underlying stream
         if (!buffer.IsEmpty && _logicalPosition == streamPosition)
         {
             int read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
             if (read > 0)
             {
-                _ringBuffer!.Write(buffer.Span.Slice(0, read));
-                streamPosition += read;
-                _logicalPosition += read;
+                RecordRead(buffer.Span.Slice(0, read));
                 totalRead += read;
             }
         }
-
         return totalRead;
     }
 #endif
