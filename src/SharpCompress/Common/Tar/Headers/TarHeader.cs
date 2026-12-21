@@ -357,7 +357,11 @@ internal sealed partial class TarHeader
         LastModifiedTime = ReadModificationTime(buffer);
         Magic = ArchiveEncoding.Decode(buffer, 257, 6).TrimNulls();
 
-        if (!string.IsNullOrEmpty(Magic) && "ustar".Equals(Magic, StringComparison.Ordinal))
+        if (
+            !string.IsNullOrEmpty(Magic)
+            && "ustar".Equals(Magic, StringComparison.Ordinal)
+            && !HasGnuMagic(buffer)
+        )
         {
             var namePrefix = DecodeNullTerminated(buffer, 345, 157);
 
@@ -376,6 +380,10 @@ internal sealed partial class TarHeader
 
         return true;
     }
+
+    // The magic and version of a GNU header are "ustar  ", those of a POSIX header "ustar", NUL
+    // and "00". A GNU header has no name prefix: that place holds atime, ctime and sparse data.
+    private static bool HasGnuMagic(byte[] buffer) => buffer[262] == ' ' && buffer[263] == ' ';
 
     private string ReadLongName(BinaryReader reader, byte[] buffer)
     {

@@ -171,6 +171,28 @@ public class TarHeaderNameTests
         }
     }
 
+    // GNU tar writes atime and ctime where a POSIX header has the name prefix, for
+    // example in the archives of "tar --format=gnu --listed-incremental".
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gnu_Header_Times_Are_Not_Part_Of_The_Name(bool useAsync)
+    {
+        using var saved = new MemoryStream();
+        var file = UstarHeader(
+            "dir/file.txt",
+            '0',
+            linkName: "",
+            prefix: "15312314370\015312314371\0",
+            magic: "ustar  \0"
+        );
+        saved.Write(file, 0, file.Length);
+        saved.Write(new byte[1024], 0, 1024);
+
+        saved.Position = 0;
+        Assert.Equal(["dir/file.txt"], await ReadKeys(saved, useAsync));
+    }
+
     private static async Task<List<string?>> ReadKeys(
         Stream stream,
         bool useAsync,
@@ -202,7 +224,13 @@ public class TarHeaderNameTests
         return keys;
     }
 
-    private static byte[] UstarHeader(string name, char type, string linkName, string prefix)
+    private static byte[] UstarHeader(
+        string name,
+        char type,
+        string linkName,
+        string prefix,
+        string magic = "ustar\000"
+    )
     {
         var buffer = new byte[512];
         void Put(string value, int offset) => Encoding.ASCII.GetBytes(value).CopyTo(buffer, offset);
@@ -216,8 +244,7 @@ public class TarHeaderNameTests
         Put("        ", 148);
         buffer[156] = (byte)type;
         Put(linkName, 157);
-        Put("ustar\0", 257);
-        Put("00", 263);
+        Put(magic, 257);
         Put(prefix, 345);
 
         var checksum = 0;

@@ -333,7 +333,7 @@ Global metadata is overridden by local per-entry metadata when both are present.
 
 ### Name Reconstruction
 
-For USTAR headers, if the magic field is `ustar` and the prefix field is populated, SharpCompress reconstructs the entry name as `prefix + "/" + name`.
+For USTAR headers, if the magic field is `ustar` and the prefix field is populated, SharpCompress reconstructs the entry name as `prefix + "/" + name`. GNU headers (`ustar` followed by two spaces) have no prefix field: `tar --listed-incremental` and `tar --sparse` store times and sparse data in its place, so it is not read as part of the name.
 
 ## Name and Metadata Handling
 
