@@ -7,6 +7,8 @@ namespace SharpCompress.Compressors.RLE90;
 
 public partial class RunLength90Stream
 {
+    private byte[]? _singleByte;
+
     public override async Task<int> ReadAsync(
         byte[] buffer,
         int offset,
@@ -44,7 +46,7 @@ public partial class RunLength90Stream
                 break;
             }
 
-            byte[] singleByte = new byte[1];
+            var singleByte = _singleByte ??= new byte[1];
             int bytesRead = await _stream
                 .ReadAsync(singleByte, 0, 1, cancellationToken)
                 .ConfigureAwait(false);

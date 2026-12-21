@@ -21,6 +21,7 @@ internal class RangeCoder
         _range;
     private IRarUnpack _unpackRead;
     private readonly Stream _stream;
+    private byte[] _singleByte;
 
     internal RangeCoder(IRarUnpack unpackRead)
     {
@@ -150,9 +151,13 @@ internal class RangeCoder
         }
         if (_stream != null)
         {
-            byte[] buffer = new byte[1];
-            await _stream.ReadFullyAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
-            return buffer[0];
+            var buffer = _singleByte ??= new byte[1];
+            // Preserve the zero padding previously supplied by a fresh array at EOF.
+            return await _stream
+                .ReadFullyAsync(buffer, 0, 1, cancellationToken)
+                .ConfigureAwait(false)
+                ? buffer[0]
+                : 0;
         }
         return -1;
     }

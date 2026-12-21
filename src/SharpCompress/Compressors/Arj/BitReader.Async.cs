@@ -8,6 +8,8 @@ namespace SharpCompress.Compressors.Arj;
 
 public partial class BitReader
 {
+    private byte[]? _singleByte;
+
     /// <summary>
     /// Asynchronously reads a single bit from the stream. Returns 0 or 1.
     /// </summary>
@@ -15,7 +17,7 @@ public partial class BitReader
     {
         if (_bitCount == 0)
         {
-            var buffer = new byte[1];
+            var buffer = _singleByte ??= new byte[1];
             int bytesRead = await _input
                 .ReadAsync(buffer, 0, 1, cancellationToken)
                 .ConfigureAwait(false);

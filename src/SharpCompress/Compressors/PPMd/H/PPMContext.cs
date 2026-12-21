@@ -77,6 +77,7 @@ internal class PpmContext : Pointer
 
     //UPGRADE_NOTE: Final was removed from the declaration of 'tempState5 '. "ms-help://MS.VSCC.v80/dv_commoner/local/redirect.htm?index='!DefaultContextWindowIndex'&keyword='jlca1003'"
     private readonly State _tempState5 = new(null);
+    private StateRef _rescaleSnapshot;
     private PpmContext _tempPpmContext;
 
     //UPGRADE_NOTE: Final was removed from the declaration of 'ps '. "ms-help://MS.VSCC.v80/dv_commoner/local/redirect.htm?index='!DefaultContextWindowIndex'&keyword='jlca1003'"
@@ -158,10 +159,12 @@ internal class PpmContext : Pointer
             adder,
             escFreq;
 
-        // STATE* p1, * p;
-        var p1 = new State(model.Heap);
-        var p = new State(model.Heap);
-        var temp = new State(model.Heap);
+        // Callers have finished using their temporary cursors before rescaling.
+        // Rebind each cursor because the model's heap can change on restart.
+        var p1 = _tempState1.Initialize(model.Heap);
+        var p = _tempState2.Initialize(model.Heap);
+        var temp = _tempState3.Initialize(model.Heap);
+        var tmp = _rescaleSnapshot ??= new StateRef();
 
         for (
             p.Address = model.FoundState.Address;
@@ -189,18 +192,13 @@ internal class PpmContext : Pointer
             if (p.Freq > temp.Freq)
             {
                 p1.Address = p.Address;
-                var tmp = new StateRef();
                 tmp.Values = p1;
-                var temp2 = new State(model.Heap);
-                var temp3 = new State(model.Heap);
                 do
                 {
-                    // p1[0]=p1[-1];
-                    temp2.Address = p1.Address - State.SIZE;
-                    p1.SetValues(temp2);
+                    p1.SetValues(temp);
                     p1.DecrementAddress();
-                    temp3.Address = p1.Address - State.SIZE;
-                } while (p1.Address != _freqData.GetStats() && tmp.Freq > temp3.Freq);
+                    temp.Address = p1.Address - State.SIZE;
+                } while (p1.Address != _freqData.GetStats() && tmp.Freq > temp.Freq);
                 p1.SetValues(tmp);
             }
         } while (--i != 0);
@@ -215,7 +213,6 @@ internal class PpmContext : Pointer
             NumStats -= i;
             if (NumStats == 1)
             {
-                var tmp = new StateRef();
                 temp.Address = _freqData.GetStats();
                 tmp.Values = temp;
 

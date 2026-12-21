@@ -8,11 +8,13 @@ namespace SharpCompress.Compressors.Squeezed;
 
 public partial class BitReader
 {
+    private byte[]? _singleByte;
+
     public async ValueTask<bool> ReadBitAsync(CancellationToken cancellationToken = default)
     {
         if (_bitCount == 0)
         {
-            byte[] buffer = new byte[1];
+            var buffer = _singleByte ??= new byte[1];
             int bytesRead = await _stream
                 .ReadAsync(buffer, 0, 1, cancellationToken)
                 .ConfigureAwait(false);
