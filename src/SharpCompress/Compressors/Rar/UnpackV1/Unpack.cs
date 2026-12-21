@@ -268,6 +268,10 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
             )
             {
                 lastWritePtr = unpPtr;
+                // Still set from the write that ended the previous call. UnpWriteBuf writes nothing when a filter
+                // block that is not decoded completely yet starts at the write position: then go on decoding,
+                // because returning without any data ends the entry too early
+                suspended = false;
                 UnpWriteBuf();
                 if (destUnpSize < 0)
                 {

@@ -273,6 +273,47 @@ public class RarPartialReadTests : TestBase
         Assert.Equal(SolidEntrySizes(archiveName), sizes);
     }
 
+    // One entry of 1,200,000 bytes of 16-bit samples, which rar 7.12 -m3 stores in 64 KiB blocks with a
+    // delta filter. An early write inside a filter block hands out nothing; the decoder must go on then
+    // instead of ending the read, which failed with "unpacked file size does not match header".
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(64 * 1024)]
+    [InlineData(1024 * 1024)]
+    public void Reading_An_Entry_With_Filters_In_Pieces_Gives_The_Whole_Entry(int pieceSize)
+    {
+        using var archive = RarArchive.OpenArchive(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.filtered_entry.rar")
+        );
+        using var stream = archive.Entries.Single(e => !e.IsDirectory).OpenEntryStream();
+        Assert.Equal(1200000, ReadInPieces(stream, pieceSize));
+    }
+
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(64 * 1024)]
+    [InlineData(1024 * 1024)]
+    public async Task Reading_An_Entry_With_Filters_In_Pieces_Gives_The_Whole_Entry_Async(
+        int pieceSize
+    )
+    {
+        await using var archive = await RarArchive.OpenAsyncArchive(
+            Path.Combine(TEST_ARCHIVES_PATH, "Rar5.filtered_entry.rar")
+        );
+        await foreach (var entry in archive.EntriesAsync)
+        {
+            using var stream = await entry.OpenEntryStreamAsync(CancellationToken.None);
+            var buffer = new byte[pieceSize];
+            long total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+            {
+                total += read;
+            }
+            Assert.Equal(1200000, total);
+        }
+    }
+
     private static long ReadInPieces(Stream stream, int pieceSize)
     {
         var buffer = new byte[pieceSize];
