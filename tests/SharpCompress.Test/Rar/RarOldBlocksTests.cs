@@ -13,6 +13,7 @@ namespace SharpCompress.Test.Rar;
 /// Rar.old_blocks.rar: two files (rar 6.24 -ma4), with these blocks added by hand: after the first file a 0x77 block with
 /// Mac OS file information and a wrong header CRC (as found in real archives), after the second one 0x77 (extended
 /// attributes), 0x75 (comment) and 0x76 (authenticity information), before the end of the archive 0x79 (signature).
+/// unrar 6.24 and 7.12 extract both files and report one error, the wrong CRC; with a right CRC they report none.
 /// </summary>
 public class RarOldBlocksTests : TestBase
 {
