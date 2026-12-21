@@ -148,7 +148,11 @@ public class ZipLeadingDataTests
         {
             foreach (var name in names)
             {
-                writer.Write(name, new MemoryStream(Content(name)), new DateTime(2020, 1, 2, 3, 4, 6));
+                writer.Write(
+                    name,
+                    new MemoryStream(Content(name)),
+                    new DateTime(2020, 1, 2, 3, 4, 6)
+                );
             }
         }
         return output.ToArray();
