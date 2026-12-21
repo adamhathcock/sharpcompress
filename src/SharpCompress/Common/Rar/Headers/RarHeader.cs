@@ -107,6 +107,20 @@ internal partial class RarHeader : IRarHeader
         return child;
     }
 
+    /// <summary>
+    /// Passes over the rest of a block's header that is not used.
+    /// </summary>
+    /// <returns>The size of the data that follows the header</returns>
+    internal long SkipHeader(MarkingBinaryReader reader)
+    {
+        var n = RemainingHeaderBytes(reader);
+        if (n > 0)
+        {
+            reader.ReadBytes(n);
+        }
+        return AdditionalDataSize;
+    }
+
     protected int RemainingHeaderBytes(MarkingBinaryReader reader) =>
         checked(HeaderSize - (int)reader.CurrentReadByteCount);
 

@@ -113,4 +113,17 @@ internal partial class RarHeader
         child.VerifyHeaderCrc(child.CommentInHeader ? processedCrc : reader.GetCrc32());
         return child;
     }
+
+    internal async ValueTask<long> SkipHeaderAsync(
+        AsyncMarkingBinaryReader reader,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var n = RemainingHeaderBytesAsync(reader);
+        if (n > 0)
+        {
+            await reader.ReadBytesAsync(n, cancellationToken).ConfigureAwait(false);
+        }
+        return AdditionalDataSize;
+    }
 }
