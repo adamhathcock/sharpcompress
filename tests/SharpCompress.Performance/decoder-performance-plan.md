@@ -53,3 +53,27 @@ between processes; no consistent throughput gain. RAR allocated 32 extra
 bytes per extraction. Each PPMd context has one extra reference and lazily
 creates a single snapshot. The 7Zip fixture uses a separate range decoder.
 The RAR suite passed; coverage of PPMd specifically in RAR was unconfirmed.
+
+## Step 3 results
+
+`RingBuffer` now copies directly between spans and its existing backing array.
+The async memory path no longer rents intermediate arrays for recording or
+replay. The array overloads delegate to the same implementation.
+
+Compared `1f3e19f` with step 3 using the same Release harness settings.
+Each operation read 16,384 slices of 4 KiB through an 8 KiB ring backed by
+a forward-only source. Replay reset the logical position before each read.
+Times are the median of three process medians per build, including reverse
+order. Both warmed builds allocated zero bytes per batch for inline reads.
+
+| 64 MiB batch | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Non-array fresh | 3.358 | 2.310 |
+| Non-array replay | 2.457 | 1.320 |
+| Array fresh | 2.308 | 2.269 |
+| Array replay | 1.395 | 1.345 |
+
+One fresh non-array run took 3.471 ms after the change. Replay improved
+in every run. With `Task.Yield()` per fresh read, both versions allocated
+131,184 bytes per 1,024 reads and elapsed time varied with scheduling.
+These measurements isolate stream overhead; archive throughput was not measured.

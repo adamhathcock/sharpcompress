@@ -6,6 +6,20 @@ namespace SharpCompress.Test.Streams;
 
 public class RingBufferTests
 {
+    [Fact]
+    public void SpanSlices_Keep_Only_The_Logical_Capacity_Across_Wraparound()
+    {
+        using var ring = new RingBuffer(5);
+        ReadOnlySpan<byte> input = stackalloc byte[] { 99, 1, 2, 3, 4, 5, 6, 7, 8, 99 };
+        ring.Write(input.Slice(1, 6));
+        ring.Write(input.Slice(7, 2));
+
+        Span<byte> output = stackalloc byte[8];
+        output.Fill(99);
+        Assert.Equal(5, ring.ReadFromEnd(5, output.Slice(1, 6)));
+        Assert.Equal(new byte[] { 99, 4, 5, 6, 7, 8, 99, 99 }, output.ToArray());
+    }
+
     #region Constructor Tests
 
     [Fact]
