@@ -285,12 +285,11 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     private string NormalizeKey(string key)
     {
-        key = key.Replace('\\', '/');
         if (Type is ArchiveType.Zip or ArchiveType.Tar)
         {
-            // ZIP and TAR writers remove drive prefixes and surrounding slashes from names.
-            return Utility.RemoveDrivePrefix(key).Trim('/');
+            return Utility.NormalizeTarOrZipEntryName(key);
         }
+        key = key.Replace('\\', '/');
         return key.Length > 0 && key[0] == '/' ? key.Substring(1) : key;
     }
 

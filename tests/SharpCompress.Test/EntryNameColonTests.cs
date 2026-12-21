@@ -23,6 +23,8 @@ public class EntryNameColonTests
         "notes:1.txt",
         "C:\\dir\\x.txt",
         "c:/y.txt",
+        "/C:/dir/x.txt",
+        @"\\d:\logs\12:30.txt",
     };
 
     private static readonly string[] Expected =
@@ -32,6 +34,8 @@ public class EntryNameColonTests
         "notes:1.txt",
         "dir/x.txt",
         "y.txt",
+        "dir/x.txt",
+        "logs/12:30.txt",
     };
 
     [Theory]

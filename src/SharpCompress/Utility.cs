@@ -307,14 +307,18 @@ internal static partial class Utility
     public static string TrimNulls(this string source) => source.Replace('\0', ' ').Trim();
 
     /// <summary>
-    /// Removes a leading Windows drive prefix such as "C:" from an entry name.
-    /// Only the drive prefix is removed: colons elsewhere are valid in tar and
-    /// zip entry names (for example "logs/12:30.txt").
+    /// Normalizes TAR and ZIP entry names while preserving colons outside a drive prefix.
     /// </summary>
-    internal static string RemoveDrivePrefix(string name) =>
-        name.Length >= 2 && name[1] == ':' && (name[0] | 0x20) is >= 'a' and <= 'z'
-            ? name.Substring(2)
-            : name;
+    internal static string NormalizeTarOrZipEntryName(string name)
+    {
+        // Leading separators can hide a drive prefix, as in "/C:/dir/file.txt".
+        name = name.Replace('\\', '/').TrimStart('/');
+        if (name.Length >= 2 && name[1] == ':' && (name[0] | 0x20) is >= 'a' and <= 'z')
+        {
+            name = name.Substring(2);
+        }
+        return name.Trim('/');
+    }
 
     /// <summary>
     /// Swap the endianness of a UINT32
