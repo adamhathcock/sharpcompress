@@ -205,7 +205,14 @@ private package reference in `src/SharpCompress/SharpCompress.csproj`).
 - For large files, use Reader/Writer APIs with non-seekable streams to avoid loading entire file in memory
 - Leverage async I/O for better scalability
 - Consider compression level trade-offs (speed vs. size)
-- Use appropriate buffer sizes for stream operations
+- **Avoid allocations in hot loops.** Prefer slicing an existing buffer or reusing scratch space owned by the stream or codec. Never size `stackalloc` from archive input.
+- **Use `ArrayPool<T>.Shared` for temporary buffers** when repeated allocation is costly and existing storage cannot be reused. A rental may be oversized and contain stale data. Track the requested length and process only initialized elements.
+  - Return each rental to the same pool exactly once, in `finally` or on owner disposal, including on failure, cancellation, and early disposal. Wait for all async I/O using the buffer to finish first. Clear sensitive data and references before returning it.
+- **Use pooled async builders where profiling shows allocations from frequent suspension.** Keep existing `Task` and `ValueTask` contracts. Apply the attribute to the individual async method:
+  - `async ValueTask`: `[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]`
+  - `async ValueTask<T>`: `[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]`
+  - Consume each pooled `ValueTask` once. If the method has `[CreateSyncVersion]`, inspect the generated sync method too.
+- Compare allocations and throughput before and after performance changes. For async I/O, measure both synchronous completion and actual suspension. See the [allocation roadmap](tests/SharpCompress.Performance/allocation-roadmap.md#decision-rules-for-each-change).
 
 ## Testing
 
