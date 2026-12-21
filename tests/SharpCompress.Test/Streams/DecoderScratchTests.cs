@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,6 +45,16 @@ public class DecoderScratchTests
     }
 
     [Fact]
+    public async Task Rle90_Invalid_Array_Range_Returns_A_Faulted_Task()
+    {
+        using var reader = new RunLength90Stream(Stream.Null, 0);
+        var missing = reader.ReadAsync(null!, 0, 1, default);
+        var invalid = reader.ReadAsync(new byte[2], 1, int.MaxValue, default);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => missing);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => invalid);
+    }
+
+    [Fact]
     public async Task Rle90_Resumes_Repeats_Without_Reading_The_Next_Entry()
     {
         using var input = new MemoryStream([7, 0x90, 4, 0x90, 0, 8, 99]);
@@ -69,4 +80,79 @@ public class DecoderScratchTests
         await coder.AriDecNormalizeAsync();
         Assert.Equal(0x7f00L, coder.GetCurrentShiftCount(31));
     }
+
+#if !LEGACY_DOTNET
+    private sealed class DerivedRle90() : RunLength90Stream(Stream.Null, 0)
+    {
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            buffer[offset] = 42;
+            return Task.FromResult(1);
+        }
+    }
+
+    [Fact]
+    public async Task Rle90_Memory_Respects_Derived_Array_Override()
+    {
+        using var reader = new DerivedRle90();
+        var output = new byte[3];
+        Assert.Equal(1, await reader.ReadAsync(output.AsMemory(1, 1), default));
+        Assert.Equal(new byte[] { 0, 42, 0 }, output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rle90_Memory_Resumes_Across_Sliced_Reads(bool nonArray)
+    {
+        using var input = new DelayedInput([7, 0x90, 5, 0x90, 0, 8, 99]);
+        using var reader = new RunLength90Stream(input, 6);
+        var output = new byte[10];
+        output.AsSpan().Fill(42);
+        using var owner = new NonArrayMemory(output);
+        var buffer = (nonArray ? owner.Memory : output.AsMemory()).Slice(1, 8);
+        Assert.Equal(0, await reader.ReadAsync(Memory<byte>.Empty, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            reader.ReadAsync(buffer, new CancellationToken(true)).AsTask()
+        );
+        Assert.Equal(0, input.Position);
+        Assert.Equal(2, await reader.ReadAsync(buffer.Slice(0, 2), default));
+        Assert.Equal(2, await reader.ReadAsync(output, 3, 2, default));
+        Assert.Equal(3, await reader.ReadAsync(buffer.Slice(4), default));
+        Assert.Equal(0, await reader.ReadAsync(buffer, default));
+        Assert.Equal(new byte[] { 42, 7, 7, 7, 7, 7, 0x90, 8, 42, 42 }, output);
+        Assert.Equal(99, input.ReadByte());
+    }
+
+    private sealed class DelayedInput(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override async Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Read(buffer, offset, count);
+        }
+    }
+
+    private sealed class NonArrayMemory(byte[] bytes) : MemoryManager<byte>
+    {
+        public override Span<byte> GetSpan() => bytes;
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin() { }
+
+        protected override void Dispose(bool disposing) { }
+    }
+#endif
 }

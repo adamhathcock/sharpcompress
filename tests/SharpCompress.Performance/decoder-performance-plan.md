@@ -122,3 +122,31 @@ of stack storage. Times are medians of process medians in microseconds.
 Both versions allocated zero bytes in warmed batches. These measurements
 isolate wrapper overhead. Derived `SourceStream` types retain the inherited
 fallback for array overrides, and array-only parts can still rent internally.
+
+## Step 4: RLE90 async reads
+
+Compared `2775255` with direct `Memory<byte>` decoding and `Span.Fill` for
+pending repeats. Same Release settings, four alternating processes per build.
+The temporary driver read into 4 KiB slices until EOF. Inline cases used
+131,072 literals or 4,096 copies of `[7, 0x90, 255]` (1,044,480 output bytes).
+Times are medians of process medians. These are decoder measurements.
+
+| Inline input and destination | µs before → after | B/op before → after |
+| --- | ---: | ---: |
+| Literals, array overload | 788 → 715 | 2,456 → 2,456 |
+| Literals, array-backed memory | 789 → 748 | 2,456 → 152 |
+| Literals, non-array memory | 787 → 748 | 2,456 → 152 |
+| Repeats, array overload | 635 → 109 | 18,512 → 18,512 |
+| Repeats, array-backed memory | 655 → 106 | 18,512 → 152 |
+| Repeats, non-array memory | 654 → 105 | 18,512 → 152 |
+
+Fetching `Memory.Span` per literal slowed non-array output in the first
+experiment. The final version reacquires the destination span only after
+an incomplete read. The array overload uses `AsTask()` to avoid a second
+async state machine. Derived readers retain virtual array dispatch.
+
+With `Task.Yield()` on every compressed byte, 512 repeat groups took
+1,316 → 1,219 µs for non-array memory (194,080 → 189,472 B). For 4,096
+literals that path took 3,108 → 3,220 µs (492,104 → 491,960 B), and
+2,966 → 3,162 µs in a second comparison. Reacquiring the span after each
+suspension remains a cost for this workload. Scheduling varied widely.
