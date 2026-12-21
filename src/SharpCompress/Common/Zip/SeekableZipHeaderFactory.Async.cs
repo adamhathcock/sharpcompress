@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
@@ -23,6 +24,7 @@ internal sealed partial class SeekableZipHeaderFactory
         var eocd_location = stream.Position;
         var entry = new DirectoryEndHeader();
         await entry.Read(reader).ConfigureAwait(false);
+        long prefixLength = 0;
 
         if (entry.IsZip64)
         {
@@ -39,20 +41,43 @@ internal sealed partial class SeekableZipHeaderFactory
             var zip64Locator = new Zip64DirectoryEndLocatorHeader();
             await zip64Locator.Read(reader).ConfigureAwait(false);
 
-            stream.Seek(zip64Locator.RelativeOffsetOfTheEndOfDirectoryRecord, SeekOrigin.Begin);
-            var zip64Signature = await reader.ReadUInt32Async().ConfigureAwait(false);
-            if (zip64Signature != ZIP64_END_OF_CENTRAL_DIRECTORY)
-            {
-                throw new ArchiveException("Failed to locate the Zip64 Header");
-            }
-
+            var zip64Location = await FindZip64DirectoryEndAsync(
+                    stream,
+                    zip64Locator.RelativeOffsetOfTheEndOfDirectoryRecord,
+                    eocd_location
+                )
+                .ConfigureAwait(false);
+            stream.Seek(zip64Location + 4, SeekOrigin.Begin);
             var zip64Entry = new Zip64DirectoryEndHeader();
             await zip64Entry.Read(reader).ConfigureAwait(false);
-            stream.Seek(zip64Entry.DirectoryStartOffsetRelativeToDisk, SeekOrigin.Begin);
+            if (zip64Entry.VolumeNumber == 0 && zip64Entry.FirstVolumeWithDirectory == 0)
+            {
+                prefixLength = await GetPrefixLengthAsync(
+                        stream,
+                        zip64Entry.DirectoryStartOffsetRelativeToDisk,
+                        zip64Entry.DirectorySize,
+                        zip64Location
+                    )
+                    .ConfigureAwait(false);
+            }
+            stream.Seek(
+                zip64Entry.DirectoryStartOffsetRelativeToDisk + prefixLength,
+                SeekOrigin.Begin
+            );
         }
         else
         {
-            stream.Seek(entry.DirectoryStartOffsetRelativeToDisk, SeekOrigin.Begin);
+            if (entry.VolumeNumber == 0 && entry.FirstVolumeWithDirectory == 0)
+            {
+                prefixLength = await GetPrefixLengthAsync(
+                        stream,
+                        entry.DirectoryStartOffsetRelativeToDisk,
+                        entry.DirectorySize,
+                        eocd_location - 4
+                    )
+                    .ConfigureAwait(false);
+            }
+            stream.Seek(entry.DirectoryStartOffsetRelativeToDisk + prefixLength, SeekOrigin.Begin);
         }
 
         var position = stream.Position;
@@ -78,6 +103,7 @@ internal sealed partial class SeekableZipHeaderFactory
             {
                 //entry could be zero bytes so we need to know that.
                 entryHeader.HasData = entryHeader.CompressedSize != 0;
+                entryHeader.RelativeOffsetOfEntryHeader += prefixLength;
                 yield return entryHeader;
             }
             else if (nextHeader is DirectoryEndHeader endHeader)
@@ -85,6 +111,84 @@ internal sealed partial class SeekableZipHeaderFactory
                 yield return endHeader;
             }
         }
+    }
+
+    // Data in front of the archive, as in a self-extracting archive or a zip appended to an
+    // executable, moves every record by its length while the stored offsets stay relative to the
+    // start of the zip data. Use the stored offsets when the directory is found there, otherwise
+    // shift them by the gap between the end of the directory and the end records, as Info-ZIP does.
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private static async ValueTask<long> GetPrefixLengthAsync(
+        Stream stream,
+        long directoryOffset,
+        long directorySize,
+        long directoryEnd
+    )
+    {
+        var prefixLength = directoryEnd - directoryOffset - directorySize;
+        if (
+            prefixLength <= 0
+            || await IsDirectoryStartAsync(stream, directoryOffset).ConfigureAwait(false)
+            || !await IsDirectoryStartAsync(stream, directoryOffset + prefixLength)
+                .ConfigureAwait(false)
+        )
+        {
+            return 0;
+        }
+        return prefixLength;
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private static async ValueTask<bool> IsDirectoryStartAsync(Stream stream, long position)
+    {
+        var signature = await ReadSignatureAsync(stream, position).ConfigureAwait(false);
+        // An archive without entries has the end records where the directory would start.
+        return signature == DIRECTORY_START_HEADER_BYTES
+            || signature == DIRECTORY_END_HEADER_BYTES
+            || signature == ZIP64_END_OF_CENTRAL_DIRECTORY;
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private static async ValueTask<long> FindZip64DirectoryEndAsync(
+        Stream stream,
+        long recordedOffset,
+        long eocdLocation
+    )
+    {
+        if (
+            await ReadSignatureAsync(stream, recordedOffset).ConfigureAwait(false)
+            == ZIP64_END_OF_CENTRAL_DIRECTORY
+        )
+        {
+            return recordedOffset;
+        }
+
+        // With data in front of the archive the recorded offset is off by its length; the record
+        // without extensible data sits directly before the locator.
+        var adjacent = eocdLocation - 4 - ZIP64_EOCD_LENGTH - ZIP64_EOCD_RECORD_LENGTH;
+        if (
+            await ReadSignatureAsync(stream, adjacent).ConfigureAwait(false)
+            == ZIP64_END_OF_CENTRAL_DIRECTORY
+        )
+        {
+            return adjacent;
+        }
+
+        throw new ArchiveException("Failed to locate the Zip64 Header");
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private static async ValueTask<uint?> ReadSignatureAsync(Stream stream, long position)
+    {
+        if (position < 0 || position > stream.Length - 4)
+        {
+            return null;
+        }
+
+        stream.Seek(position, SeekOrigin.Begin);
+        var buffer = new byte[4];
+        await stream.ReadExactAsync(buffer, 0, buffer.Length).ConfigureAwait(false);
+        return BinaryPrimitives.ReadUInt32LittleEndian(buffer);
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]

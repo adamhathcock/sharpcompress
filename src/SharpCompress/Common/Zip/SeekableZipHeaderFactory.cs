@@ -9,6 +9,7 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
 {
     private const int MINIMUM_EOCD_LENGTH = 22;
     private const int ZIP64_EOCD_LENGTH = 20;
+    private const int ZIP64_EOCD_RECORD_LENGTH = 56;
 
     // Comment may be within 64kb + structure 22 bytes
     private const int MAX_SEARCH_LENGTH_FOR_EOCD = 65557;
@@ -28,6 +29,7 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
         var eocd_location = stream.Position;
         var entry = new DirectoryEndHeader();
         entry.Read(reader);
+        long prefixLength = 0;
 
         if (entry.IsZip64)
         {
@@ -44,20 +46,40 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
             var zip64Locator = new Zip64DirectoryEndLocatorHeader();
             zip64Locator.Read(reader);
 
-            stream.Seek(zip64Locator.RelativeOffsetOfTheEndOfDirectoryRecord, SeekOrigin.Begin);
-            var zip64Signature = reader.ReadUInt32();
-            if (zip64Signature != ZIP64_END_OF_CENTRAL_DIRECTORY)
-            {
-                throw new ArchiveException("Failed to locate the Zip64 Header");
-            }
-
+            var zip64Location = FindZip64DirectoryEnd(
+                stream,
+                zip64Locator.RelativeOffsetOfTheEndOfDirectoryRecord,
+                eocd_location
+            );
+            stream.Seek(zip64Location + 4, SeekOrigin.Begin);
             var zip64Entry = new Zip64DirectoryEndHeader();
             zip64Entry.Read(reader);
-            stream.Seek(zip64Entry.DirectoryStartOffsetRelativeToDisk, SeekOrigin.Begin);
+            if (zip64Entry.VolumeNumber == 0 && zip64Entry.FirstVolumeWithDirectory == 0)
+            {
+                prefixLength = GetPrefixLength(
+                    stream,
+                    zip64Entry.DirectoryStartOffsetRelativeToDisk,
+                    zip64Entry.DirectorySize,
+                    zip64Location
+                );
+            }
+            stream.Seek(
+                zip64Entry.DirectoryStartOffsetRelativeToDisk + prefixLength,
+                SeekOrigin.Begin
+            );
         }
         else
         {
-            stream.Seek(entry.DirectoryStartOffsetRelativeToDisk, SeekOrigin.Begin);
+            if (entry.VolumeNumber == 0 && entry.FirstVolumeWithDirectory == 0)
+            {
+                prefixLength = GetPrefixLength(
+                    stream,
+                    entry.DirectoryStartOffsetRelativeToDisk,
+                    entry.DirectorySize,
+                    eocd_location - 4
+                );
+            }
+            stream.Seek(entry.DirectoryStartOffsetRelativeToDisk + prefixLength, SeekOrigin.Begin);
         }
 
         var position = stream.Position;
@@ -83,6 +105,7 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
             {
                 //entry could be zero bytes so we need to know that.
                 entryHeader.HasData = entryHeader.CompressedSize != 0;
+                entryHeader.RelativeOffsetOfEntryHeader += prefixLength;
                 yield return entryHeader;
             }
             else if (nextHeader is DirectoryEndHeader endHeader)
