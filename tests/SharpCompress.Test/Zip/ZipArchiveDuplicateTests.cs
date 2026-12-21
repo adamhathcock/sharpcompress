@@ -30,6 +30,7 @@ public class ZipArchiveDuplicateTests
     [InlineData("dir/file.txt", "DIR/FILE.TXT")]
     [InlineData("dir/file.txt", "dir\\file.txt")]
     [InlineData("file.txt", "C:/file.txt")]
+    [InlineData("file.txt", "//C:/file.txt")]
     [InlineData("file.txt", "//file.txt/")]
     public void Zip_AddEntry_RejectsDuplicateAfterFirstEntry(string first, string duplicate)
     {

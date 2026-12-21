@@ -36,9 +36,11 @@ public class TarArchiveDuplicateTests
 
     [Theory]
     [InlineData("file.txt", "C:/file.txt", false)]
+    [InlineData("file.txt", "//C:/file.txt", false)]
     [InlineData("file.txt", "//file.txt/", false)]
     [InlineData("dir/file.txt", "DIR\\FILE.TXT", false)]
     [InlineData("file.txt", "C:/file.txt", true)]
+    [InlineData("file.txt", "//C:/file.txt", true)]
     [InlineData("file.txt", "//file.txt/", true)]
     [InlineData("dir/file.txt", "DIR\\FILE.TXT", true)]
     public async Task Tar_AddEntry_Rejects_Writer_Normalized_Duplicates(
