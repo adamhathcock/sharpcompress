@@ -4,7 +4,6 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
-using SharpCompress.Common.Options;
 using SharpCompress.Common.Zip;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.Compressors;
@@ -20,22 +19,22 @@ public partial class ZipReader
     {
         private readonly StreamingZipHeaderFactory _headerFactory;
         private readonly Stream _stream;
-        private readonly IReaderOptions _options;
+        private readonly ZipVolume _volume;
 
         public ZipEntryAsyncEnumerable(
             StreamingZipHeaderFactory headerFactory,
             Stream stream,
-            IReaderOptions options
+            ZipVolume volume
         )
         {
             _headerFactory = headerFactory;
             _stream = stream;
-            _options = options;
+            _volume = volume;
         }
 
         public IAsyncEnumerator<ZipEntry> GetAsyncEnumerator(
             CancellationToken cancellationToken = default
-        ) => new ZipEntryAsyncEnumerator(_headerFactory, _stream, _options, cancellationToken);
+        ) => new ZipEntryAsyncEnumerator(_headerFactory, _stream, _volume, cancellationToken);
     }
 
     /// <summary>
@@ -45,18 +44,18 @@ public partial class ZipReader
     {
         private readonly Stream _stream;
         private readonly IAsyncEnumerator<ZipHeader> _headerEnumerator;
-        private readonly IReaderOptions _options;
+        private readonly ZipVolume _volume;
         private ZipEntry? _current;
 
         public ZipEntryAsyncEnumerator(
             StreamingZipHeaderFactory headerFactory,
             Stream stream,
-            IReaderOptions options,
+            ZipVolume volume,
             CancellationToken cancellationToken
         )
         {
             _stream = stream;
-            _options = options;
+            _volume = volume;
             _headerEnumerator = headerFactory
                 .ReadStreamHeaderAsync(stream)
                 .GetAsyncEnumerator(cancellationToken);
@@ -81,9 +80,9 @@ public partial class ZipReader
                             new StreamingZipFilePart(
                                 (LocalEntryHeader)header,
                                 _stream,
-                                _options.Providers
+                                _volume.GetProviders((LocalEntryHeader)header)
                             ),
-                            _options
+                            _volume.Options
                         );
                         return true;
                     case ZipHeaderType.DirectoryEntry:

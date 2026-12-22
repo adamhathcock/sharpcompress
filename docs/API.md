@@ -427,8 +427,13 @@ concurrency limits. Pool rounding and allocator overhead can increase actual mem
 PPMd I1 checks the model limit when setting `PpmdProperties.AllocatorSize` and
 when opening an encoder or decoder. Reading or serializing these settings alone
 does not allocate the dictionary. Each I1 decoder owns its dictionary and drops
-its reference on disposal, even when decoders use the same settings. Sequential
-encoders can reuse a dictionary through the same settings, as `ZipWriter` does.
+its reference on disposal, even when decoders use the same settings. For
+unencrypted ZIP entries, the built-in provider can reuse a cleared dictionary
+after a decoder reaches its end marker and is disposed. An open ZIP archive
+or reader can hold one idle dictionary of up to 16 MiB plus allocator metadata.
+Reuse requires an exact size match. Disposing the archive or reader releases
+that cache, including when `LeaveStreamOpen` is set. Sequential encoders can
+reuse a dictionary through the same settings, as `ZipWriter` does.
 Use separate settings for simultaneous encoders.
 
 Fixed/bounded codecs retain their format-defined bounds. Custom providers must enforce their own
@@ -872,6 +877,12 @@ using (var archive = ZipArchive.CreateArchive())
     byte[] archiveBytes = outputStream.ToArray();
 }
 ```
+
+### Non-disposing streams
+
+`SharpCompressStream.CreateNonDisposing(stream)` forwards `WriteByte` directly
+to the destination's `WriteByte` implementation and leaves the destination
+open when the wrapper is disposed.
 
 ### Buffered Forward-Only Streams
 

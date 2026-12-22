@@ -52,7 +52,10 @@ internal partial class Model
     private Coder _coder;
     private PpmContext _minimumContext;
     private byte _numberStatistics;
-    private readonly PpmState[] _decodeStates = new PpmState[256];
+
+    // All candidates belong to one dictionary. Save offsets without copying
+    // a managed array reference (and issuing a write barrier) for every state.
+    private readonly uint[] _decodeOffsets = new uint[256];
 
     // ReduceOrder can enter CreateSuccessors. Each stack reads only slots pushed
     // by the current call, and all states point into this model's own arena.
@@ -348,7 +351,7 @@ internal partial class Model
     {
         // Acquire the dictionary only after the range header has been read.
         _allocator = new Allocator();
-        _allocator.Start(size);
+        _allocator.Start(size, properties.DecoderCache);
         StartModel(properties.ModelOrder, properties.RestorationMethod);
         _minimumContext = _maximumContext;
         if (_minimumContext == PpmContext.ZERO)
@@ -358,6 +361,11 @@ internal partial class Model
         _numberStatistics = _minimumContext.NumberStatistics;
         return _coder;
     }
+
+    // Only an end marker makes a decoder eligible for reuse. Partial reads,
+    // cancellation and failures leave the dictionary with the discarded model.
+    internal byte[] CompletedArena =>
+        _minimumContext == PpmContext.ZERO ? _allocator._memory : null;
 
     internal int DecodeBlock(Stream source, byte[] buffer, int offset, int count)
     {

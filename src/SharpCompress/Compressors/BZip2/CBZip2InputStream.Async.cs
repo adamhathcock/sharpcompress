@@ -357,7 +357,6 @@ internal partial class CBZip2InputStream
     {
         var yy = new char[256];
         int i,
-            j,
             nextSym,
             limitLast;
         int EOB,
@@ -547,46 +546,19 @@ internal partial class CBZip2InputStream
             }
             else
             {
-                char tmp;
                 last++;
                 if (last >= limitLast)
                 {
                     BlockOverrun();
                 }
 
-                if (nextSym - 1 < 0 || nextSym - 1 >= yy.Length)
-                {
-                    throw new InvalidFormatException("BZip2: symbol out of range");
-                }
-                tmp = yy[nextSym - 1];
-                unzftab[seqToUnseq[tmp]]++;
+                var value = seqToUnseq[MoveToFront(yy, nextSym - 1)];
+                unzftab[value]++;
                 if (last >= ll8.Length)
                 {
                     GrowBlockBuffer(last + 1, limitLast);
                 }
-                ll8[last] = seqToUnseq[tmp];
-
-                /*
-                This loop is hammered during decompression,
-                hence the unrolling.
-
-                for (j = nextSym-1; j > 0; j--) yy[j] = yy[j-1];
-                */
-
-                j = nextSym - 1;
-                for (; j > 3; j -= 4)
-                {
-                    yy[j] = yy[j - 1];
-                    yy[j - 1] = yy[j - 2];
-                    yy[j - 2] = yy[j - 3];
-                    yy[j - 3] = yy[j - 4];
-                }
-                for (; j > 0; j--)
-                {
-                    yy[j] = yy[j - 1];
-                }
-
-                yy[0] = tmp;
+                ll8[last] = value;
                 {
                     int zt,
                         zn,

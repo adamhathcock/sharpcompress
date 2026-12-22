@@ -191,6 +191,14 @@ public class CRC32
 
     internal void SlurpBlock(ReadOnlySpan<byte> block)
     {
+#if NET8_0_OR_GREATER
+        if (Crypto.ArmCrc32.IsSupported)
+        {
+            runningCrc32Result = Crypto.ArmCrc32.Update(runningCrc32Result, block);
+            TotalBytesRead += block.Length;
+            return;
+        }
+#endif
         var crc = runningCrc32Result;
         var offset = 0;
         var remaining = block.Length;

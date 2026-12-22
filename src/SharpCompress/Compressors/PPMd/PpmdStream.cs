@@ -187,7 +187,7 @@ public class PpmdStream : Stream, IAsyncDisposable
             {
                 _model.EncodeBlock(_stream, Stream.Null, true);
             }
-            _model = null;
+            ReleaseModel();
             _modelH?.Dispose();
             _modelH = null;
         }
@@ -211,7 +211,7 @@ public class PpmdStream : Stream, IAsyncDisposable
             using var input = new PooledMemoryStream();
             await _model.EncodeBlockAsync(_stream, input, true).ConfigureAwait(false);
         }
-        _model = null;
+        ReleaseModel();
         _modelH?.Dispose();
         _modelH = null;
 
@@ -226,6 +226,19 @@ public class PpmdStream : Stream, IAsyncDisposable
     {
         get => _position;
         set => throw new NotSupportedException();
+    }
+
+    private void ReleaseModel()
+    {
+        var model = Interlocked.Exchange(ref _model, null);
+        if (
+            !_compress
+            && _properties.DecoderCache is { } cache
+            && model?.CompletedArena is { } arena
+        )
+        {
+            cache.Return(arena);
+        }
     }
 
     private Model ActiveModel => _model ?? throw new ObjectDisposedException(nameof(PpmdStream));

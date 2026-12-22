@@ -190,6 +190,12 @@ public sealed class Crc32Stream : Stream
 
     internal static uint CalculateCrc(uint[] table, uint crc, ReadOnlySpan<byte> buffer)
     {
+#if NET8_0_OR_GREATER
+        if (ArmCrc32.IsSupported && ReferenceEquals(table, _defaultTable))
+        {
+            return ArmCrc32.Update(crc, buffer);
+        }
+#endif
         unchecked
         {
             var i = 0;
