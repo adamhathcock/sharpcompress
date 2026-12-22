@@ -78,6 +78,16 @@ public class ImageArchiveReadBenchmarks
 [MemoryDiagnoser]
 public class ImageArchiveWriteBenchmarks
 {
+    public static CompressionType[] Methods { get; } =
+    [
+        CompressionType.None,
+        CompressionType.Deflate,
+        CompressionType.BZip2,
+        CompressionType.LZMA,
+        CompressionType.PPMd,
+        CompressionType.ZStandard,
+    ];
+
     private (string Name, byte[] Bytes)[] pages = null!;
     private byte[] buffer = null!;
 
@@ -94,12 +104,7 @@ public class ImageArchiveWriteBenchmarks
     }
 
     [Benchmark]
-    [Arguments(CompressionType.None)]
-    [Arguments(CompressionType.Deflate)]
-    [Arguments(CompressionType.BZip2)]
-    [Arguments(CompressionType.LZMA)]
-    [Arguments(CompressionType.PPMd)]
-    [Arguments(CompressionType.ZStandard)]
+    [ArgumentsSource(nameof(Methods))]
     public long Write(CompressionType method)
     {
         using var output = new MemoryStream(buffer);

@@ -40,7 +40,7 @@ public class Program
             typeof(Benchmarks.ImageArchiveReadBenchmarks),
             typeof(Benchmarks.ImageArchiveWriteBenchmarks),
         ];
-        if (args is ["--images", ..])
+        if (args is ["--images" or "--measure-images", ..])
         {
             if (!Directory.Exists(Environment.GetEnvironmentVariable("SHARPCOMPRESS_IMAGES")))
             {
@@ -48,6 +48,12 @@ public class Program
                     "Set SHARPCOMPRESS_IMAGES to the generated fixtures directory."
                 );
             }
+            if (args[0] == "--measure-images")
+            {
+                ImageMeasurements.Run(args[1..]);
+                return;
+            }
+
             // A single PPMd invocation can exceed a minute on these JPEGs.
             var imageJob = Job
                 .Default.WithToolchain(

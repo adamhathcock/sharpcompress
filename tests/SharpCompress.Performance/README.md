@@ -59,6 +59,41 @@ Use `'*None*'` for a quick stored-only run. The opt-in `--images` job runs
 one warmup and three measured iterations, with one invocation per iteration.
 Allow several minutes per PPMd case.
 
+#### Measure allocations and trace CPU
+
+See the [JPEG measurements](image-measurements.md) for the baseline,
+method-level profiles and follow-up work. For a quick comparison, use the
+same fixtures and benchmark methods directly:
+
+```bash
+dotnet build -c Release tests/SharpCompress.Performance
+perf=tests/SharpCompress.Performance/bin/Release/net10.0/SharpCompress.Performance.dll
+dotnet "$perf" --measure-images Archive.Deflate Reader.Deflate Write.Deflate
+dotnet "$perf" --measure-images > artifacts/image-measurements.csv
+```
+
+Omit case names to measure every available archive and all six writers.
+Each case reports the first operation, then a batch of 1–500 operations
+targeting one second. A case can reuse pools warmed by earlier cases.
+Elapsed time, process CPU and managed bytes allocated are per archive;
+Gen 0/1/2 collection counts are totals for the batch. The process counters
+include other runtime threads. Use `--images` for repeated benchmark runs.
+
+For CPU and allocation attribution install `dotnet-trace` and trace a
+separate run. Use a single case for an unambiguous top-method report:
+
+```bash
+dotnet-trace collect --profile dotnet-sampled-thread-time,gc-verbose \
+  --providers SharpCompress-ImageMeasurements -o artifacts/write.nettrace \
+  -- dotnet "$perf" --measure-images Write.LZMA
+dotnet-trace report artifacts/write.nettrace topN
+```
+
+The `SharpCompress-ImageMeasurements` provider emits `Begin` and `End` events
+with case and phase names. In an EventPipe viewer, restrict stacks to those
+intervals to exclude fixture setup. `topN` covers the entire process.
+Sampled thread time can include waits. Use untraced CSV runs for timings.
+
 ### Run all benchmarks
 ```bash
 dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release
