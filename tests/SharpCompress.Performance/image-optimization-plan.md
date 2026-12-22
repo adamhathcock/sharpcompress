@@ -45,6 +45,15 @@ Compare stored ZIP writes, Zstandard writes and stored RAR reads on ARM64
 and x64. Check dependency and compatibility costs before choosing a library
 or intrinsics.
 
+### Step 2 results
+
+The .NET 8+ ARM64 path uses the runtime's IEEE CRC-32 instructions without
+additional dependencies. Other platforms and custom polynomials retain the
+existing table implementations. On the M4 the repeat batch took 12.1 ms for
+stored writes, 112.1 ms for Zstandard writes, and 22.9/19.2 ms for stored RAR
+Archive/Reader reads (baseline: 59.2, 144.4 and 55.1/53.0 ms). CRC tests
+passed with intrinsics enabled and disabled. No x64 host was available.
+
 ## 3. Optimize BZip2 move-to-front processing
 
 Measure overlapping span copies in the decoder and an active-alphabet search
