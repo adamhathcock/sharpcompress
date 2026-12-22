@@ -207,7 +207,7 @@ public partial class DeflateStream : Stream, IStreamStack
     }
 
     /// <summary>
-    /// Reading this property always throws a <see cref="NotImplementedException"/>.
+    /// Reading this property always throws a <see cref="NotSupportedException"/>.
     /// </summary>
     public override long Length => throw new NotSupportedException();
 
@@ -217,7 +217,7 @@ public partial class DeflateStream : Stream, IStreamStack
     ///
     /// <remarks>
     ///   Setting this property always throws a <see
-    ///   cref="NotImplementedException"/>. Reading will return the total bytes
+    ///   cref="NotSupportedException"/>. Reading will return the total bytes
     ///   written out, if used in writing, or the total bytes read in, if used in
     ///   reading.  The count may refer to compressed bytes or uncompressed bytes,
     ///   depending on how you've used the stream.
@@ -277,7 +277,7 @@ public partial class DeflateStream : Stream, IStreamStack
     }
 
     /// <summary>
-    /// Calling this method always throws a <see cref="NotImplementedException"/>.
+    /// Calling this method always throws a <see cref="NotSupportedException"/>.
     /// </summary>
     /// <param name="offset">this is irrelevant, since it will always throw!</param>
     /// <param name="origin">this is irrelevant, since it will always throw!</param>
@@ -285,7 +285,7 @@ public partial class DeflateStream : Stream, IStreamStack
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     /// <summary>
-    /// Calling this method always throws a <see cref="NotImplementedException"/>.
+    /// Calling this method always throws a <see cref="NotSupportedException"/>.
     /// </summary>
     /// <param name="value">this is irrelevant, since it will always throw!</param>
     public override void SetLength(long value) => throw new NotSupportedException();
