@@ -284,7 +284,11 @@ internal sealed partial class TarHeader
             LastModifiedTime = ReadModificationTime(buffer);
             Magic = ArchiveEncoding.Decode(buffer, 257, 6).TrimNulls();
 
-            if (!string.IsNullOrEmpty(Magic) && "ustar".Equals(Magic, StringComparison.Ordinal))
+            if (
+                !string.IsNullOrEmpty(Magic)
+                && "ustar".Equals(Magic, StringComparison.Ordinal)
+                && !HasGnuMagic(buffer)
+            )
             {
                 var namePrefix = DecodeNullTerminated(buffer, 345, 157);
 
