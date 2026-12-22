@@ -244,10 +244,27 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
                         // Peek ahead to check if next data is a header or file data.
                         // Use the IStreamStack.Rewind mechanism to give back the peeked bytes.
                         var nextHeaderBytes = reader.ReadUInt32();
-                        sharpCompressStream.RewindBytes(sizeof(uint));
+                        if (
+                            !localHeader.IsDirectory
+                            && localHeader.CompressionMethod == ZipCompressionMethod.None
+                        )
+                        {
+                            // Stored entries (e.g., nested ZIP files) can begin with PK\x03\x04
+                            // or other header signatures. Treat the entry as empty only when
+                            // an actual zero-length signed data descriptor follows immediately.
+                            header.HasData = !IsEmptySignedDataDescriptor(
+                                nextHeaderBytes,
+                                localHeader.UsesZip64Sizes,
+                                sharpCompressStream
+                            );
+                        }
+                        else
+                        {
+                            sharpCompressStream.RewindBytes(sizeof(uint));
 
-                        // Check if next data is PostDataDescriptor, streamed file with 0 length
-                        header.HasData = !IsHeader(nextHeaderBytes);
+                            // Check if next data is PostDataDescriptor, streamed file with 0 length
+                            header.HasData = !IsHeader(nextHeaderBytes);
+                        }
                         ThrowIfUnreadableEncryptedDirectory(localHeader, header.HasData);
                     }
                     else // We are not streaming and compressed size is 0, we have no data
@@ -262,6 +279,48 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
         {
             reader.Dispose();
         }
+    }
+
+    private static bool IsEmptySignedDataDescriptor(
+        uint signature,
+        bool usesZip64Sizes,
+        SharpCompressStream stream
+    )
+    {
+        if (signature != POST_DATA_DESCRIPTOR)
+        {
+            stream.RewindBytes(sizeof(uint));
+            return false;
+        }
+
+        // CRC (4) plus compressed/uncompressed sizes (4+4, or 8+8 for ZIP64).
+        var remaining = usesZip64Sizes ? 20 : 12;
+        var rest = new byte[remaining];
+        var bytesRead = 0;
+        while (bytesRead < remaining)
+        {
+            var read = stream.Read(rest, bytesRead, remaining - bytesRead);
+            if (read == 0)
+            {
+                break;
+            }
+            bytesRead += read;
+        }
+
+        stream.RewindBytes(sizeof(uint) + bytesRead);
+        if (bytesRead != remaining)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < remaining; i++)
+        {
+            if (rest[i] != 0)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private bool IsDirectoryWithoutData(LocalEntryHeader localHeader) =>

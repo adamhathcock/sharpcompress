@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
@@ -104,5 +105,112 @@ public class ZipDataDescriptorStreamTests
             Assert.Equal(content, ReadEntry(entryStream, bufferSize));
         }
         Assert.False(reader.MoveToNextEntry());
+    }
+
+    private static byte[] WriteStoredStreamingZip(
+        bool useZip64,
+        params (string Name, byte[] Content)[] entries
+    )
+    {
+        using var output = new MemoryStream();
+        using (var forwardOnly = new ForwardOnlyStream(output))
+        using (
+            var writer = WriterFactory.OpenWriter(
+                forwardOnly,
+                ArchiveType.Zip,
+                new ZipWriterOptions(CompressionType.None)
+                {
+                    LeaveStreamOpen = true,
+                    UseZip64 = useZip64,
+                }
+            )
+        )
+        {
+            foreach (var (name, content) in entries)
+            {
+                using var source = new MemoryStream(content);
+                writer.Write(name, source, new DateTime(2024, 5, 15, 10, 30, 0));
+            }
+        }
+        return output.ToArray();
+    }
+
+    [Theory]
+    [InlineData(false, new byte[] { 0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00 })]
+    [InlineData(false, new byte[] { 0x50, 0x4b, 0x01, 0x02, 0x14, 0x00, 0x00, 0x00 })]
+    [InlineData(false, new byte[] { 0x50, 0x4b, 0x07, 0x08, 0x01, 0x02, 0x03, 0x04 })]
+    [InlineData(false, new byte[0])]
+    [InlineData(true, new byte[] { 0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00 })]
+    [InlineData(true, new byte[] { 0x50, 0x4b, 0x07, 0x08, 0x01, 0x02, 0x03, 0x04 })]
+    [InlineData(true, new byte[0])]
+    public void Zip_Stored_DataDescriptor_Reads_Entry_Starting_With_Signature(
+        bool useZip64,
+        byte[] first
+    )
+    {
+        var second = Encoding.ASCII.GetBytes("second entry");
+        var zip = WriteStoredStreamingZip(useZip64, ("first.zip", first), ("second.txt", second));
+
+        using var input = new ForwardOnlyStream(new MemoryStream(zip));
+        using var reader = ReaderFactory.OpenReader(input, ReaderOptions.ForExternalStream);
+
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("first.zip", reader.Entry.Key);
+        using (var entryStream = reader.OpenEntryStream())
+        {
+            Assert.Equal(first, ReadEntry(entryStream, 81920));
+        }
+
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("second.txt", reader.Entry.Key);
+        using (var entryStream = reader.OpenEntryStream())
+        {
+            Assert.Equal(second, ReadEntry(entryStream, 81920));
+        }
+
+        Assert.False(reader.MoveToNextEntry());
+    }
+
+    [Theory]
+    [InlineData(false, new byte[] { 0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00 })]
+    [InlineData(false, new byte[] { 0x50, 0x4b, 0x01, 0x02, 0x14, 0x00, 0x00, 0x00 })]
+    [InlineData(false, new byte[] { 0x50, 0x4b, 0x07, 0x08, 0x01, 0x02, 0x03, 0x04 })]
+    [InlineData(false, new byte[0])]
+    [InlineData(true, new byte[] { 0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00 })]
+    [InlineData(true, new byte[] { 0x50, 0x4b, 0x07, 0x08, 0x01, 0x02, 0x03, 0x04 })]
+    [InlineData(true, new byte[0])]
+    public async ValueTask Zip_Stored_DataDescriptor_Reads_Entry_Starting_With_Signature_Async(
+        bool useZip64,
+        byte[] first
+    )
+    {
+        var second = Encoding.ASCII.GetBytes("second entry");
+        var zip = WriteStoredStreamingZip(useZip64, ("first.zip", first), ("second.txt", second));
+
+        await using var input = new ForwardOnlyStream(new MemoryStream(zip));
+        await using var reader = await ReaderFactory.OpenAsyncReader(
+            input,
+            ReaderOptions.ForExternalStream
+        );
+
+        Assert.True(await reader.MoveToNextEntryAsync());
+        Assert.Equal("first.zip", reader.Entry.Key);
+        await using (var entryStream = await reader.OpenEntryStreamAsync())
+        {
+            using var extracted = new MemoryStream();
+            await entryStream.CopyToAsync(extracted);
+            Assert.Equal(first, extracted.ToArray());
+        }
+
+        Assert.True(await reader.MoveToNextEntryAsync());
+        Assert.Equal("second.txt", reader.Entry.Key);
+        await using (var entryStream = await reader.OpenEntryStreamAsync())
+        {
+            using var extracted = new MemoryStream();
+            await entryStream.CopyToAsync(extracted);
+            Assert.Equal(second, extracted.ToArray());
+        }
+
+        Assert.False(await reader.MoveToNextEntryAsync());
     }
 }
