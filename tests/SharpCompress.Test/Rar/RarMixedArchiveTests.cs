@@ -68,11 +68,12 @@ public class RarMixedArchiveTests : TestBase
     public void Archive_Gives_The_Original_Files(string archiveName, int pieceSize)
     {
         using var archive = RarArchive.OpenArchive(Path.Combine(TEST_ARCHIVES_PATH, archiveName));
+        var buffer = new byte[pieceSize];
         var actual = new List<(string, string)>();
         foreach (var entry in archive.Entries)
         {
             using var stream = entry.OpenEntryStream();
-            actual.Add((entry.Key!, HashInPieces(stream, pieceSize)));
+            actual.Add((entry.Key!, HashInPieces(stream, buffer)));
         }
         Assert.Equal(_files, actual);
     }
@@ -84,20 +85,14 @@ public class RarMixedArchiveTests : TestBase
         await using var archive = await RarArchive.OpenAsyncArchive(
             Path.Combine(TEST_ARCHIVES_PATH, archiveName)
         );
+        var buffer = new byte[pieceSize];
         var actual = new List<(string, string)>();
         await foreach (var entry in archive.EntriesAsync)
         {
             using var stream = await entry.OpenEntryStreamAsync(CancellationToken.None);
-            using var content = new MemoryStream();
-            var buffer = new byte[pieceSize];
-            int read;
-            while (
-                (read = await stream.ReadAsync(buffer, 0, pieceSize, CancellationToken.None)) > 0
-            )
-            {
-                content.Write(buffer, 0, read);
-            }
-            actual.Add((entry.Key!, Hash(content)));
+            actual.Add(
+                (entry.Key!, await HashInPiecesAsync(stream, buffer, CancellationToken.None))
+            );
         }
         Assert.Equal(_files, actual);
     }
@@ -108,11 +103,12 @@ public class RarMixedArchiveTests : TestBase
     {
         using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, archiveName));
         using var reader = RarReader.OpenReader(file);
+        var buffer = new byte[pieceSize];
         var actual = new List<(string, string)>();
         while (reader.MoveToNextEntry())
         {
             using var stream = reader.OpenEntryStream();
-            actual.Add((reader.Entry.Key!, HashInPieces(stream, pieceSize)));
+            actual.Add((reader.Entry.Key!, HashInPieces(stream, buffer)));
         }
         Assert.Equal(_files, actual);
     }
@@ -124,28 +120,75 @@ public class RarMixedArchiveTests : TestBase
     {
         using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, archiveName));
         using var reader = RarReader.OpenReader(file);
+        var buffer = new byte[pieceSize];
         var actual = new List<(string, string)>();
         for (var i = 0; reader.MoveToNextEntry(); i++)
         {
             using var stream = reader.OpenEntryStream();
             if (i % 2 == 0)
             {
-                _ = stream.Read(new byte[pieceSize], 0, pieceSize);
+                _ = stream.Read(buffer, 0, buffer.Length);
             }
             else
             {
-                actual.Add((reader.Entry.Key!, HashInPieces(stream, pieceSize)));
+                actual.Add((reader.Entry.Key!, HashInPieces(stream, buffer)));
             }
         }
         Assert.Equal(_files.Where((_, i) => i % 2 == 1), actual);
     }
 
-    private static string HashInPieces(Stream stream, int pieceSize)
+    [Theory]
+    [MemberData(nameof(Archives))]
+    public async Task Reader_Gives_The_Files_After_Partly_Read_Ones_Async(
+        string archiveName,
+        int pieceSize
+    )
+    {
+        await using var reader = await ReaderFactory.OpenAsyncReader(
+            Path.Combine(TEST_ARCHIVES_PATH, archiveName)
+        );
+        var buffer = new byte[pieceSize];
+        var actual = new List<(string, string)>();
+        for (var i = 0; await reader.MoveToNextEntryAsync(CancellationToken.None); i++)
+        {
+            await using var stream = await reader.OpenEntryStreamAsync(CancellationToken.None);
+            if (i % 2 == 0)
+            {
+                _ = await stream.ReadAsync(buffer, 0, buffer.Length, CancellationToken.None);
+            }
+            else
+            {
+                actual.Add(
+                    (
+                        reader.Entry.Key!,
+                        await HashInPiecesAsync(stream, buffer, CancellationToken.None)
+                    )
+                );
+            }
+        }
+        Assert.Equal(_files.Where((_, i) => i % 2 == 1), actual);
+    }
+
+    private static string HashInPieces(Stream stream, byte[] buffer)
     {
         using var content = new MemoryStream();
-        var buffer = new byte[pieceSize];
         int read;
-        while ((read = stream.Read(buffer, 0, pieceSize)) > 0)
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            content.Write(buffer, 0, read);
+        }
+        return Hash(content);
+    }
+
+    private static async Task<string> HashInPiecesAsync(
+        Stream stream,
+        byte[] buffer,
+        CancellationToken cancellationToken
+    )
+    {
+        using var content = new MemoryStream();
+        int read;
+        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, cancellationToken)) > 0)
         {
             content.Write(buffer, 0, read);
         }
