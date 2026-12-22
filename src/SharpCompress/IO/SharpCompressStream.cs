@@ -472,6 +472,18 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
         throw new NotSupportedException();
     }
 
+    public override void WriteByte(byte value)
+    {
+        // Stream.WriteByte allocates a one-byte array and calls virtual Write.
+        // Preserve that dispatch for subclasses that customize Write.
+        if (_isPassthrough && GetType() == typeof(SharpCompressStream))
+        {
+            stream.WriteByte(value);
+            return;
+        }
+        base.WriteByte(value);
+    }
+
     public override void Write(byte[] buffer, int offset, int count)
     {
         if (_isPassthrough)

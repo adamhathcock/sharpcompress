@@ -153,6 +153,78 @@ public class SharpCompressStreamPassthroughTest
     }
 
     [Fact]
+    public void CreateNonDisposing_WriteByte_ForwardsAndLeavesDestinationOpen()
+    {
+        using var destination = new ByteTrackingStream();
+        using (var wrapper = SharpCompressStream.CreateNonDisposing(destination))
+        using (var counter = new CountingStream(wrapper))
+        {
+            counter.WriteByte(0);
+            counter.WriteByte(255);
+            Assert.Equal(2, counter.BytesWritten);
+            Assert.Equal(2, destination.SingleByteWrites);
+        }
+        Assert.True(destination.CanWrite);
+        Assert.Equal(new byte[] { 0, 255 }, destination.ToArray());
+    }
+
+    [Fact]
+    public void CreateNonDisposing_WriteByte_ReadOnlyDestinationDoesNotAdvanceCount()
+    {
+        using var destination = new MemoryStream(Array.Empty<byte>(), writable: false);
+        using var counter = new CountingStream(SharpCompressStream.CreateNonDisposing(destination));
+        Assert.Throws<NotSupportedException>(() => counter.WriteByte(42));
+        Assert.Equal(0, counter.BytesWritten);
+    }
+
+    [Fact]
+    public void WriteByte_DerivedPassthrough_PreservesWriteOverride()
+    {
+        using var destination = new MemoryStream();
+        using var wrapper = new DerivedPassthrough(destination);
+        wrapper.WriteByte(42);
+        Assert.True(wrapper.WriteCalled);
+        Assert.Equal(new byte[] { 42 }, destination.ToArray());
+    }
+
+    [Fact]
+    public void WriteByte_BufferedStream_RejectsWrites()
+    {
+        using var destination = new MemoryStream();
+        using var wrapper = SharpCompressStream.Create(new ForwardOnlyStream(destination));
+        Assert.Throws<NotSupportedException>(() => wrapper.WriteByte(42));
+        Assert.Equal(0, destination.Length);
+    }
+
+    private sealed class ByteTrackingStream : MemoryStream
+    {
+        public int SingleByteWrites { get; private set; }
+
+        public override void WriteByte(byte value)
+        {
+            SingleByteWrites++;
+            base.WriteByte(value);
+        }
+    }
+
+    private sealed class DerivedPassthrough(Stream destination)
+        : SharpCompressStream(
+            destination,
+            leaveStreamOpen: true,
+            passthrough: true,
+            bufferSize: null
+        )
+    {
+        public bool WriteCalled { get; private set; }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            WriteCalled = true;
+            base.Write(buffer, offset, count);
+        }
+    }
+
+    [Fact]
     public void CreateNonDisposing_StartRecording_ThrowsInvalidOperation()
     {
         var ms = new MemoryStream(new byte[] { 1, 2, 3, 4, 5 });

@@ -79,7 +79,7 @@ public partial class ZipReader : AbstractReader<ZipEntry, ZipVolume>
                                 new StreamingZipFilePart(
                                     (LocalEntryHeader)h,
                                     stream,
-                                    Options.Providers
+                                    Volume.GetProviders((LocalEntryHeader)h)
                                 ),
                                 Options
                             );
@@ -106,7 +106,7 @@ public partial class ZipReader : AbstractReader<ZipEntry, ZipVolume>
     /// Returns entries asynchronously for streams that only support async reads.
     /// </summary>
     protected override IAsyncEnumerable<ZipEntry> GetEntriesAsync(Stream stream) =>
-        new ZipEntryAsyncEnumerable(_headerFactory, stream, Options);
+        new ZipEntryAsyncEnumerable(_headerFactory, stream, Volume);
 
     // Async nested classes moved to ZipReader.Async.cs
 }

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.PPMd;
+using SharpCompress.Compressors.PPMd.I1;
 
 namespace SharpCompress.Providers.Default;
 
@@ -13,6 +14,8 @@ namespace SharpCompress.Providers.Default;
 /// </summary>
 public sealed class PpmdCompressingProvider : CompressionProviderBase, ICompressionProviderHooks
 {
+    internal DecoderArenaCache? DecoderCache { get; init; }
+
     public override CompressionType CompressionType => CompressionType.PPMd;
     public override bool SupportsCompression => true;
     public override bool SupportsDecompression => true;
@@ -57,7 +60,7 @@ public sealed class PpmdCompressingProvider : CompressionProviderBase, ICompress
             );
         }
 
-        var props = new PpmdProperties(context.Properties);
+        var props = new PpmdProperties(context.Properties) { DecoderCache = DecoderCache };
         return PpmdStream.Create(props, source, false);
     }
 
@@ -84,7 +87,7 @@ public sealed class PpmdCompressingProvider : CompressionProviderBase, ICompress
             );
         }
 
-        var props = new PpmdProperties(context.Properties);
+        var props = new PpmdProperties(context.Properties) { DecoderCache = DecoderCache };
         return await PpmdStream
             .CreateAsync(props, source, false, cancellationToken)
             .ConfigureAwait(false);

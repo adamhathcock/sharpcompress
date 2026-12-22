@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Crypto;
 using Xunit;
 
 namespace SharpCompress.Test;
@@ -90,15 +91,40 @@ public class DeflateCrc32Tests
         Assert.Equal(Reference(data, 0, data.Length), ~running);
     }
 
-    private static uint Reference(byte[] data, int offset, int length)
+    [Theory]
+    [InlineData(Crc32Stream.DEFAULT_POLYNOMIAL, 0u)]
+    [InlineData(Crc32Stream.DEFAULT_POLYNOMIAL, 0x12345678u)]
+    [InlineData(0x82F63B78u, 0x12345678u)]
+    public void Stream_Crc_Preserves_Polynomial_Seed_And_Split_Updates(uint polynomial, uint seed)
     {
-        uint crc = uint.MaxValue;
+        var data = new byte[80];
+        new Random(19).NextBytes(data);
+        for (var length = 0; length <= 64; length++)
+        {
+            var expected = Reference(data, 3, length, polynomial, seed);
+            Assert.Equal(expected, Crc32Stream.Compute(polynomial, seed, data.AsSpan(3, length)));
+            using var crc = new Crc32Stream(Stream.Null, polynomial, seed);
+            var split = length / 2;
+            crc.Write(data, 3, split);
+            crc.Write(data, 3 + split, length - split);
+            Assert.Equal(expected, crc.Crc);
+        }
+    }
+
+    private static uint Reference(
+        byte[] data,
+        int offset,
+        int length,
+        uint polynomial = 0xEDB88320u,
+        uint crc = uint.MaxValue
+    )
+    {
         for (var i = 0; i < length; i++)
         {
             crc ^= data[offset + i];
             for (var bit = 0; bit < 8; bit++)
             {
-                crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xEDB88320u : 0u);
+                crc = (crc >> 1) ^ ((crc & 1) != 0 ? polynomial : 0u);
             }
         }
         return ~crc;

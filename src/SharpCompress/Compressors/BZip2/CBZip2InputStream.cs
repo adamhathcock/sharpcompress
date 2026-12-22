@@ -751,11 +751,30 @@ internal partial class CBZip2InputStream : Stream
         }
     }
 
+    private static char MoveToFront(char[] symbols, int index)
+    {
+        if ((uint)index >= (uint)symbols.Length)
+        {
+            throw new InvalidFormatException("BZip2: symbol out of range");
+        }
+        var symbol = symbols[index];
+        if (index == 1)
+        {
+            symbols[1] = symbols[0];
+        }
+        else
+        {
+            // CopyTo handles the overlap when shifting the prefix one slot right.
+            symbols.AsSpan(0, index).CopyTo(symbols.AsSpan(1));
+        }
+        symbols[0] = symbol;
+        return symbol;
+    }
+
     private void GetAndMoveToFrontDecode()
     {
         var yy = new char[256];
         int i,
-            j,
             nextSym,
             limitLast;
         int EOB,
@@ -938,46 +957,19 @@ internal partial class CBZip2InputStream : Stream
             }
             else
             {
-                char tmp;
                 last++;
                 if (last >= limitLast)
                 {
                     BlockOverrun();
                 }
 
-                if (nextSym - 1 < 0 || nextSym - 1 >= yy.Length)
-                {
-                    throw new InvalidFormatException("BZip2: symbol out of range");
-                }
-                tmp = yy[nextSym - 1];
-                unzftab[seqToUnseq[tmp]]++;
+                var value = seqToUnseq[MoveToFront(yy, nextSym - 1)];
+                unzftab[value]++;
                 if (last >= ll8.Length)
                 {
                     GrowBlockBuffer(last + 1, limitLast);
                 }
-                ll8[last] = seqToUnseq[tmp];
-
-                /*
-                This loop is hammered during decompression,
-                hence the unrolling.
-
-                for (j = nextSym-1; j > 0; j--) yy[j] = yy[j-1];
-                */
-
-                j = nextSym - 1;
-                for (; j > 3; j -= 4)
-                {
-                    yy[j] = yy[j - 1];
-                    yy[j - 1] = yy[j - 2];
-                    yy[j - 2] = yy[j - 3];
-                    yy[j - 3] = yy[j - 4];
-                }
-                for (; j > 0; j--)
-                {
-                    yy[j] = yy[j - 1];
-                }
-
-                yy[0] = tmp;
+                ll8[last] = value;
                 {
                     int zt,
                         zn,

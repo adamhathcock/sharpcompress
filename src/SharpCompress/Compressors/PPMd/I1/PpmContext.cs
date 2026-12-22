@@ -358,6 +358,8 @@ internal partial class Model
     private void EncodeSymbol2(int symbol, PpmContext context)
     {
         var see2Context = MakeEscapeFrequency(context);
+        var mask = _characterMask;
+        var escape = _escapeCount;
         uint currentSymbol;
         uint lowCount = 0;
         var index = (uint)(context.NumberStatistics - _numberMasked);
@@ -367,10 +369,9 @@ internal partial class Model
         {
             do
             {
-                currentSymbol = state[1].Symbol;
-                state++;
-            } while (_characterMask[currentSymbol] == _escapeCount);
-            _characterMask[currentSymbol] = _escapeCount;
+                currentSymbol = (++state).Symbol;
+            } while (mask[currentSymbol] == escape);
+            mask[currentSymbol] = escape;
             if (currentSymbol == symbol)
             {
                 goto SymbolFound;
@@ -393,9 +394,8 @@ internal partial class Model
         {
             do
             {
-                currentSymbol = p1[1].Symbol;
-                p1++;
-            } while (_characterMask[currentSymbol] == _escapeCount);
+                currentSymbol = (++p1).Symbol;
+            } while (mask[currentSymbol] == escape);
             lowCount += p1.Frequency;
         }
         _coder._scale += lowCount;
@@ -495,8 +495,9 @@ internal partial class Model
     private void DecodeSymbol2(PpmContext context)
     {
         var see2Context = MakeEscapeFrequency(context);
-        uint currentSymbol;
-        uint count;
+        var mask = _characterMask;
+        var escape = _escapeCount;
+        var offsets = _decodeOffsets;
         uint highCount = 0;
         var index = (uint)(context.NumberStatistics - _numberMasked);
         uint stateIndex = 0;
@@ -506,26 +507,23 @@ internal partial class Model
         {
             do
             {
-                currentSymbol = state[1].Symbol;
                 state++;
-            } while (_characterMask[currentSymbol] == _escapeCount);
+            } while (mask[state.Symbol] == escape);
             highCount += state.Frequency;
-            _decodeStates[stateIndex++] = state;
-
-            // note that decodeStates is a static array that is re-used on each call to this method (for performance reasons)
+            offsets[stateIndex++] = state._address;
         } while (--index != 0);
 
         _coder._scale += highCount;
-        count = _coder.RangeGetCurrentCount();
+        var count = _coder.RangeGetCurrentCount();
         stateIndex = 0;
-        state = _decodeStates[stateIndex];
         if (count < highCount)
         {
             highCount = 0;
-            while ((highCount += state.Frequency) <= count)
+            do
             {
-                state = _decodeStates[++stateIndex];
-            }
+                state._address = offsets[stateIndex++];
+                highCount += state.Frequency;
+            } while (highCount <= count);
             _coder._highCount = highCount;
             _coder._lowCount = _coder._highCount - state.Frequency;
             see2Context.Update();
@@ -539,8 +537,8 @@ internal partial class Model
             _numberMasked = context.NumberStatistics;
             do
             {
-                _characterMask[_decodeStates[stateIndex].Symbol] = _escapeCount;
-                stateIndex++;
+                state._address = offsets[stateIndex++];
+                mask[state.Symbol] = escape;
             } while (--index != 0);
             see2Context._summary += (ushort)_coder._scale;
         }
