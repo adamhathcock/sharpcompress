@@ -1,5 +1,4 @@
-using System;
-using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -8,26 +7,27 @@ namespace SharpCompress.Compressors.Squeezed;
 
 public partial class BitReader
 {
-    public async ValueTask<bool> ReadBitAsync(CancellationToken cancellationToken = default)
-    {
-        if (_bitCount == 0)
-        {
-            byte[] buffer = new byte[1];
-            int bytesRead = await _stream
-                .ReadAsync(buffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            if (bytesRead == 0)
-            {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
-            }
+    private byte[]? _singleByte;
 
-            _bitBuffer = buffer[0];
-            _bitCount = 8;
+    public ValueTask<bool> ReadBitAsync(CancellationToken cancellationToken = default) =>
+        _bitCount == 0
+            ? RefillAndReadBitAsync(cancellationToken)
+            : new ValueTask<bool>(ReadBufferedBit());
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<bool> RefillAndReadBitAsync(CancellationToken cancellationToken)
+    {
+        var buffer = _singleByte ??= new byte[1];
+        int bytesRead = await _stream
+            .ReadAsync(buffer, 0, 1, cancellationToken)
+            .ConfigureAwait(false);
+        if (bytesRead == 0)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
         }
 
-        bool bit = (_bitBuffer & 1) != 0;
-        _bitBuffer >>= 1;
-        _bitCount--;
-        return bit;
+        _bitBuffer = buffer[0];
+        _bitCount = 8;
+        return ReadBufferedBit();
     }
 }

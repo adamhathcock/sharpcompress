@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -7,32 +6,62 @@ namespace SharpCompress.Compressors.RLE90;
 
 public partial class RunLength90Stream
 {
-    public override async Task<int> ReadAsync(
+    private byte[]? _singleByte;
+
+    public override Task<int> ReadAsync(
         byte[] buffer,
         int offset,
         int count,
         CancellationToken cancellationToken
     )
     {
-        ThrowHelper.ThrowIfNull(buffer);
-
-        if (offset < 0 || count < 0 || offset + count > buffer.Length)
+        // Preserve the async overload's faulted-task behavior for invalid arguments.
+        if (buffer is null)
         {
-            throw new ArgumentOutOfRangeException(nameof(offset));
+            return Task.FromException<int>(new ArgumentNullException(nameof(buffer)));
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count)
+        {
+            return Task.FromException<int>(new ArgumentOutOfRangeException(nameof(offset)));
         }
 
-        int bytesWritten = 0;
+        return ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
 
-        while (bytesWritten < count && !_endOfCompressedData)
+#if !LEGACY_DOTNET
+    public override ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (buffer.IsEmpty)
+        {
+            return ValueTask.FromResult(0);
+        }
+
+        // Derived streams may override only the array overload.
+        return GetType() == typeof(RunLength90Stream)
+            ? ReadCoreAsync(buffer, cancellationToken)
+            : base.ReadAsync(buffer, cancellationToken);
+    }
+#endif
+
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
+    )
+    {
+        int bytesWritten = 0;
+        var destination = buffer.Span;
+
+        while (bytesWritten < buffer.Length && !_endOfCompressedData)
         {
             // Handle pending repeat bytes first
             if (_repeatCount > 0)
             {
-                int toWrite = Math.Min(_repeatCount, count - bytesWritten);
-                for (int i = 0; i < toWrite; i++)
-                {
-                    buffer[offset + bytesWritten++] = _lastByte;
-                }
+                int toWrite = Math.Min(_repeatCount, buffer.Length - bytesWritten);
+                destination.Slice(bytesWritten, toWrite).Fill(_lastByte);
+                bytesWritten += toWrite;
                 _repeatCount -= toWrite;
                 continue;
             }
@@ -44,10 +73,20 @@ public partial class RunLength90Stream
                 break;
             }
 
-            byte[] singleByte = new byte[1];
-            int bytesRead = await _stream
-                .ReadAsync(singleByte, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
+            var singleByte = _singleByte ??= new byte[1];
+            // Avoid calling MemoryManager.GetSpan for every literal. A suspension
+            // ends the span's lifetime, so reacquire it before writing again.
+            var pending = _stream.ReadAsync(singleByte, 0, 1, cancellationToken);
+            int bytesRead;
+            if (pending.IsCompleted)
+            {
+                bytesRead = pending.GetAwaiter().GetResult();
+            }
+            else
+            {
+                bytesRead = await pending.ConfigureAwait(false);
+                destination = buffer.Span;
+            }
             if (bytesRead == 0)
             {
                 _endOfCompressedData = true;
@@ -63,7 +102,7 @@ public partial class RunLength90Stream
 
                 if (c == 0)
                 {
-                    buffer[offset + bytesWritten++] = DLE;
+                    destination[bytesWritten++] = DLE;
                     _lastByte = DLE;
                 }
                 else
@@ -78,37 +117,11 @@ public partial class RunLength90Stream
             }
             else
             {
-                buffer[offset + bytesWritten++] = c;
+                destination[bytesWritten++] = c;
                 _lastByte = c;
             }
         }
 
         return bytesWritten;
     }
-
-#if !LEGACY_DOTNET
-    public override async ValueTask<int> ReadAsync(
-        Memory<byte> buffer,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (buffer.IsEmpty)
-        {
-            return 0;
-        }
-
-        byte[] array = System.Buffers.ArrayPool<byte>.Shared.Rent(buffer.Length);
-        try
-        {
-            int read = await ReadAsync(array, 0, buffer.Length, cancellationToken)
-                .ConfigureAwait(false);
-            array.AsSpan(0, read).CopyTo(buffer.Span);
-            return read;
-        }
-        finally
-        {
-            System.Buffers.ArrayPool<byte>.Shared.Return(array);
-        }
-    }
-#endif
 }

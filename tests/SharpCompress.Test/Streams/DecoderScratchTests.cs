@@ -1,0 +1,213 @@
+using System;
+using System.Buffers;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using SharpCompress.Common;
+using SharpCompress.Compressors.PPMd.H;
+using SharpCompress.Compressors.RLE90;
+using Xunit;
+using ArjReader = SharpCompress.Compressors.Arj.BitReader;
+using SqueezedReader = SharpCompress.Compressors.Squeezed.BitReader;
+
+namespace SharpCompress.Test.Streams;
+
+public class DecoderScratchTests
+{
+    [Fact]
+    public async Task BitReaders_Refill_In_Their_Own_Bit_Order()
+    {
+        using var msb = new MemoryStream([0x81, 0x42, 0x07]);
+        using var lsb = new MemoryStream(msb.ToArray());
+        var arj = new ArjReader(msb);
+        var squeezed = new SqueezedReader(lsb);
+        var canceled = new CancellationToken(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            arj.ReadBitAsync(canceled).AsTask()
+        );
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            squeezed.ReadBitAsync(canceled).AsTask()
+        );
+        foreach (var value in msb.ToArray())
+        {
+            for (var bit = 0; bit < 8; bit++)
+            {
+                Assert.Equal((value >> (7 - bit)) & 1, await arj.ReadBitAsync(default));
+                Assert.Equal((value & (1 << bit)) != 0, await squeezed.ReadBitAsync());
+            }
+        }
+        await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+            arj.ReadBitAsync(default).AsTask()
+        );
+        await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+            squeezed.ReadBitAsync().AsTask()
+        );
+    }
+
+    [Fact]
+    public async Task Rle90_Invalid_Array_Range_Returns_A_Faulted_Task()
+    {
+        using var reader = new RunLength90Stream(Stream.Null, 0);
+        var missing = reader.ReadAsync(null!, 0, 1, default);
+        var invalid = reader.ReadAsync(new byte[2], 1, int.MaxValue, default);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => missing);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => invalid);
+    }
+
+    [Fact]
+    public async Task Rle90_Resumes_Repeats_Without_Reading_The_Next_Entry()
+    {
+        using var input = new MemoryStream([7, 0x90, 4, 0x90, 0, 8, 99]);
+        using var reader = new RunLength90Stream(input, 6);
+        var output = new byte[6];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            reader.ReadAsync(output, 0, 2, new CancellationToken(true))
+        );
+        Assert.Equal(2, await reader.ReadAsync(output, 0, 2, default));
+        Assert.Equal(4, await reader.ReadAsync(output, 2, 4, default));
+        Assert.Equal(new byte[] { 7, 7, 7, 7, 0x90, 8 }, output);
+        Assert.Equal(0, await reader.ReadAsync(output, 0, 1, default));
+        Assert.Equal(99, input.ReadByte());
+    }
+
+    [Fact]
+    public async Task PpmdH_Normalization_Zero_Pads_After_The_Last_Byte()
+    {
+        using var input = new MemoryStream([0, 0, 0, 0, 0x7f]);
+        var coder = new RangeCoder(input);
+        // A 16-bit shift forces two refills, the second at EOF.
+        coder.GetCurrentShiftCount(16);
+        await coder.AriDecNormalizeAsync();
+        Assert.Equal(0x7f00L, coder.GetCurrentShiftCount(31));
+    }
+
+#if !LEGACY_DOTNET
+    [Fact]
+    public async Task BitReaders_Resume_After_Suspended_Cancellation_And_Refills()
+    {
+        byte[] data = [0x81, 0x42, 0x07, 0xFA];
+        using var msb = new DelayedInput(data);
+        using var lsb = new DelayedInput(data);
+        var arj = new ArjReader(msb);
+        var squeezed = new SqueezedReader(lsb);
+        var canceled = new CancellationToken(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            arj.ReadBitsAsync(16, canceled).AsTask()
+        );
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            squeezed.ReadBitAsync(canceled).AsTask()
+        );
+
+        Assert.Equal(0x8142, await arj.ReadBitsAsync(16, default));
+        Assert.Equal(0x07FA, await arj.ReadBitsAsync(16, default));
+        foreach (byte value in data)
+        {
+            for (int bit = 0; bit < 8; bit++)
+            {
+                Assert.Equal((value & (1 << bit)) != 0, await squeezed.ReadBitAsync());
+            }
+        }
+        await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+            arj.ReadBitsAsync(1, default).AsTask()
+        );
+        await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+            squeezed.ReadBitAsync().AsTask()
+        );
+    }
+
+    [Fact]
+    public async Task PpmdH_Suspended_Normalization_Preserves_Byte_Order_And_Eof()
+    {
+        using var input = new DelayedInput([0, 0, 0, 0, 1, 2, 3]);
+        var coder = new RangeCoder(input);
+        coder.GetCurrentShiftCount(16);
+        await coder.AriDecNormalizeAsync();
+        coder.GetCurrentShiftCount(16);
+        await coder.AriDecNormalizeAsync();
+        Assert.Equal(0x01020300L, coder.GetCurrentShiftCount(31));
+    }
+
+    private sealed class DerivedRle90() : RunLength90Stream(Stream.Null, 0)
+    {
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            buffer[offset] = 42;
+            return Task.FromResult(1);
+        }
+    }
+
+    [Fact]
+    public async Task Rle90_Memory_Respects_Derived_Array_Override()
+    {
+        using var reader = new DerivedRle90();
+        var output = new byte[3];
+        Assert.Equal(1, await reader.ReadAsync(output.AsMemory(1, 1), default));
+        Assert.Equal(new byte[] { 0, 42, 0 }, output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rle90_Memory_Resumes_Across_Sliced_Reads(bool nonArray)
+    {
+        using var input = new DelayedInput([7, 0x90, 5, 0x90, 0, 8, 99]);
+        using var reader = new RunLength90Stream(input, 6);
+        var output = new byte[10];
+        output.AsSpan().Fill(42);
+        using var owner = new NonArrayMemory(output);
+        var buffer = (nonArray ? owner.Memory : output.AsMemory()).Slice(1, 8);
+        Assert.Equal(0, await reader.ReadAsync(Memory<byte>.Empty, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            reader.ReadAsync(buffer, new CancellationToken(true)).AsTask()
+        );
+        Assert.Equal(0, input.Position);
+        Assert.Equal(2, await reader.ReadAsync(buffer.Slice(0, 2), default));
+        Assert.Equal(2, await reader.ReadAsync(output, 3, 2, default));
+        Assert.Equal(3, await reader.ReadAsync(buffer.Slice(4), default));
+        Assert.Equal(0, await reader.ReadAsync(buffer, default));
+        Assert.Equal(new byte[] { 42, 7, 7, 7, 7, 7, 0x90, 8, 42, 42 }, output);
+        Assert.Equal(99, input.ReadByte());
+    }
+
+    private sealed class DelayedInput(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Read(buffer.Span);
+        }
+
+        public override async Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Read(buffer, offset, count);
+        }
+    }
+
+    private sealed class NonArrayMemory(byte[] bytes) : MemoryManager<byte>
+    {
+        public override Span<byte> GetSpan() => bytes;
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin() { }
+
+        protected override void Dispose(bool disposing) { }
+    }
+#endif
+}

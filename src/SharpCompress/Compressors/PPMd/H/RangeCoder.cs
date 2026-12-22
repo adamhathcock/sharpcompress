@@ -1,6 +1,8 @@
 #nullable disable
 
+using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,6 +23,7 @@ internal class RangeCoder
         _range;
     private IRarUnpack _unpackRead;
     private readonly Stream _stream;
+    private byte[] _singleByte;
 
     internal RangeCoder(IRarUnpack unpackRead)
     {
@@ -142,6 +145,7 @@ internal class RangeCoder
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<long> ReadCharAsync(CancellationToken cancellationToken = default)
     {
         if (_unpackRead != null)
@@ -150,13 +154,23 @@ internal class RangeCoder
         }
         if (_stream != null)
         {
-            byte[] buffer = new byte[1];
-            await _stream.ReadFullyAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
-            return buffer[0];
+            var buffer = _singleByte ??= new byte[1];
+            // A single-byte request needs no fill loop. Preserve zero padding at EOF.
+#if NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER
+            var read = await _stream
+                .ReadAsync(buffer.AsMemory(), cancellationToken)
+                .ConfigureAwait(false);
+#else
+            var read = await _stream
+                .ReadAsync(buffer, 0, 1, cancellationToken)
+                .ConfigureAwait(false);
+#endif
+            return read == 0 ? 0 : buffer[0];
         }
         return -1;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask AriDecNormalizeAsync(CancellationToken cancellationToken = default)
     {
         var c2 = false;

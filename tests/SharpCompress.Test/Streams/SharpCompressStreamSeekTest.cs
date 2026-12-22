@@ -9,9 +9,60 @@ namespace SharpCompress.Test.Streams;
 
 public class SharpCompressStreamSeekTest
 {
+#if !LEGACY_DOTNET
+    private sealed class SpanInput(Stream source) : NonSeekableStreamWrapper(source)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new InvalidOperationException("Expected a direct span read.");
+
+        public override int Read(Span<byte> buffer) => _baseStream.Read(buffer);
+    }
+
+    private sealed class DerivedReader() : SharpCompressStream(Stream.Null, true, false, 8)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            buffer[offset] = 42;
+            return 1;
+        }
+    }
+
+    [Fact]
+    public void SpanRead_Respects_Derived_Array_Override()
+    {
+        using var reader = new DerivedReader();
+        Span<byte> buffer = stackalloc byte[1];
+        Assert.Equal(1, reader.Read(buffer));
+        Assert.Equal(42, buffer[0]);
+    }
+
+    [Fact]
+    public void SpanRead_Replays_Wrapped_Data_And_Records_Short_Reads()
+    {
+        using var input = new SpanInput(new MemoryStream([1, 2, 3, 4, 5, 6, 7, 8]));
+        using var reader = SharpCompressStream.Create(input, 5);
+        Span<byte> buffer = stackalloc byte[8];
+        Assert.Equal(4, reader.Read(buffer.Slice(0, 4)));
+        Assert.Equal(2, reader.Read(buffer.Slice(0, 2)));
+        reader.Position = 2;
+        Assert.Equal(0, reader.Read(Span<byte>.Empty));
+        Assert.Equal(2, reader.Position);
+
+        buffer.Fill(99);
+        Assert.Equal(6, reader.Read(buffer.Slice(1)));
+        Assert.Equal(new byte[] { 99, 3, 4, 5, 6, 7, 8, 99 }, buffer.ToArray());
+        Assert.Equal(8, reader.Position);
+        Assert.Equal(0, reader.Read(buffer));
+        reader.Position = 3;
+        var replay = new byte[5];
+        Assert.Equal(5, reader.Read(replay, 0, replay.Length));
+        Assert.Equal(new byte[] { 4, 5, 6, 7, 8 }, replay);
+    }
+#endif
+
     private class NonSeekableStreamWrapper : Stream
     {
-        private readonly Stream _baseStream;
+        protected readonly Stream _baseStream;
 
         public NonSeekableStreamWrapper(Stream baseStream)
         {

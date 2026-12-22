@@ -35,6 +35,11 @@ public partial class BitReader
             _bitCount = 8;
         }
 
+        return ReadBufferedBit();
+    }
+
+    private int ReadBufferedBit()
+    {
         int bit = (_bitBuffer >> (_bitCount - 1)) & 1;
         _bitCount--;
         return bit;

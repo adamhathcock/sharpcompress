@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -149,89 +148,21 @@ public partial class SharpCompressStream
     )
     {
         int totalRead = 0;
-        int count = buffer.Length;
-        int offset = 0;
-        // Deflate refills use array-backed memory. Preserve the ValueTask input read
-        // without allocating temporary arrays just to access the ring buffer.
-        var arrayBacked = MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var segment);
-
-        // If logical position is behind stream position, read from ring buffer first
-        while (count > 0 && _logicalPosition < streamPosition)
+        if (_logicalPosition < streamPosition)
         {
-            long bytesFromEnd = streamPosition - _logicalPosition;
-
-            // Verify data is available in ring buffer
-            if (!_ringBuffer!.CanReadFromEnd(bytesFromEnd))
-            {
-                throw new ArchiveOperationException(
-                    $"Ring buffer underflow: trying to read {bytesFromEnd} bytes back, "
-                        + $"but buffer only holds {_ringBuffer.Length} bytes."
-                );
-            }
-
-            int available;
-            if (arrayBacked)
-            {
-                available = _ringBuffer.ReadFromEnd(
-                    bytesFromEnd,
-                    segment.Array!,
-                    segment.Offset + offset,
-                    count
-                );
-            }
-            else
-            {
-                int replayCount = Math.Min(count, (int)bytesFromEnd);
-                var tempBuffer = ArrayPool<byte>.Shared.Rent(replayCount);
-                try
-                {
-                    available = _ringBuffer.ReadFromEnd(bytesFromEnd, tempBuffer, 0, replayCount);
-                    tempBuffer.AsSpan(0, available).CopyTo(buffer.Span.Slice(offset));
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(tempBuffer);
-                }
-            }
-
-            totalRead += available;
-            offset += available;
-            count -= available;
-            _logicalPosition += available;
+            totalRead = Replay(buffer.Span);
+            buffer = buffer.Slice(totalRead);
         }
 
-        // If more data needed and we're caught up, read from underlying stream
-        if (count > 0 && _logicalPosition == streamPosition)
+        if (!buffer.IsEmpty && _logicalPosition == streamPosition)
         {
-            int read = await stream
-                .ReadAsync(buffer.Slice(offset, count), cancellationToken)
-                .ConfigureAwait(false);
+            int read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
             if (read > 0)
             {
-                if (arrayBacked)
-                {
-                    _ringBuffer!.Write(segment.Array!, segment.Offset + offset, read);
-                }
-                else
-                {
-                    // RingBuffer.Write requires an array for non-array memory.
-                    var tempBuffer = ArrayPool<byte>.Shared.Rent(read);
-                    try
-                    {
-                        buffer.Slice(offset, read).Span.CopyTo(tempBuffer);
-                        _ringBuffer!.Write(tempBuffer, 0, read);
-                    }
-                    finally
-                    {
-                        ArrayPool<byte>.Shared.Return(tempBuffer);
-                    }
-                }
-                streamPosition += read;
-                _logicalPosition += read;
+                RecordRead(buffer.Span.Slice(0, read));
                 totalRead += read;
             }
         }
-
         return totalRead;
     }
 #endif
