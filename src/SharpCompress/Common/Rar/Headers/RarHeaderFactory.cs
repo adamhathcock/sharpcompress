@@ -144,6 +144,35 @@ public partial class RarHeaderFactory
                 return ph;
             }
 
+            // Blocks of old RAR versions that hold nothing to extract: comments, authenticity information
+            // and what the archiver's system keeps with a file (Mac OS file type, OS/2 extended attributes).
+            // Some archivers wrote wrong CRCs for them, so unlike other headers they are not verified.
+            case HeaderCodeV.RAR4_COMMENT_HEADER when !_isRar5:
+            case HeaderCodeV.RAR4_AV_HEADER when !_isRar5:
+            case HeaderCodeV.RAR4_SUB_HEADER when !_isRar5:
+            case HeaderCodeV.RAR4_SIGN_HEADER when !_isRar5:
+            {
+                var dataSize = header.SkipHeader(reader);
+                switch (StreamingMode)
+                {
+                    case StreamingMode.Seekable:
+                        {
+                            reader.BaseStream.Position += dataSize;
+                        }
+                        break;
+                    case StreamingMode.Streaming:
+                        {
+                            reader.BaseStream.Skip(dataSize);
+                        }
+                        break;
+                    default:
+                    {
+                        throw new InvalidFormatException("Invalid StreamingMode");
+                    }
+                }
+                return header;
+            }
+
             case HeaderCodeV.RAR5_SERVICE_HEADER:
             {
                 var fh = FileHeader.Create(header, reader, HeaderType.Service);

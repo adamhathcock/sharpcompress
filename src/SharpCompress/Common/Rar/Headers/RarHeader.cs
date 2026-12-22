@@ -70,7 +70,7 @@ internal partial class RarHeader : IRarHeader
             reader.ResetCrc();
             HeaderCode = reader.ReadByte();
             HeaderFlags = reader.ReadUInt16();
-            HeaderSize = reader.ReadInt16();
+            HeaderSize = reader.ReadUInt16();
             if (HasHeaderFlag(HeaderFlagsV4.HAS_DATA))
             {
                 AdditionalDataSize = reader.ReadUInt32();
@@ -105,6 +105,20 @@ internal partial class RarHeader : IRarHeader
 
         child.VerifyHeaderCrc(child.CommentInHeader ? processedCrc : reader.GetCrc32());
         return child;
+    }
+
+    /// <summary>
+    /// Passes over the rest of a block's header that is not used.
+    /// </summary>
+    /// <returns>The size of the data that follows the header</returns>
+    internal long SkipHeader(MarkingBinaryReader reader)
+    {
+        var n = RemainingHeaderBytes(reader);
+        if (n > 0)
+        {
+            reader.ReadBytes(n);
+        }
+        return AdditionalDataSize;
     }
 
     protected int RemainingHeaderBytes(MarkingBinaryReader reader) =>

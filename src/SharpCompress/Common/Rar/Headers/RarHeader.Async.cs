@@ -74,7 +74,7 @@ internal partial class RarHeader
             reader.ResetCrc();
             HeaderCode = await reader.ReadByteAsync(cancellationToken).ConfigureAwait(false);
             HeaderFlags = await reader.ReadUInt16Async(cancellationToken).ConfigureAwait(false);
-            HeaderSize = await reader.ReadInt16Async(cancellationToken).ConfigureAwait(false);
+            HeaderSize = await reader.ReadUInt16Async(cancellationToken).ConfigureAwait(false);
             if (HasHeaderFlag(HeaderFlagsV4.HAS_DATA))
             {
                 AdditionalDataSize = await reader
@@ -112,5 +112,18 @@ internal partial class RarHeader
 
         child.VerifyHeaderCrc(child.CommentInHeader ? processedCrc : reader.GetCrc32());
         return child;
+    }
+
+    internal async ValueTask<long> SkipHeaderAsync(
+        AsyncMarkingBinaryReader reader,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var n = RemainingHeaderBytesAsync(reader);
+        if (n > 0)
+        {
+            await reader.ReadBytesAsync(n, cancellationToken).ConfigureAwait(false);
+        }
+        return AdditionalDataSize;
     }
 }
