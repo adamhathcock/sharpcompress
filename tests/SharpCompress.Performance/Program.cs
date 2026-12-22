@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Filters;
 using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Running;
 using BenchmarkDotNet.Toolchains.InProcess.Emit;
@@ -15,6 +16,12 @@ public class Program
 {
     public static async Task Main(string[] args)
     {
+        if (args is ["--generate-images", var directory])
+        {
+            await ImageFixtures.GenerateAsync(directory, System.Threading.CancellationToken.None);
+            return;
+        }
+
         if (args.Length == 1 && args[0] == "--ppmd-lifetime")
         {
             Benchmarks.PpmdI1Lifetime.Run();
@@ -25,6 +32,40 @@ public class Program
         if (args.Length > 0 && args[0].Equals("--profile", StringComparison.OrdinalIgnoreCase))
         {
             await RunWithProfiler(args);
+            return;
+        }
+
+        Type[] imageBenchmarks =
+        [
+            typeof(Benchmarks.ImageArchiveReadBenchmarks),
+            typeof(Benchmarks.ImageArchiveWriteBenchmarks),
+        ];
+        if (args is ["--images" or "--measure-images", ..])
+        {
+            if (!Directory.Exists(Environment.GetEnvironmentVariable("SHARPCOMPRESS_IMAGES")))
+            {
+                throw new DirectoryNotFoundException(
+                    "Set SHARPCOMPRESS_IMAGES to the generated fixtures directory."
+                );
+            }
+            if (args[0] == "--measure-images")
+            {
+                ImageMeasurements.Run(args[1..]);
+                return;
+            }
+
+            // A single PPMd invocation can exceed a minute on these JPEGs.
+            var imageJob = Job
+                .Default.WithToolchain(
+                    new InProcessEmitToolchain(TimeSpan.FromHours(2), logOutput: true)
+                )
+                .WithWarmupCount(1)
+                .WithIterationCount(3)
+                .WithInvocationCount(1)
+                .WithUnrollFactor(1);
+            BenchmarkSwitcher
+                .FromTypes(imageBenchmarks)
+                .Run(args[1..], DefaultConfig.Instance.AddJob(imageJob));
             return;
         }
 
@@ -40,7 +81,12 @@ public class Program
 
         BenchmarkSwitcher
             .FromAssembly(typeof(Program).Assembly)
-            .Run(scaling ? args[1..] : args, config);
+            .Run(
+                scaling ? args[1..] : args,
+                config.AddFilter(
+                    new SimpleFilter(b => Array.IndexOf(imageBenchmarks, b.Descriptor.Type) < 0)
+                )
+            );
     }
 
     private static async Task RunWithProfiler(string[] args)
