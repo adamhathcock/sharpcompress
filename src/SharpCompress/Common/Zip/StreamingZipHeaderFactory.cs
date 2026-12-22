@@ -281,48 +281,6 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
         }
     }
 
-    private static bool IsEmptySignedDataDescriptor(
-        uint signature,
-        bool usesZip64Sizes,
-        SharpCompressStream stream
-    )
-    {
-        if (signature != POST_DATA_DESCRIPTOR)
-        {
-            stream.RewindBytes(sizeof(uint));
-            return false;
-        }
-
-        // CRC (4) plus compressed/uncompressed sizes (4+4, or 8+8 for ZIP64).
-        var remaining = usesZip64Sizes ? 20 : 12;
-        var rest = new byte[remaining];
-        var bytesRead = 0;
-        while (bytesRead < remaining)
-        {
-            var read = stream.Read(rest, bytesRead, remaining - bytesRead);
-            if (read == 0)
-            {
-                break;
-            }
-            bytesRead += read;
-        }
-
-        stream.RewindBytes(sizeof(uint) + bytesRead);
-        if (bytesRead != remaining)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < remaining; i++)
-        {
-            if (rest[i] != 0)
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
     private bool IsDirectoryWithoutData(LocalEntryHeader localHeader) =>
         IsResolvedDirectory(localHeader)
         // Stored directories have no compressed payload. An unsigned descriptor starts
