@@ -150,3 +150,40 @@ With `Task.Yield()` on every compressed byte, 512 repeat groups took
 literals that path took 3,108 → 3,220 µs (492,104 → 491,960 B), and
 2,966 → 3,162 µs in a second comparison. Reacquiring the span after each
 suspension remains a cost for this workload. Scheduling varied widely.
+
+## Step 5: async suspension
+
+Compared `d7edb8d` with method-level pooled builders on ARJ and Squeezed
+refills, ARJ `ReadBitsAsync`, and PPMd H `ReadCharAsync` and
+`AriDecNormalizeAsync`. Buffered bits now return a completed `ValueTask`
+directly. The PPMd H stream path requests one byte directly, preserving
+the original overload by framework and zero padding at EOF.
+
+The temporary Release driver used the step 1 inputs, four warmups and 11
+measurements per process, alternating four processes per build. The gated
+source returned an incomplete task for each byte. The driver completed
+each task after the decoder suspended and verified 8,192 resumptions.
+The input control includes the cost of those tasks. Times are medians of
+process medians in microseconds. Allocation totals include the input.
+
+| Workload | Inline µs before → after | Gated µs before → after | Gated B/op before → after |
+| --- | ---: | ---: | ---: |
+| Input alone | 37 → 37 | 702 → 714 | 786,608 → 786,608 |
+| ARJ single bits | 1,026 → 241 | 2,531 → 1,591 | 1,900,792 → 786,680 |
+| ARJ eight bits per call | 1,213 → 370 | 3,473 → 2,185 | 3,014,904 → 786,680 |
+| Squeezed | 991 → 204 | 2,592 → 1,544 | 1,900,792 → 786,680 |
+| PPMd H stream normalization | 421 → 189 | 3,722 → 2,102 | 3,768,496 → 786,608 |
+| RLE90 control | 47 → 47 | 694 → 697 | 786,848 → 786,848 |
+
+Inline allocations stayed unchanged. RLE90 added only 240 bytes over the
+gated input for the whole batch, so its builder was left alone. Pooling
+alone left PPMd at 1,966,256 B/op; eliminating the one-byte fill loop
+removed the remaining per-read allocation. The PPMd measurements use the
+stream-backed coder directly, not a 7Zip or RAR extraction.
+
+With `Task.Yield()` per byte, ARJ single-bit reads took 7.42 → 7.69 ms
+and 7.40 → 7.72 ms on repeat, despite allocations falling from 2.08 MB to
+0.98 MB. The eight-bit ARJ case improved from 9.04 to 8.38 ms. Squeezed
+was within 3% and PPMd improved from 10.65 to 8.04 ms. Sync bit-reader
+controls stayed within 3%. Results describe decoder loops on .NET 10;
+legacy targets use the existing ordinary `ValueTask` builder polyfill.

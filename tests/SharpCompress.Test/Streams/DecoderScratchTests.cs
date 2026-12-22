@@ -82,6 +82,51 @@ public class DecoderScratchTests
     }
 
 #if !LEGACY_DOTNET
+    [Fact]
+    public async Task BitReaders_Resume_After_Suspended_Cancellation_And_Refills()
+    {
+        byte[] data = [0x81, 0x42, 0x07, 0xFA];
+        using var msb = new DelayedInput(data);
+        using var lsb = new DelayedInput(data);
+        var arj = new ArjReader(msb);
+        var squeezed = new SqueezedReader(lsb);
+        var canceled = new CancellationToken(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            arj.ReadBitsAsync(16, canceled).AsTask()
+        );
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            squeezed.ReadBitAsync(canceled).AsTask()
+        );
+
+        Assert.Equal(0x8142, await arj.ReadBitsAsync(16, default));
+        Assert.Equal(0x07FA, await arj.ReadBitsAsync(16, default));
+        foreach (byte value in data)
+        {
+            for (int bit = 0; bit < 8; bit++)
+            {
+                Assert.Equal((value & (1 << bit)) != 0, await squeezed.ReadBitAsync());
+            }
+        }
+        await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+            arj.ReadBitsAsync(1, default).AsTask()
+        );
+        await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+            squeezed.ReadBitAsync().AsTask()
+        );
+    }
+
+    [Fact]
+    public async Task PpmdH_Suspended_Normalization_Preserves_Byte_Order_And_Eof()
+    {
+        using var input = new DelayedInput([0, 0, 0, 0, 1, 2, 3]);
+        var coder = new RangeCoder(input);
+        coder.GetCurrentShiftCount(16);
+        await coder.AriDecNormalizeAsync();
+        coder.GetCurrentShiftCount(16);
+        await coder.AriDecNormalizeAsync();
+        Assert.Equal(0x01020300L, coder.GetCurrentShiftCount(31));
+    }
+
     private sealed class DerivedRle90() : RunLength90Stream(Stream.Null, 0)
     {
         public override Task<int> ReadAsync(
@@ -131,6 +176,16 @@ public class DecoderScratchTests
 
     private sealed class DelayedInput(byte[] bytes) : MemoryStream(bytes)
     {
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Read(buffer.Span);
+        }
+
         public override async Task<int> ReadAsync(
             byte[] buffer,
             int offset,
