@@ -110,9 +110,9 @@ public class TarCleanEofTests
         await foreach (var entry in tarArchive.EntriesAsync.WithCancellation(token))
         {
             count++;
-            await using var entryStream = await entry.OpenEntryStreamAsync(token);
+            using var entryStream = await entry.OpenEntryStreamAsync(token);
             using var content = new MemoryStream();
-            await entryStream.CopyToAsync(content, token);
+            await entryStream.CopyToAsync(content, 81920, token);
             Assert.NotEmpty(content.ToArray());
         }
 
