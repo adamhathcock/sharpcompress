@@ -119,7 +119,10 @@ internal abstract partial class ZipFilePart
             {
                 if (Header.CompressedSize is 0)
                 {
-                    return new DataDescriptorStream(stream);
+                    return new DataDescriptorStream(
+                        stream,
+                        Header is LocalEntryHeader { UsesZip64Sizes: true }
+                    );
                 }
 
                 return stream;

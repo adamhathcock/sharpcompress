@@ -9,6 +9,7 @@ public class DataDescriptorStream : Stream, IStreamStack
     Stream IStreamStack.BaseStream() => _stream;
 
     private readonly Stream _stream;
+    private readonly bool _usesZip64Sizes;
     private long _start;
     private bool _isDisposed;
     private bool _done;
@@ -18,8 +19,12 @@ public class DataDescriptorStream : Stream, IStreamStack
     private const int _dataDescriptorSize = 24;
 
     public DataDescriptorStream(Stream stream)
+        : this(stream, usesZip64Sizes: false) { }
+
+    internal DataDescriptorStream(Stream stream, bool usesZip64Sizes)
     {
         _stream = stream;
+        _usesZip64Sizes = usesZip64Sizes;
         _start = _stream.Position;
         _done = false;
     }
@@ -54,7 +59,7 @@ public class DataDescriptorStream : Stream, IStreamStack
         set => _stream.Position = value;
     }
 
-    private static bool validate_data_descriptor(byte[] buffer, int offset, int length, long size)
+    private bool validate_data_descriptor(byte[] buffer, int offset, int length, long size)
     {
         if (length < 16)
         {
@@ -69,7 +74,13 @@ public class DataDescriptorStream : Stream, IStreamStack
             }
         }
 
-        // CRC32 (at offset + 4) can be checked if we calculate it
+        // At the start of the entry the only possible descriptor is for empty data,
+        // whose CRC32 is zero. A nonzero CRC here belongs to the payload.
+        if (size == 0 && BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(offset + 4, 4)) != 0)
+        {
+            return false;
+        }
+
         var compressedSize = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(offset + 8, 4));
         var uncompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(
             buffer.AsSpan(offset + 12, 4)
@@ -88,7 +99,8 @@ public class DataDescriptorStream : Stream, IStreamStack
             }
         }
 
-        return compressedSize == size && compressedSize == uncompressedSize;
+        // A declared ZIP64 descriptor cannot end halfway through its size fields.
+        return !_usesZip64Sizes && compressedSize == size && compressedSize == uncompressedSize;
     }
 
     // Reads the descriptor that would start at position, then returns to where the stream was.
