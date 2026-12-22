@@ -59,7 +59,8 @@ public partial class ZipArchive
                                     headerFactory.NotNull(),
                                     deh,
                                     s,
-                                    ReaderOptions.Providers
+                                    // Share one cache even when entries span multiple volumes.
+                                    volsArray[0].GetProviders(deh)
                                 ),
                                 ReaderOptions
                             );

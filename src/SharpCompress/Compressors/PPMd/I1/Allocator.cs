@@ -14,7 +14,7 @@ internal class Allocator
     private const uint LOCAL_OFFSET = 4; // reserve the first four bytes for Pointer.Zero
     private const uint NODE_OFFSET = LOCAL_OFFSET + MemoryNode.SIZE; // reserve space for a single memory node
 
-    private const uint HEAP_OFFSET = NODE_OFFSET + (INDEX_COUNT * MemoryNode.SIZE);
+    internal const uint HeapOffset = NODE_OFFSET + (INDEX_COUNT * MemoryNode.SIZE);
 
     // reserve space for the array of memory nodes
 
@@ -128,7 +128,8 @@ internal class Allocator
     /// Note that .NET will create that array on the large object heap (because it is so large).
     /// </remarks>
     /// <param name="allocatorSize"></param>
-    public void Start(int allocatorSize)
+    /// <param name="cache">Optional volume-local cache for I1 decoding.</param>
+    public void Start(int allocatorSize, DecoderArenaCache cache = null)
     {
         // The process limit may have changed since the properties were parsed.
         DictionarySizeLimits.Validate(allocatorSize, DictionarySizeLimits.Ppmd, "PPMd");
@@ -136,8 +137,9 @@ internal class Allocator
         if (_allocatorSize != size)
         {
             Stop();
-            _memory = new byte[HEAP_OFFSET + size]; // the single, large array of bytes
-            _heap = new Pointer(HEAP_OFFSET, _memory); // reserve bytes in the range 0 .. HeapOffset - 1
+            var length = checked((int)(HeapOffset + size));
+            _memory = cache?.Take(length) ?? new byte[length];
+            _heap = new Pointer(HeapOffset, _memory); // reserve bytes in the range 0 .. HeapOffset - 1
             _allocatorSize = size;
         }
     }

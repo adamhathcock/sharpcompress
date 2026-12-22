@@ -9,6 +9,7 @@ public class PpmdProperties
 {
     private int _allocatorSize;
     private Allocator? _encoderAllocator;
+    internal DecoderArenaCache? DecoderCache { get; set; }
 
     public PpmdProperties()
         : this(16 << 20, 6) { }

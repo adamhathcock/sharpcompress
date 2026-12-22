@@ -78,3 +78,41 @@ decoding. Follow the [lifetime checks](allocation-roadmap.md#6-treat-ppmd-as-a-m
 for clearing, retained memory, concurrency and failures. Separately profile
 the masked-state scans in `EncodeSymbol2` and `DecodeSymbol2` and test more
 compact scratch storage without changing the bitstream.
+
+### Step 4 results
+
+The built-in ZIP provider can keep one cleared I1 dictionary up to 16 MiB
+plus allocator metadata per archive or reader. Only a disposed decoder that
+reached its end marker can return an array. Encrypted entries bypass reuse.
+Overlapping decoders get separate arrays. The cache closes with the volume.
+
+| JPEG repeat | Baseline | Dictionary reuse | Reuse and compact offsets |
+|---|---:|---:|---:|
+| Archive allocated bytes | 369,899,056 | 17,566,416 | 17,498,832 |
+| Reader allocated bytes | 369,915,464 | 17,564,584 | 17,497,000 |
+| Archive elapsed | 72.00 s | 70.05 s | 49.66 s |
+| Reader elapsed | 69.58 s | 70.64 s | 49.80 s |
+
+The symbol loop now saves dictionary offsets instead of copying states
+containing managed references. Writes took 43.79 s versus 43.91 s after
+step 1, too close to claim a speedup. Repeat trace samples still concentrate
+in `DecodeSymbol2` (70%) and `EncodeSymbol2` (66%). All 22 PPMd compressed
+payloads matched their step 1 bytes.
+
+A separate forced-GC experiment used the `PpmdI1Lifetime` inputs with a
+shared cache, consumed the end marker, then closed the cache. Values are
+decimal MB; retained bytes were measured after closing with the disposed
+wrappers still reachable.
+
+| Case | Allocated before → after | Peak live after | Retained after close |
+|---|---:|---:|---:|
+| Single | 16.81 → 16.81 | 16.85 | 0.00 |
+| Eight sequential | 134.51 → 17.04 | 16.90 | 0.00 |
+| Eight alternating 1/16 MiB | 71.60 → 71.58 | 16.98 | 0.07 |
+| Four simultaneous | 67.40 → 67.38 | 67.45 | 0.21 |
+| Sixteen simultaneous | 269.24 → 269.19 | 270.03 | 0.47 |
+
+While open, the sequential cache retained about 16 MiB between entries.
+This improves cumulative allocation for matching sizes without lowering
+the peak memory required for simultaneous decodes. The standalone
+`--ppmd-lifetime` command uses direct decoders without the ZIP cache.
