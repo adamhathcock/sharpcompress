@@ -53,7 +53,6 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
                         continue;
                     }
 
-                    // removed requirement for FixStreamedFileLocation()
                     SeekPastResolvedEntry(_lastEntryHeader, sharpCompressStream);
 
                     var pos = sharpCompressStream.CanSeek
@@ -118,10 +117,6 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
                     {
                         continue;
                     }
-
-                    //reader = ((StreamingZipFilePart)_lastEntryHeader.Part).FixStreamedFileLocation(
-                    //    ref sharpCompressStream
-                    //);
 
                     var pos = sharpCompressStream.CanSeek
                         ? (long?)sharpCompressStream.Position
