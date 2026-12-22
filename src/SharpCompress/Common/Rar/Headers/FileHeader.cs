@@ -489,6 +489,9 @@ internal partial class FileHeader : RarHeader
 
     public bool IsDirectory => HasFlag(IsRar5 ? FileFlagsV5.DIRECTORY : FileFlagsV4.DIRECTORY);
 
+    protected override bool CommentInHeader =>
+        !IsRar5 && HeaderCode == HeaderCodeV.RAR4_FILE_HEADER && HasFlag(FileFlagsV4.COMMENT);
+
     public bool IsEncrypted => IsRar5 ? Rar5CryptoInfo != null : HasFlag(FileFlagsV4.PASSWORD);
 
     internal DateTime? FileLastModifiedTime { get; private set; }
