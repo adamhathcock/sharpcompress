@@ -147,10 +147,10 @@ public partial class RarHeaderFactory
             // Blocks of old RAR versions that hold nothing to extract: comments, authenticity information
             // and what the archiver's system keeps with a file (Mac OS file type, OS/2 extended attributes).
             // Some archivers wrote wrong CRCs for them, so unlike other headers they are not verified.
-            case HeaderCodeV.RAR4_COMMENT_HEADER:
-            case HeaderCodeV.RAR4_AV_HEADER:
-            case HeaderCodeV.RAR4_SUB_HEADER:
-            case HeaderCodeV.RAR4_SIGN_HEADER:
+            case HeaderCodeV.RAR4_COMMENT_HEADER when !_isRar5:
+            case HeaderCodeV.RAR4_AV_HEADER when !_isRar5:
+            case HeaderCodeV.RAR4_SUB_HEADER when !_isRar5:
+            case HeaderCodeV.RAR4_SIGN_HEADER when !_isRar5:
             {
                 var dataSize = header.SkipHeader(reader);
                 switch (StreamingMode)

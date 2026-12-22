@@ -70,7 +70,7 @@ internal partial class RarHeader : IRarHeader
             reader.ResetCrc();
             HeaderCode = reader.ReadByte();
             HeaderFlags = reader.ReadUInt16();
-            HeaderSize = reader.ReadInt16();
+            HeaderSize = reader.ReadUInt16();
             if (HasHeaderFlag(HeaderFlagsV4.HAS_DATA))
             {
                 AdditionalDataSize = reader.ReadUInt32();
