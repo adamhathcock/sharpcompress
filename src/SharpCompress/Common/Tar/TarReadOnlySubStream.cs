@@ -77,31 +77,7 @@ internal partial class TarReadOnlySubStream : AsyncDisposableStream, IFaultableS
         }
     }
 
-    private void AdvanceToNextHeader()
-    {
-        if (_isPositionedAtNextEntry || IsFaulted)
-        {
-            return;
-        }
-
-        if (BytesLeftToRead > 0)
-        {
-            _stream.Skip(BytesLeftToRead);
-            _amountRead += BytesLeftToRead;
-            BytesLeftToRead = 0;
-        }
-
-        // Tar entry data is padded to 512-byte blocks, so callers that read to EOF
-        // should still leave the shared archive stream positioned at the next header.
-        var bytesInLastBlock = _amountRead % 512;
-        if (bytesInLastBlock != 0)
-        {
-            _stream.Skip(512 - bytesInLastBlock);
-        }
-
-        _isPositionedAtNextEntry = true;
-    }
-
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask AdvanceToNextHeaderAsync()
     {
         if (_isPositionedAtNextEntry || IsFaulted)
@@ -111,15 +87,25 @@ internal partial class TarReadOnlySubStream : AsyncDisposableStream, IFaultableS
 
         if (BytesLeftToRead > 0)
         {
+            // Skip and SkipAsync are extensions on different static classes.
+#if SYNC_ONLY
+            _stream.Skip(BytesLeftToRead);
+#else
             await _stream.SkipAsync(BytesLeftToRead).ConfigureAwait(false);
+#endif
             _amountRead += BytesLeftToRead;
             BytesLeftToRead = 0;
         }
 
+        // Leave the shared stream at the next 512-byte header even after a full read.
         var bytesInLastBlock = _amountRead % 512;
         if (bytesInLastBlock != 0)
         {
+#if SYNC_ONLY
+            _stream.Skip(512 - bytesInLastBlock);
+#else
             await _stream.SkipAsync(512 - bytesInLastBlock).ConfigureAwait(false);
+#endif
         }
 
         _isPositionedAtNextEntry = true;
