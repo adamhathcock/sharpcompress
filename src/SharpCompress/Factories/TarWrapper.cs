@@ -62,10 +62,10 @@ public class TarWrapper(
             CompressionType.BZip2,
             BZip2Stream.IsBZip2,
             BZip2Stream.IsBZip2Async,
-            (stream) => BZip2Stream.Create(stream, CompressionMode.Decompress, false),
+            (stream) => BZip2Stream.Create(stream, CompressionMode.Decompress, true),
             async (stream, _) =>
                 await BZip2Stream
-                    .CreateAsync(stream, CompressionMode.Decompress, false)
+                    .CreateAsync(stream, CompressionMode.Decompress, true)
                     .ConfigureAwait(false),
             ["tar.bz2", "tb2", "tbz", "tbz2", "tz2"],
             // BZip2 decompresses in whole blocks; the compressed size of the first block

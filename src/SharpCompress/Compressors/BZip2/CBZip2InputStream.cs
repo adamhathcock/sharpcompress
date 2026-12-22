@@ -310,7 +310,11 @@ internal partial class CBZip2InputStream : Stream
         var magic0 = bsStream.ReadByte();
         var magic1 = bsStream.ReadByte();
         var magic2 = bsStream.ReadByte();
-        if (magic0 == -1 && !isFirstStream)
+        // The input ended, or data follows that is not another stream. bzip2 ignores such data too.
+        if (
+            !isFirstStream
+            && (magic0 != 'B' || magic1 is not ('Z' or -1) || magic2 is not ('h' or -1))
+        )
         {
             return false;
         }

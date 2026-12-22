@@ -115,7 +115,7 @@ Reader behavior:
 `TarReader.RequestInitialStream` and `RequestInitialStreamAsync` map the detected wrapper to the corresponding decompression stream:
 
 - `None`
-- `BZip2`
+- `BZip2` (all concatenated streams of the file, for example from `pbzip2`)
 - `GZip`
 - `ZStandard`
 - `LZip`

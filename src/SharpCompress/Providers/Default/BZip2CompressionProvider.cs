@@ -43,26 +43,33 @@ public sealed class BZip2CompressionProvider : CompressionProviderBase
             .ConfigureAwait(false);
     }
 
-    public override Stream CreateDecompressStream(Stream source)
-    {
-        return BZip2Stream.Create(source, CompressionMode.Decompress, false);
-    }
+    // Without a context the source is a whole file, as in Tar.BZip2. It can hold several
+    // concatenated streams: pbzip2 writes one for each part of its input.
+    public override Stream CreateDecompressStream(Stream source) =>
+        BZip2Stream.Create(source, CompressionMode.Decompress, true);
 
-    public override async ValueTask<Stream> CreateDecompressStreamAsync(
+    // With a context the source is an entry, and other data can follow its only stream.
+    public override Stream CreateDecompressStream(Stream source, CompressionContext context) =>
+        BZip2Stream.Create(source, CompressionMode.Decompress, false);
+
+    public override ValueTask<Stream> CreateDecompressStreamAsync(
         Stream source,
         CancellationToken cancellationToken = default
-    )
-    {
-        return await BZip2Stream
+    ) => CreateDecompressStreamAsync(source, true, cancellationToken);
+
+    private static async ValueTask<Stream> CreateDecompressStreamAsync(
+        Stream source,
+        bool decompressConcatenated,
+        CancellationToken cancellationToken
+    ) =>
+        await BZip2Stream
             .CreateAsync(
                 source,
                 CompressionMode.Decompress,
-                false,
-                false,
+                decompressConcatenated,
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
-    }
 
     public override async ValueTask<Stream> CreateDecompressStreamAsync(
         Stream source,
@@ -72,7 +79,7 @@ public sealed class BZip2CompressionProvider : CompressionProviderBase
     {
         if (source is not ReadOnlySubStream || context.InputSize <= 0)
         {
-            return await CreateDecompressStreamAsync(source, cancellationToken)
+            return await CreateDecompressStreamAsync(source, false, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -88,7 +95,7 @@ public sealed class BZip2CompressionProvider : CompressionProviderBase
         );
         try
         {
-            return await CreateDecompressStreamAsync(buffered, cancellationToken)
+            return await CreateDecompressStreamAsync(buffered, false, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch

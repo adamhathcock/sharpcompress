@@ -99,6 +99,40 @@ public class BZip2StreamAsyncTests
     }
 
     [Theory]
+    [InlineData("\0\0\0", false)]
+    [InlineData("\0\0\0", true)]
+    [InlineData("BZ2 trailer", false)]
+    [InlineData("BZ2 trailer", true)]
+    public async Task BZip2_Ignores_Data_After_Concatenated_Members(string trailer, bool useAsync)
+    {
+        var payload = Encoding.ASCII.GetBytes("BZip2 trailing data test");
+        using var compressed = new MemoryStream();
+        for (var i = 0; i < 2; i++)
+        {
+            using var encoder = new CBZip2OutputStream(compressed, leaveOpen: true);
+            encoder.Write(payload, 0, payload.Length);
+        }
+        compressed.Write(Encoding.ASCII.GetBytes(trailer), 0, trailer.Length);
+        compressed.Position = 0;
+
+        using var decoded = new MemoryStream();
+        using var decoder = useAsync
+            ? await CBZip2InputStream.CreateAsync(compressed, decompressConcatenated: true)
+            : CBZip2InputStream.Create(compressed, decompressConcatenated: true, leaveOpen: false);
+        if (useAsync)
+        {
+            await decoder.CopyToAsync(decoded, 1024, CancellationToken.None);
+        }
+        else
+        {
+            decoder.CopyTo(decoded);
+        }
+
+        byte[] expected = [.. payload, .. payload];
+        Assert.Equal(expected, decoded.ToArray());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
