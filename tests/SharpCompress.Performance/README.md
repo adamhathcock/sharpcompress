@@ -28,6 +28,37 @@ controlled before/after results and measurement boundaries.
 
 ## Running Benchmarks
 
+### Large JPEG archives
+
+Generate the fixtures once from the repository root. Use an empty directory
+and allow about 2 GB for the inputs and round-trip outputs. The generator
+uses `cjpeg` and `djpeg` from libjpeg-turbo. For all external fixtures install
+`7zz` (tested with 26.01), `7z` with Zstandard encoding (p7zip 17.05), and
+`rar`. Missing archive tools are reported and their fixtures skipped. The
+local tools cannot create Shrink, Reduce or Implode ZIPs.
+
+```bash
+export SHARPCOMPRESS_IMAGES="$PWD/artifacts/jpeg"
+dotnet run -c Release --project tests/SharpCompress.Performance -- --generate-images "$SHARPCOMPRESS_IMAGES"
+dotnet test tests/SharpCompress.Test -c Release -f net10.0 --filter FullyQualifiedName~ImageArchiveTests
+7zz t "$SHARPCOMPRESS_IMAGES/sharp-*.cbz"
+```
+
+Reuse the same directory across revisions. The tests check all 22 seeded
+JPEGs (about 115 MB total) by name, order, size, compression method and SHA-256.
+BenchmarkDotNet loads the external archives or JPEGs into memory in global
+setup. Each measurement reads a whole archive to `Stream.Null` or writes all
+22 pages into a reusable buffer. Generation, disk I/O and integrity checks
+are outside the measurements.
+
+```bash
+dotnet run -c Release --project tests/SharpCompress.Performance -- --images --filter '*'
+```
+
+Use `'*None*'` for a quick stored-only run. The opt-in `--images` job runs
+one warmup and three measured iterations, with one invocation per iteration.
+Allow several minutes per PPMd case.
+
 ### Run all benchmarks
 ```bash
 dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release
