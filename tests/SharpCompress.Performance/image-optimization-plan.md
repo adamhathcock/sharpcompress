@@ -61,6 +61,16 @@ plus overlapping copies in the encoder. Test both random JPEGs and highly
 compressible inputs with short moves. Verify empty blocks, malformed data,
 multi-block streams and external decoder interoperability.
 
+### Step 3 results
+
+The JPEG repeat took 4.58 s for Archive reads, 4.53 s for Reader reads and
+7.46 s for writes (initial baseline: 8.22, 8.04 and 9.53 s). The encoder
+keeps a scalar path for alphabets of eight symbols or fewer. On seeded
+1.1 MB inputs with 2, 4 and 256 symbols, five-run median encode times went
+from 146/82/90 ms to 151/81/74 ms and decode times from 27/30/64 ms to
+30/30/39 ms. The small-alphabet cases show little benefit and some slowdown.
+All three outputs matched their previous bytes and passed `bzip2 -t`.
+
 ## 4. Investigate PPMd memory and CPU separately
 
 Evaluate exclusive, size-matched dictionary reuse during sequential I1

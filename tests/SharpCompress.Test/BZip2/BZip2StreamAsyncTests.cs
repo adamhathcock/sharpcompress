@@ -17,6 +17,41 @@ namespace SharpCompress.Test.BZip2;
 public class BZip2StreamAsyncTests
 {
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(256)]
+    public async Task BZip2_MoveToFront_RoundTrips_Active_Alphabet(int alphabetSize)
+    {
+        var payload = new byte[120_000];
+        new Random(19).NextBytes(payload);
+        for (var i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(payload[i] % alphabetSize);
+        }
+
+        using var compressed = new MemoryStream();
+        using (var encoder = new CBZip2OutputStream(compressed, 1, leaveOpen: true))
+        {
+            encoder.Write(payload, 0, payload.Length);
+        }
+        var bytes = compressed.ToArray();
+        using var sync = CBZip2InputStream.Create(new MemoryStream(bytes), false, leaveOpen: false);
+        using var syncOutput = new MemoryStream();
+        sync.CopyTo(syncOutput);
+        Assert.Equal(payload, syncOutput.ToArray());
+
+        using var decoder = await CBZip2InputStream.CreateAsync(
+            new MemoryStream(bytes),
+            decompressConcatenated: false,
+            cancellationToken: CancellationToken.None
+        );
+        using var output = new MemoryStream();
+        await decoder.CopyToAsync(output, 81920, CancellationToken.None);
+        Assert.Equal(payload, output.ToArray());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task BZip2_Decodes_Concatenated_Members_With_Different_Block_Sizes(bool useAsync)

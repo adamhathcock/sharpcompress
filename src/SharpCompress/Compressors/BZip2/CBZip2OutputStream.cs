@@ -1882,16 +1882,14 @@ internal sealed partial class CBZip2OutputStream : Stream
         // Sorting is done. Reuse its quadrant buffer for at most one symbol per
         // block byte plus the end-of-block symbol. MainSort resets it for the next block.
         var mtfValues = quadrant;
-        var yy = new char[256];
-        int i,
-            j;
-        char tmp;
-        char tmp2;
+        int i;
         int zPend;
         int wr;
         int EOB;
 
         MakeMaps();
+        Span<char> alphabet = stackalloc char[256];
+        var yy = alphabet.Slice(0, nInUse);
         EOB = nInUse + 1;
 
         for (i = 0; i <= EOB; i++)
@@ -1908,28 +1906,32 @@ internal sealed partial class CBZip2OutputStream : Stream
 
         for (i = 0; i <= last; i++)
         {
-            char ll_i;
-
-            ll_i = unseqToSeq[block[zptr[i]]];
-
-            j = 0;
-            tmp = yy[j];
-            while (ll_i != tmp)
-            {
-                j++;
-                tmp2 = tmp;
-                tmp = yy[j];
-                yy[j] = tmp2;
-            }
-            ;
-            yy[0] = tmp;
-
-            if (j == 0)
+            var symbol = unseqToSeq[block[zptr[i]]];
+            if (yy[0] == symbol)
             {
                 zPend++;
             }
             else
             {
+                // Small alphabets fit in a few scalar moves. For larger ones
+                // use the runtime's vectorized search and overlapping copy.
+                var j = 1;
+                if (yy.Length <= 8)
+                {
+                    var previous = yy[0];
+                    while (yy[j] != symbol)
+                    {
+                        (yy[j], previous) = (previous, yy[j]);
+                        j++;
+                    }
+                    yy[j] = previous;
+                }
+                else
+                {
+                    j = yy.IndexOf(symbol);
+                    yy.Slice(0, j).CopyTo(yy.Slice(1));
+                }
+                yy[0] = symbol;
                 if (zPend > 0)
                 {
                     zPend--;
