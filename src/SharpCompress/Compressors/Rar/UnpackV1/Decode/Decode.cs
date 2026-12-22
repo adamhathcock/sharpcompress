@@ -41,6 +41,15 @@ internal class Decode
     /// </summary>
     internal int QuickBits { get; }
 
+    /// <summary>
+    /// Bit fields below this value decode through <see cref="QuickLen"/> and <see cref="QuickNum"/>:
+    /// <c>DecodeLen[QuickBits]</c>, or 0 to always search <see cref="DecodeLen"/>. 0 when one code
+    /// length covers most of the expected symbols: then the search takes the same branches nearly
+    /// every time, the CPU predicts them and decodes faster than through the lookup, whose result the
+    /// next symbol's bit position has to wait for. A field, not a property, as it is read per symbol.
+    /// </summary>
+    internal int QuickLimit;
+
     /// <summary>Bit length of the code that starts with each <see cref="QuickBits"/>-bit value</summary>
     internal byte[] QuickLen { get; }
 
