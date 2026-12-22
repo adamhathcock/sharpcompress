@@ -260,10 +260,10 @@ public partial class SourceStream : Stream, IStreamStack
         _prevSize = ends[low - 1];
     }
 
-    public override void SetLength(long value) => throw new NotImplementedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
 
     public override void Write(byte[] buffer, int offset, int count) =>
-        throw new NotImplementedException();
+        throw new NotSupportedException();
 
     public override void Close()
     {

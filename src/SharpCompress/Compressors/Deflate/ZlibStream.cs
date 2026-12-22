@@ -175,7 +175,7 @@ public partial class ZlibStream : Stream
     }
 
     /// <summary>
-    /// Reading this property always throws a <see cref="NotImplementedException"/>.
+    /// Reading this property always throws a <see cref="NotSupportedException"/>.
     /// </summary>
     public override long Length => throw new NotSupportedException();
 
@@ -185,7 +185,7 @@ public partial class ZlibStream : Stream
     ///
     /// <remarks>
     ///   Setting this property always throws a <see
-    ///   cref="NotImplementedException"/>. Reading will return the total bytes
+    ///   cref="NotSupportedException"/>. Reading will return the total bytes
     ///   written out, if used in writing, or the total bytes read in, if used in
     ///   reading.  The count may refer to compressed bytes or uncompressed bytes,
     ///   depending on how you've used the stream.
@@ -242,12 +242,12 @@ public partial class ZlibStream : Stream
     }
 
     /// <summary>
-    /// Calling this method always throws a <see cref="NotImplementedException"/>.
+    /// Calling this method always throws a <see cref="NotSupportedException"/>.
     /// </summary>
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     /// <summary>
-    /// Calling this method always throws a <see cref="NotImplementedException"/>.
+    /// Calling this method always throws a <see cref="NotSupportedException"/>.
     /// </summary>
     public override void SetLength(long value) => throw new NotSupportedException();
 
