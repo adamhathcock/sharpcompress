@@ -873,6 +873,12 @@ using (var archive = ZipArchive.CreateArchive())
 }
 ```
 
+### Non-disposing streams
+
+`SharpCompressStream.CreateNonDisposing(stream)` forwards `WriteByte` directly
+to the destination's `WriteByte` implementation and leaves the destination
+open when the wrapper is disposed.
+
 ### Buffered Forward-Only Streams
 
 `SharpCompressStream` can wrap streams with buffering for forward-only scenarios:

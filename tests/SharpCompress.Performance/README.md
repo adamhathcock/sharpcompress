@@ -61,9 +61,10 @@ Allow several minutes per PPMd case.
 
 #### Measure allocations and trace CPU
 
-See the [JPEG measurements](image-measurements.md) for the baseline,
-method-level profiles and follow-up work. For a quick comparison, use the
-same fixtures and benchmark methods directly:
+See the [JPEG measurements](image-measurements.md) for the baseline and
+method-level profiles, and the [optimization plan](image-optimization-plan.md)
+for follow-up work. For a quick comparison, use the same fixtures and
+benchmark methods directly:
 
 ```bash
 dotnet build -c Release tests/SharpCompress.Performance
