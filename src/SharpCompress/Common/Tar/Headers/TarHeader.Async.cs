@@ -216,9 +216,10 @@ internal sealed partial class TarHeader
         {
             while (true)
             {
-                await reader
-                    .ReadBytesAsync(buffer, 0, BLOCK_SIZE, cancellationToken)
-                    .ConfigureAwait(false);
+                if (!await ReadBlockAsync(reader, buffer, cancellationToken).ConfigureAwait(false))
+                {
+                    return false;
+                }
                 entryType = ReadEntryType(buffer);
 
                 // LongName and LongLink headers can follow each other and need
@@ -308,6 +309,34 @@ internal sealed partial class TarHeader
         if (entryType != EntryType.LongName && Name.Length == 0)
         {
             return false;
+        }
+
+        return true;
+    }
+
+    private static async ValueTask<bool> ReadBlockAsync(
+        AsyncBinaryReader reader,
+        byte[] buffer,
+        CancellationToken cancellationToken
+    )
+    {
+        var totalRead = 0;
+        while (totalRead < BLOCK_SIZE)
+        {
+            var read = await reader
+                .BaseStream.ReadAsync(buffer, totalRead, BLOCK_SIZE - totalRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                if (totalRead == 0)
+                {
+                    return false;
+                }
+
+                throw new IncompleteArchiveException("Buffer is invalid size");
+            }
+
+            totalRead += read;
         }
 
         return true;
