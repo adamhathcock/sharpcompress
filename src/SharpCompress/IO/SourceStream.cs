@@ -53,13 +53,10 @@ public partial class SourceStream : Stream, IStreamStack
 
             if (!IsVolumes && !buffer.IsEmpty && part.Position == length)
             {
-                // A zero-byte read at a part boundary can precede more data.
-                if (!SetStream(_stream + 1))
+                if (!TryAdvancePart(length))
                 {
                     break;
                 }
-                _prevSize += length;
-                Current.Seek(0, SeekOrigin.Begin);
             }
             else if (read == 0)
             {
@@ -69,6 +66,17 @@ public partial class SourceStream : Stream, IStreamStack
         return total;
     }
 #endif
+
+    private bool TryAdvancePart(long previousLength)
+    {
+        if (!SetStream(_stream + 1))
+        {
+            return false;
+        }
+        _prevSize += previousLength;
+        Current.Seek(0, SeekOrigin.Begin);
+        return true;
+    }
 
     public SourceStream(FileInfo file, Func<int, FileInfo?> getPart, ReaderOptions options)
         : this(null, null, file, getPart, options) { }
