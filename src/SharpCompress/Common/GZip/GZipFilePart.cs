@@ -24,6 +24,8 @@ internal sealed partial class GZipFilePart : FilePart
         : base(archiveEncoding)
     {
         _stream = SharpCompressStream.Create(stream);
+        // Used only when the header has no file name
+        _name = DeriveFileName(stream);
         _compressionProviders = compressionProviders;
     }
 
@@ -51,6 +53,25 @@ internal sealed partial class GZipFilePart : FilePart
         );
 
     internal override Stream GetRawStream() => _stream;
+
+    private static string DeriveFileName(Stream stream)
+    {
+        // Unwrap only the wrappers around the source, not streams of an outer archive
+        while (stream is SharpCompressStream or SourceStream)
+        {
+            stream = ((IStreamStack)stream).BaseStream();
+        }
+
+        if (stream is FileStream fileStream && !string.IsNullOrEmpty(fileStream.Name))
+        {
+            var fileName = Path.GetFileName(fileStream.Name);
+            return fileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
+                ? fileName.Substring(0, fileName.Length - 3)
+                : fileName;
+        }
+        // Default name for non-file streams
+        return "data";
+    }
 
     private void ReadTrailer()
     {
