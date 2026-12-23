@@ -54,13 +54,38 @@ public class GZipEntryNameTests : TestBase
     }
 
     [Theory]
+    [InlineData("Archive")]
+    [InlineData("AsyncArchive")]
+    [InlineData("Reader")]
+    [InlineData("AsyncReader")]
+    public async Task GZip_Empty_Name_Uses_Fallback(string api)
+    {
+        var path = CreateGZipFile("sample.txt.gz", string.Empty);
+        Assert.Equal("sample.txt", await ExtractAsync(api, path, null));
+
+        using var stream = new MemoryStream(CreateGZip(string.Empty));
+        Assert.Equal("data", await ExtractAsync(api, null, stream));
+
+        Assert.Equal("data", await ExtractAsync(api, CreateGZipFile(".gz", null), null));
+    }
+
+    [Theory]
     [InlineData("sample.txt.GZ", "sample.txt")]
-    [InlineData("sample.tgz", "sample.tgz")]
-    [InlineData("sample", "sample")]
-    public async Task GZip_Without_Name_Strips_Only_GZip_Extension(
-        string source,
-        string expected
-    ) => Assert.Equal(expected, await ExtractAsync("Archive", CreateGZipFile(source, null), null));
+    [InlineData("sample.tgz", "sample.tar")]
+    [InlineData("sample", "sample.out")]
+    [InlineData("sample.bin", "sample.bin.out")]
+    public void GZip_Without_Name_Extracts_Beside_Source(string source, string expected)
+    {
+        var path = CreateGZipFile(source, null);
+        var original = File.ReadAllBytes(path);
+        var directory = Path.GetDirectoryName(path).NotNull();
+        using (var archive = ArchiveFactory.OpenArchive(path))
+        {
+            archive.WriteToDirectory(directory);
+        }
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Equal(Content, File.ReadAllText(Path.Combine(directory, expected)));
+    }
 
     private string CreateGZipFile(string fileName, string? entryName)
     {

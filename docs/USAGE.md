@@ -46,6 +46,12 @@ Default behavior in factory APIs:
 
 If using Compression Stream classes directly and you don't want the wrapped stream to be closed.  Use the `NonDisposingStream` as a wrapper to prevent the stream being disposed.  The change in 0.21 simplified a lot even though the usage is a bit more convoluted.
 
+## GZip entry names
+
+For a standalone GZip entry with a missing or empty header filename, the Archive and Reader APIs derive `Entry.Key` from the source filename. `sample.txt.gz` becomes `sample.txt`, `sample.tgz` becomes `sample.tar`, and other filenames get an `.out` suffix so you can extract beside the source. If the stream has no filename or stripping `.gz` leaves no usable name, the key is `data`.
+
+When extracting several unnamed streams into one directory, set `ExtractionOptions.Overwrite = false` to avoid replacing an existing `data` file.
+
 ## Entry timestamps
 
 Read entry times as nullable local `DateTime` values. When writing a known

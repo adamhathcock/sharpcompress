@@ -24,8 +24,6 @@ internal sealed partial class GZipFilePart : FilePart
         : base(archiveEncoding)
     {
         _stream = SharpCompressStream.Create(stream);
-        // Used only when the header has no file name
-        _name = DeriveFileName(stream);
         _compressionProviders = compressionProviders;
     }
 
@@ -65,9 +63,18 @@ internal sealed partial class GZipFilePart : FilePart
         if (stream is FileStream fileStream && !string.IsNullOrEmpty(fileStream.Name))
         {
             var fileName = Path.GetFileName(fileStream.Name);
-            return fileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
-                ? fileName.Substring(0, fileName.Length - 3)
-                : fileName;
+            if (fileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+            {
+                var stem = fileName.Substring(0, fileName.Length - 3);
+                return stem is "" or "." or ".." ? "data" : stem;
+            }
+
+            // Extraction beside the source must not target the compressed file itself.
+            if (fileName.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.ChangeExtension(fileName, ".tar");
+            }
+            return fileName + ".out";
         }
         // Default name for non-file streams
         return "data";
