@@ -1,7 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,11 +21,9 @@ public partial class SourceStream
         }
 
         var total = count;
-        var r = -1;
-
-        while (count != 0 && r != 0)
+        while (count != 0)
         {
-            r = await Current
+            var r = await Current
                 .ReadAsync(
                     buffer,
                     offset,
@@ -41,19 +36,15 @@ public partial class SourceStream
 
             if (!IsVolumes && count != 0 && Current.Position == CurrentLength)
             {
-                var length = CurrentLength;
-
-                // Load next file if present
-                if (!SetStream(_stream + 1))
+                // A zero-byte read at a part boundary can precede more data.
+                if (!TryAdvancePart(CurrentLength))
                 {
                     break;
                 }
-
-                // Current stream switched
-                // Add length of previous stream
-                _prevSize += length;
-                Current.Seek(0, SeekOrigin.Begin);
-                r = -1; //BugFix: reset to allow loop if count is still not 0 - was breaking split zipx (lzma xz etc)
+            }
+            else if (r == 0)
+            {
+                break;
             }
         }
 
@@ -69,46 +60,31 @@ public partial class SourceStream
         CancellationToken cancellationToken = default
     )
     {
-        if (buffer.Length <= 0)
-        {
-            return 0;
-        }
-
         var total = buffer.Length;
-        var count = buffer.Length;
-        var offset = 0;
-        var r = -1;
-
-        while (count != 0 && r != 0)
+        while (!buffer.IsEmpty)
         {
-            r = await Current
+            var r = await Current
                 .ReadAsync(
-                    buffer.Slice(offset, (int)Math.Min(count, CurrentLength - Current.Position)),
+                    buffer.Slice(0, (int)Math.Min(buffer.Length, CurrentLength - Current.Position)),
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-            count -= r;
-            offset += r;
+            buffer = buffer.Slice(r);
 
-            if (!IsVolumes && count != 0 && Current.Position == CurrentLength)
+            if (!IsVolumes && !buffer.IsEmpty && Current.Position == CurrentLength)
             {
-                var length = CurrentLength;
-
-                // Load next file if present
-                if (!SetStream(_stream + 1))
+                if (!TryAdvancePart(CurrentLength))
                 {
                     break;
                 }
-
-                // Current stream switched
-                // Add length of previous stream
-                _prevSize += length;
-                Current.Seek(0, SeekOrigin.Begin);
-                r = -1;
+            }
+            else if (r == 0)
+            {
+                break;
             }
         }
 
-        return total - count;
+        return total - buffer.Length;
     }
 #endif
 }
