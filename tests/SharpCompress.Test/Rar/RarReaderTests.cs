@@ -518,4 +518,25 @@ public class RarReaderTests : ReaderTests
         }
         Assert.False(reader.MoveToNextEntry());
     }
+
+    [Theory]
+    [InlineData("Rar.encrypted_japanese_password.rar", "パスワード")]
+    [InlineData("Rar.encrypted_long_password.rar", "Abcdefghij0123456789KLMNOPQRS")]
+    public void Rar_Encrypted_Password_Hashed_Like_Unrar_Reader(string testArchive, string password)
+    {
+        using var stream = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, testArchive));
+        using var reader = ReaderFactory.OpenReader(
+            stream,
+            new ReaderOptions { Password = password }
+        );
+
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            reader.WriteEntryTo(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(reader.MoveToNextEntry());
+    }
 }

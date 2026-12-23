@@ -910,4 +910,29 @@ public class RarArchiveTests : ArchiveTests
         using var reader = new StreamReader(entry.OpenEntryStream());
         Assert.Equal("hello", reader.ReadToEnd());
     }
+
+    /// <summary>
+    /// RAR 3.x hashes the password as UTF-16LE, and unrar's SHA-1 writes part of
+    /// its message schedule back into the password buffer once the password and
+    /// salt exceed 64 bytes (29 or more characters). 7-Zip extracts both archives.
+    /// </summary>
+    [Theory]
+    [InlineData("Rar.encrypted_japanese_password.rar", "パスワード")]
+    [InlineData("Rar.encrypted_long_password.rar", "Abcdefghij0123456789KLMNOPQRS")]
+    public void Rar_Encrypted_Password_Hashed_Like_Unrar_Archive(
+        string testArchive,
+        string password
+    )
+    {
+        using var stream = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, testArchive));
+        using var archive = RarArchive.OpenArchive(
+            stream,
+            new ReaderOptions { Password = password }
+        );
+
+        var entry = Assert.Single(archive.Entries);
+        Assert.Equal("a.txt", entry.Key);
+        using var reader = new StreamReader(entry.OpenEntryStream());
+        Assert.Equal("hello", reader.ReadToEnd());
+    }
 }

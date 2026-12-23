@@ -917,4 +917,26 @@ public class RarArchiveAsyncTests : ArchiveTests
         await entry.WriteToAsync(output);
         Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
     }
+
+    [Theory]
+    [InlineData("Rar.encrypted_japanese_password.rar", "パスワード")]
+    [InlineData("Rar.encrypted_long_password.rar", "Abcdefghij0123456789KLMNOPQRS")]
+    public async ValueTask Rar_Encrypted_Password_Hashed_Like_Unrar_Archive_Async(
+        string testArchive,
+        string password
+    )
+    {
+        using var stream = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, testArchive));
+        await using var archive = await RarArchive.OpenAsyncArchive(
+            new AsyncOnlyStream(stream),
+            new ReaderOptions { Password = password }
+        );
+
+        var entries = await archive.EntriesAsync.ToListAsync();
+        var entry = Assert.Single(entries);
+        Assert.Equal("a.txt", entry.Key);
+        using var output = new MemoryStream();
+        await entry.WriteToAsync(output);
+        Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+    }
 }

@@ -511,4 +511,28 @@ public class RarReaderAsyncTests : ReaderTests
         }
         Assert.False(await reader.MoveToNextEntryAsync());
     }
+
+    [Theory]
+    [InlineData("Rar.encrypted_japanese_password.rar", "パスワード")]
+    [InlineData("Rar.encrypted_long_password.rar", "Abcdefghij0123456789KLMNOPQRS")]
+    public async ValueTask Rar_Encrypted_Password_Hashed_Like_Unrar_Reader_Async(
+        string testArchive,
+        string password
+    )
+    {
+        using var stream = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, testArchive));
+        await using var reader = await ReaderFactory.OpenAsyncReader(
+            new AsyncOnlyStream(stream),
+            new ReaderOptions { Password = password }
+        );
+
+        Assert.True(await reader.MoveToNextEntryAsync());
+        Assert.Equal("a.txt", reader.Entry.Key);
+        using (var output = new MemoryStream())
+        {
+            await reader.WriteEntryToAsync(output);
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.False(await reader.MoveToNextEntryAsync());
+    }
 }
