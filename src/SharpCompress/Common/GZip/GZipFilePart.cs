@@ -52,6 +52,34 @@ internal sealed partial class GZipFilePart : FilePart
 
     internal override Stream GetRawStream() => _stream;
 
+    private static string DeriveFileName(Stream stream)
+    {
+        // Unwrap only the wrappers around the source, not streams of an outer archive
+        while (stream is SharpCompressStream or SourceStream)
+        {
+            stream = ((IStreamStack)stream).BaseStream();
+        }
+
+        if (stream is FileStream fileStream && !string.IsNullOrEmpty(fileStream.Name))
+        {
+            var fileName = Path.GetFileName(fileStream.Name);
+            if (fileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+            {
+                var stem = fileName.Substring(0, fileName.Length - 3);
+                return stem is "" or "." or ".." ? "data" : stem;
+            }
+
+            // Extraction beside the source must not target the compressed file itself.
+            if (fileName.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.ChangeExtension(fileName, ".tar");
+            }
+            return fileName + ".out";
+        }
+        // Default name for non-file streams
+        return "data";
+    }
+
     private void ReadTrailer()
     {
         // Keep this sync implementation for its stack allocation on the parser hot path.

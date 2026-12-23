@@ -23,6 +23,10 @@ internal sealed partial class GZipFilePart
         var part = new GZipFilePart(stream, archiveEncoding, compressionProviders);
 
         await part.ReadAndValidateGzipHeaderAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(part._name))
+        {
+            part._name = DeriveFileName(stream);
+        }
         if (stream.CanSeek)
         {
             var position = stream.Position;
