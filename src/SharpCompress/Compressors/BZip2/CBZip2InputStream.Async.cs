@@ -70,7 +70,11 @@ internal partial class CBZip2InputStream
             .ReadAsync(singleByte, 0, 1, cancellationToken)
             .ConfigureAwait(false);
         var magic2 = read2 == 0 ? -1 : singleByte[0];
-        if (magic0 == -1 && !isFirstStream)
+        // The input ended, or data follows that is not another stream. bzip2 ignores such data too.
+        if (
+            !isFirstStream
+            && (magic0 != 'B' || magic1 is not ('Z' or -1) || magic2 is not ('h' or -1))
+        )
         {
             return false;
         }
