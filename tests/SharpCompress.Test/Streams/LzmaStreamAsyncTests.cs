@@ -111,6 +111,24 @@ public class LzmaStreamAsyncTests : TestBase
 
 #if !LEGACY_DOTNET
     [Fact]
+    public void LzmaStream_Span_Reads_Preserve_Slices_And_Position()
+    {
+        using var decoder = CreateRawLzmaStream();
+        Span<byte> buffer = stackalloc byte[19];
+        buffer.Fill(0xcc);
+        using var output = new MemoryStream();
+        int read;
+        while ((read = decoder.Read(buffer.Slice(1, 17))) > 0)
+        {
+            output.Write(buffer.Slice(1, read));
+            Assert.Equal(output.Length, decoder.Position);
+            Assert.Equal(0xcc, buffer[0]);
+            Assert.Equal(0xcc, buffer[18]);
+        }
+        Assert.Equal(LzmaResultData, output.ToArray());
+    }
+
+    [Fact]
     public async Task LzmaStream_AsynchronousMemoryReadThenSynchronousRead_Throws()
     {
         using var stream = CreateRawLzmaStream();

@@ -303,41 +303,20 @@ internal partial class OutWindow : IDisposable
 
     public bool HasPending => _pendingLen > 0;
 
-    public int Read(byte[] buffer, int offset, int count)
+    public int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public int Read(Memory<byte> buffer, int offset, int count) =>
+        Read(buffer.Span.Slice(offset, count));
+
+    public int Read(Span<byte> buffer)
     {
         if (_streamPos >= _pos)
         {
             return 0;
         }
 
-        var size = _pos - _streamPos;
-        if (size > count)
-        {
-            size = count;
-        }
-        Buffer.BlockCopy(_buffer, _streamPos, buffer, offset, size);
-        _streamPos += size;
-        if (_streamPos >= _windowSize)
-        {
-            _pos = 0;
-            _streamPos = 0;
-        }
-        return size;
-    }
-
-    public int Read(Memory<byte> buffer, int offset, int count)
-    {
-        if (_streamPos >= _pos)
-        {
-            return 0;
-        }
-
-        var size = _pos - _streamPos;
-        if (size > count)
-        {
-            size = count;
-        }
-        _buffer.AsMemory(_streamPos, size).CopyTo(buffer.Slice(offset, size));
+        var size = Math.Min(_pos - _streamPos, buffer.Length);
+        _buffer.AsSpan(_streamPos, size).CopyTo(buffer);
         _streamPos += size;
         if (_streamPos >= _windowSize)
         {
