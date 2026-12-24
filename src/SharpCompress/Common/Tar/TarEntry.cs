@@ -50,6 +50,16 @@ public partial class TarEntry : Entry
 
     internal TarEntryMetadata? Metadata => _filePart?.Header.Metadata;
 
+    // Go by the entry type: a global PAX linkpath sets LinkTarget on every entry.
+    // PAX hard links can carry data, but readers of GNU and USTAR headers expect none,
+    // so those entries are saved as files.
+    internal TarHeader? LinkHeader =>
+        _filePart?.Header is { EntryType: EntryType.SymLink or EntryType.HardLink, Size: 0 } header
+            ? header
+            : null;
+
+    internal bool IsHardLink => LinkHeader?.EntryType == EntryType.HardLink;
+
     public long? UserId => Metadata?.UserId;
 
     public long? GroupId => Metadata?.GroupId;

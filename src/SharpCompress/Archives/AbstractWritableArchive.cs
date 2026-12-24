@@ -202,6 +202,11 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         return true;
     }
 
+    private protected IReadOnlyList<TEntry> RemovedEntries => removedEntries;
+
+    // The original entries read so far, including removed ones.
+    private protected IReadOnlyList<TEntry> LoadedOriginalEntries => originalEntries;
+
     void IWritableArchive.RemoveEntry(IArchiveEntry entry) => RemoveEntry((TEntry)entry);
 
     public TEntry AddEntry(string key, Stream source, long size = 0, DateTime? modified = null) =>

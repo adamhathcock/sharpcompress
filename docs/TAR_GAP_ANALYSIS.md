@@ -160,7 +160,7 @@ Recommended action:
 
 The writer does not round-trip rich tar metadata beyond the basic fields needed for file and directory entries.
 
-`TarArchive.SaveTo` and `SaveToAsync` preserve file/directory permissions and numeric owner/group IDs.
+`TarArchive.SaveTo` and `SaveToAsync` preserve file/directory permissions, numeric owner/group IDs, and symbolic and hard links.
 New entries and public `TarWriter` calls retain the defaults of mode `0777` and owner/group `0/0`.
 Owner/group names, extended attributes, and other unmodeled metadata are still not preserved.
 

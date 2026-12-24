@@ -101,7 +101,7 @@ public partial class TarWriter
         DateTime? modificationTime,
         long? size,
         CancellationToken cancellationToken = default
-    ) => WriteAsync(filename, source, modificationTime, size, null, cancellationToken);
+    ) => WriteAsync(filename, source, modificationTime, size, null, null, cancellationToken);
 
     internal async ValueTask WriteAsync(
         string filename,
@@ -109,6 +109,7 @@ public partial class TarWriter
         DateTime? modificationTime,
         long? size,
         TarEntryMetadata? metadata,
+        TarHeader? link = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -125,6 +126,7 @@ public partial class TarWriter
         header.Name = NormalizeFilename(filename);
         header.Size = realSize;
         header.Metadata = metadata;
+        SetLink(header, link);
         await header
             .WriteAsync(OutputStream.NotNull(), HeaderBuffer, cancellationToken)
             .ConfigureAwait(false);

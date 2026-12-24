@@ -120,6 +120,7 @@ internal sealed partial class TarHeader
         WriteSize(buffer);
         WriteModificationTime(buffer);
         buffer[156] = (byte)EntryType;
+        WriteUstarLinkName(buffer);
 
         WriteStringBytes(Encoding.ASCII.GetBytes("ustar"), buffer, 257, 6);
         buffer[263] = 0x30;
@@ -141,11 +142,13 @@ internal sealed partial class TarHeader
         WriteMetadata(buffer);
 
         var name = Name.NotNull("Name is null");
-        var longNamePayload = GetGnuLongNamePayload(name);
+        // A long link target gets its own record first; the next pass writes the name.
+        var isLongLink = LinkName is not null && GetGnuLongNamePayload(LinkName) is not null;
+        var longNamePayload = GetGnuLongNamePayload(isLongLink ? LinkName! : name);
         if (longNamePayload is not null)
         {
             WriteStringBytes("././@LongLink", buffer, 0, 100);
-            buffer[156] = (byte)EntryType.LongName;
+            buffer[156] = (byte)(isLongLink ? EntryType.LongLink : EntryType.LongName);
             WriteOctalBytes(longNamePayload.Length, buffer, 124, 12);
         }
         else
@@ -154,6 +157,7 @@ internal sealed partial class TarHeader
             WriteSize(buffer);
             WriteModificationTime(buffer);
             buffer[156] = (byte)EntryType;
+            WriteStringBytes(ArchiveEncoding.Encode(LinkName ?? string.Empty), buffer, 157, 100);
         }
 
         var crc = RecalculateChecksum(buffer);
@@ -165,11 +169,14 @@ internal sealed partial class TarHeader
         {
             await WriteLongNamePayloadAsync(output, longNamePayload, cancellationToken)
                 .ConfigureAwait(false);
-            Name = ArchiveEncoding.Decode(
-                ArchiveEncoding.Encode(name),
-                0,
-                100 - ArchiveEncoding.GetEncoding().GetMaxByteCount(1)
-            );
+            if (isLongLink)
+            {
+                LinkName = TruncateToFit(LinkName!);
+            }
+            else
+            {
+                Name = TruncateToFit(name);
+            }
             await WriteGnuTarLongLinkAsync(output, buffer, cancellationToken).ConfigureAwait(false);
         }
     }
