@@ -10,6 +10,29 @@ namespace SharpCompress.Test.Streams;
 
 public class Lzma2EncoderBufferTests
 {
+#if !LEGACY_DOTNET
+    [Fact]
+    public void Span_Writes_Across_Chunk_Boundary_Match_Array_Writes()
+    {
+        var data = new byte[(2 << 20) + 19];
+        data[1] = 42;
+        data[data.Length - 2] = 99;
+        using var expected = new MemoryStream();
+        using (var encoder = new Lzma2EncoderStream(expected, 65536, 32))
+        {
+            encoder.Write(data, 1, data.Length - 2);
+        }
+        using var actual = new MemoryStream();
+        using (var encoder = new Lzma2EncoderStream(actual, 65536, 32))
+        {
+            encoder.Write(data.AsSpan(1, 16));
+            encoder.Write(ReadOnlySpan<byte>.Empty);
+            encoder.Write(data.AsSpan(17, data.Length - 18));
+        }
+        Assert.Equal(expected.ToArray(), actual.ToArray());
+    }
+#endif
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

@@ -93,13 +93,25 @@ internal sealed class Lzma2EncoderStream : Stream
     public override void Write(byte[] buffer, int offset, int count)
     {
         ThrowIfDisposed();
-        while (count > 0)
+        WriteCore(buffer.AsSpan(offset, count));
+    }
+
+#if !LEGACY_DOTNET
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+        ThrowIfDisposed();
+        WriteCore(buffer);
+    }
+#endif
+
+    private void WriteCore(ReadOnlySpan<byte> buffer)
+    {
+        while (!buffer.IsEmpty)
         {
-            var toCopy = Math.Min(count, MAX_UNCOMPRESSED_CHUNK_SIZE - _bufferPosition);
-            Buffer.BlockCopy(buffer, offset, _buffer, _bufferPosition, toCopy);
+            var toCopy = Math.Min(buffer.Length, MAX_UNCOMPRESSED_CHUNK_SIZE - _bufferPosition);
+            buffer.Slice(0, toCopy).CopyTo(_buffer.AsSpan(_bufferPosition));
             _bufferPosition += toCopy;
-            offset += toCopy;
-            count -= toCopy;
+            buffer = buffer.Slice(toCopy);
 
             if (_bufferPosition == MAX_UNCOMPRESSED_CHUNK_SIZE)
             {
