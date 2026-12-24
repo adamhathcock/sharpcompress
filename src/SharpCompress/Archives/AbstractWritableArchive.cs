@@ -356,6 +356,8 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
                 "Streams must be readable and seekable to use the Writing Archive API"
             );
         }
+        // The size is optional, and tar stores exactly that many bytes.
+        size = size == 0 ? source.Length : size;
         return CreateEntryInternal(key, source, size, modified, closeStream);
     }
 
