@@ -72,9 +72,9 @@
       },
       "Zomp.SyncMethodGenerator": {
         "type": "Direct",
-        "requested": "[2.0.75, )",
-        "resolved": "2.0.75",
-        "contentHash": "0kyHlDVbLcP8ROqcdaQXBVK+v+ECcKl9UefDPEWkELonqQwuJFLAVRsLkvEbndZYfPVT71+StD531QQ79/JOTA=="
+        "requested": "[2.0.81, )",
+        "resolved": "2.0.81",
+        "contentHash": "PteBYAMfPmgW9C3u4vumUUnAp0n9lLOoigAHt2hu0OmNrk/iWoEm1kzB2zUrb2xHOPN0/XiYq1mnY1XfJwx9bQ=="
       },
       "Microsoft.Build.Tasks.Git": {
         "type": "Transitive",
@@ -211,9 +211,9 @@
       },
       "Zomp.SyncMethodGenerator": {
         "type": "Direct",
-        "requested": "[2.0.75, )",
-        "resolved": "2.0.75",
-        "contentHash": "0kyHlDVbLcP8ROqcdaQXBVK+v+ECcKl9UefDPEWkELonqQwuJFLAVRsLkvEbndZYfPVT71+StD531QQ79/JOTA=="
+        "requested": "[2.0.81, )",
+        "resolved": "2.0.81",
+        "contentHash": "PteBYAMfPmgW9C3u4vumUUnAp0n9lLOoigAHt2hu0OmNrk/iWoEm1kzB2zUrb2xHOPN0/XiYq1mnY1XfJwx9bQ=="
       },
       "Microsoft.Build.Tasks.Git": {
         "type": "Transitive",
@@ -332,9 +332,9 @@
       },
       "Zomp.SyncMethodGenerator": {
         "type": "Direct",
-        "requested": "[2.0.75, )",
-        "resolved": "2.0.75",
-        "contentHash": "0kyHlDVbLcP8ROqcdaQXBVK+v+ECcKl9UefDPEWkELonqQwuJFLAVRsLkvEbndZYfPVT71+StD531QQ79/JOTA=="
+        "requested": "[2.0.81, )",
+        "resolved": "2.0.81",
+        "contentHash": "PteBYAMfPmgW9C3u4vumUUnAp0n9lLOoigAHt2hu0OmNrk/iWoEm1kzB2zUrb2xHOPN0/XiYq1mnY1XfJwx9bQ=="
       },
       "Microsoft.Build.Tasks.Git": {
         "type": "Transitive",
@@ -398,9 +398,9 @@
       },
       "Zomp.SyncMethodGenerator": {
         "type": "Direct",
-        "requested": "[2.0.75, )",
-        "resolved": "2.0.75",
-        "contentHash": "0kyHlDVbLcP8ROqcdaQXBVK+v+ECcKl9UefDPEWkELonqQwuJFLAVRsLkvEbndZYfPVT71+StD531QQ79/JOTA=="
+        "requested": "[2.0.81, )",
+        "resolved": "2.0.81",
+        "contentHash": "PteBYAMfPmgW9C3u4vumUUnAp0n9lLOoigAHt2hu0OmNrk/iWoEm1kzB2zUrb2xHOPN0/XiYq1mnY1XfJwx9bQ=="
       },
       "Microsoft.Build.Tasks.Git": {
         "type": "Transitive",
@@ -459,9 +459,9 @@
       },
       "Zomp.SyncMethodGenerator": {
         "type": "Direct",
-        "requested": "[2.0.75, )",
-        "resolved": "2.0.75",
-        "contentHash": "0kyHlDVbLcP8ROqcdaQXBVK+v+ECcKl9UefDPEWkELonqQwuJFLAVRsLkvEbndZYfPVT71+StD531QQ79/JOTA=="
+        "requested": "[2.0.81, )",
+        "resolved": "2.0.81",
+        "contentHash": "PteBYAMfPmgW9C3u4vumUUnAp0n9lLOoigAHt2hu0OmNrk/iWoEm1kzB2zUrb2xHOPN0/XiYq1mnY1XfJwx9bQ=="
       },
       "Microsoft.Build.Tasks.Git": {
         "type": "Transitive",

@@ -22,9 +22,9 @@
       },
       "JetBrains.Profiler.SelfApi": {
         "type": "Direct",
-        "requested": "[2.5.19, )",
-        "resolved": "2.5.19",
-        "contentHash": "5iLUwxNrJaSqIRLwFAKkLt9EUwhPVhtCjmo70s5VjU4j+c7ml0r0yeLQra7hOX1FIshjOD0dxCv5yOH5b0kCnw==",
+        "requested": "[2.5.20, )",
+        "resolved": "2.5.20",
+        "contentHash": "eqMN0NwmhfxV4g1gVup3jynqSe0lXnd40ulso6WFoUwnICdP5cPerq0WymSZiE5Fx90ZLB0hnU3dp4Yp3teH9w==",
         "dependencies": {
           "JetBrains.HabitatDetector": "1.5.1",
           "JetBrains.Profiler.Api": "1.4.14"
