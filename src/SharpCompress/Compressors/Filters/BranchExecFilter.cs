@@ -5,6 +5,7 @@
  */
 
 using System;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using SharpCompress.Common;
 
@@ -60,8 +61,9 @@ public sealed class BranchExecFilter
         {
             if ((buf[i] & 0xFE) != 0xE8)
             {
-                // Avoid repeatedly starting a vector search for closely spaced opcodes.
-                if (i - prev_pos <= 4)
+                // Stay scalar for a few bytes after the four-byte operand. Executable
+                // code can have very short gaps between successive calls and jumps.
+                if (i - prev_pos <= 12)
                 {
                     continue;
                 }
@@ -98,11 +100,8 @@ public sealed class BranchExecFilter
 
             if (X86TestByte(buf[i + 4]))
             {
-                src =
-                    ((uint)buf[i + 4] << 24)
-                    | ((uint)buf[i + 3] << 16)
-                    | ((uint)buf[i + 2] << 8)
-                    | buf[i + 1];
+                var operand = buf.Slice(i + 1, 4);
+                src = BinaryPrimitives.ReadUInt32LittleEndian(operand);
 
                 while (true)
                 {
@@ -125,10 +124,7 @@ public sealed class BranchExecFilter
 
                 dest &= 0x01FFFFFF;
                 dest |= 0 - (dest & 0x01000000);
-                buf[i + 1] = (byte)dest;
-                buf[i + 2] = (byte)(dest >> 8);
-                buf[i + 3] = (byte)(dest >> 16);
-                buf[i + 4] = (byte)(dest >> 24);
+                BinaryPrimitives.WriteUInt32LittleEndian(operand, dest);
                 i += 4;
             }
             else
