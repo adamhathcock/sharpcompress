@@ -42,22 +42,46 @@ encoded output. No compression speedup is implied. Compressed LZMA and
 large BCJ2 reads showed little change. No new pool or retained buffer was
 introduced. Cold starts, x64 and Windows runtime performance remain unmeasured.
 
-### Other `IndexOfAny` candidates
+### `IndexOfAny` follow-up: RAR and BCJ2
 
-- RAR5 `UnpackV2017/Unpack.unpack50_cpp.cs` and `Rar/VM/RarVM.cs` scan
-  contiguous buffers for `E8` or `E9`. Benchmark `IndexOf` for E8-only
-  and `IndexOfAny` for E8/E9. Preserve the last four bytes, skip operands
-  and keep the file-relative offset in sync with the scan position.
-- BCJ2 could search for `E8`, `E9` and `0F` in buffered main-stream input.
-  The active `Bcj2DecoderStream` reads one byte at a time. A change would
-  need to preserve the previous byte across reads for conditional jumps,
-  side-stream consumption and source position.
-- RISC-V candidates are `EF`, `17` and `97`, but only at halfword boundaries.
-  Measure the cost of rejecting odd offsets before replacing the current
-  two-byte stride. Neither this nor the RAR and BCJ2 searches was timed here.
-- Directory splitting already uses `IndexOfAny`. Signature scanning has a
-  single leading byte, and PAX looks for a space then an equals sign in
-  separate fields. Those searches already match their parsing rules.
+Compared `b423d754` with the RAR (`26f8195`) and BCJ2 (`d9d2c42`) changes
+on the same macOS ARM64 host, .NET 10 Release with default tiering. A
+temporary probe ran baseline, candidate, candidate, baseline in fresh
+processes. Each case warmed for 600 ms and measured seven batches. Values
+are the two process medians in µs. Output SHA-256 matched across builds.
+
+| Filter and input | Baseline µs | Candidate µs |
+| --- | ---: | ---: |
+| RAR5 E8, `test.exe` | 35.64 / 35.33 | 5.03 / 5.02 |
+| RAR5 E8/E9, `test.exe` | 35.37 / 35.01 | 6.37 / 6.36 |
+| RAR VM E8/E9, `test.exe` | 34.82 / 34.81 | 6.41 / 6.43 |
+| RAR5 E8/E9, E8 every eight bytes | 34.29 / 34.31 | 20.61 / 20.63 |
+| RAR VM E8/E9, E8 every eight bytes | 31.81 / 31.99 | 20.68 / 20.64 |
+| BCJ2 random, 4 KiB reads | 191.11 / 199.22 | 15.63 / 15.45 |
+| BCJ2 E8 every five bytes, 4 KiB reads | 211.96 / 224.83 | 128.52 / 128.99 |
+| BCJ2 random, single-byte array reads | 244.50 / 229.35 | 217.17 / 217.24 |
+
+The RAR probe copied each input and invoked the existing filter entry points
+with file offset `0x1234567`. E8 uses `IndexOf`; E8/E9 uses `IndexOfAny`.
+Searching immediately after every operand slowed the eight-byte pattern.
+Checking the first eight positions directly removed that regression. The
+VM retains the full offset; RAR5 wraps it at 16 MiB.
+
+Synthetic inputs were 64 KiB, using `Random(42)` or E8 in zero-filled data.
+BCJ2 included stream construction and disposal with zero control bytes
+(no converted addresses). The speedup includes replacing the byte iterator.
+On modern targets, a 512-byte stack buffer takes at most one main byte per
+five requested output bytes. This bounds expansion without retained scratch.
+Tests exercise converted addresses, split `0F` prefixes, truncation and
+stream positions. These warm filter measurements do not predict whole-archive
+throughput, cold starts or performance on other architectures.
+
+**RISC-V experiment rejected.** Searching for `EF`, `17` and `97` and
+rounding odd matches to the next halfword reduced random-input time by 44%.
+It increased time by 90% for `EF` every four bytes, 138% every eight bytes
+and 103% at odd offsets. Kept the aligned two-byte stride. Directory splitting
+already uses `IndexOfAny`; signature scanning and PAX field parsing each
+search for a single value at a time.
 
 ## Async filter, 7Zip LZMA and BZip2 comparisons
 
