@@ -207,6 +207,7 @@ internal sealed partial class TarHeader
         WriteSize(buffer);
         WriteModificationTime(buffer);
         buffer[156] = (byte)EntryType;
+        WriteUstarLinkName(buffer);
 
         // write ustar magic field
         WriteStringBytes(Encoding.ASCII.GetBytes("ustar"), buffer, 257, 6);
@@ -226,12 +227,14 @@ internal sealed partial class TarHeader
         WriteMetadata(buffer);
 
         var name = Name.NotNull("Name is null");
-        var longNamePayload = GetGnuLongNamePayload(name);
+        // A long link target gets its own record first; the next pass writes the name.
+        var isLongLink = LinkName is not null && GetGnuLongNamePayload(LinkName) is not null;
+        var longNamePayload = GetGnuLongNamePayload(isLongLink ? LinkName! : name);
         if (longNamePayload is not null)
         {
             // Set mock filename and filetype to indicate the next block is the actual name of the file
             WriteStringBytes("././@LongLink", buffer, 0, 100);
-            buffer[156] = (byte)EntryType.LongName;
+            buffer[156] = (byte)(isLongLink ? EntryType.LongLink : EntryType.LongName);
             WriteOctalBytes(longNamePayload.Length, buffer, 124, 12);
         }
         else
@@ -240,6 +243,7 @@ internal sealed partial class TarHeader
             WriteSize(buffer);
             WriteModificationTime(buffer);
             buffer[156] = (byte)EntryType;
+            WriteStringBytes(ArchiveEncoding.Encode(LinkName ?? string.Empty), buffer, 157, 100);
         }
 
         var crc = RecalculateChecksum(buffer);
@@ -250,15 +254,38 @@ internal sealed partial class TarHeader
         if (longNamePayload is not null)
         {
             WriteLongNamePayload(output, longNamePayload);
-            // Leave room for a replacement character if truncation splits a multibyte
-            // sequence, so the fallback fits without another long-name record.
-            Name = ArchiveEncoding.Decode(
-                ArchiveEncoding.Encode(name),
-                0,
-                100 - ArchiveEncoding.GetEncoding().GetMaxByteCount(1)
-            );
+            if (isLongLink)
+            {
+                LinkName = TruncateToFit(LinkName!);
+            }
+            else
+            {
+                Name = TruncateToFit(name);
+            }
             WriteGnuTarLongLink(output, buffer);
         }
+    }
+
+    // Leave room for a replacement character if truncation splits a multibyte
+    // sequence, so the fallback fits without another long-name record.
+    private string TruncateToFit(string name) =>
+        ArchiveEncoding.Decode(
+            ArchiveEncoding.Encode(name),
+            0,
+            100 - ArchiveEncoding.GetEncoding().GetMaxByteCount(1)
+        );
+
+    private void WriteUstarLinkName(byte[] buffer)
+    {
+        var linkName = ArchiveEncoding.Encode(LinkName ?? string.Empty);
+        if (linkName.Length > 100)
+        {
+            throw new InvalidFormatException(
+                $"Tar header USTAR format can not fit link target \"{LinkName}\" of length {linkName.Length}! Try using GNU Tar format instead!"
+            );
+        }
+
+        WriteStringBytes(linkName, buffer, 157, 100);
     }
 
     // The declared payload includes the encoded NUL, which can use more than one byte.

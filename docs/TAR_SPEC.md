@@ -374,7 +374,7 @@ Writer metadata is narrower. The writer sets:
 - `LastModifiedTime`
 - `Name`
 - `Size`
-- entry type for file or directory
+- entry type for file or directory, and for the links that `TarArchive.SaveTo` keeps
 
 `TarArchive.SaveTo` and `SaveToAsync` preserve existing file and directory permission bits
 (including `0000`, sticky, setuid, and setgid) and numeric owner/group IDs. Ownership is
@@ -397,6 +397,10 @@ also supports signed 63-bit base-256 owner/group IDs.
 For backward compatibility, a specified public `TarEntry.Mode` value includes an
 additional `01000` marker on directories; an unspecified mode remains `null`.
 Saving uses the original header mode, not that marker.
+Symbolic and hard links are saved as links, except those that carry data, which are saved as
+files. A hard link whose target was removed or replaced is saved with the content the target
+had. Link targets must fit in 100 bytes in USTAR output; saving a longer one throws
+`InvalidFormatException`.
 Other metadata, such as owner/group names and extended attributes, is not preserved.
 
 ## Async Behavior

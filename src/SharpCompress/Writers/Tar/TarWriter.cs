@@ -123,7 +123,8 @@ public partial class TarWriter : AbstractWriter
         Stream source,
         DateTime? modificationTime,
         long? size,
-        TarEntryMetadata? metadata
+        TarEntryMetadata? metadata,
+        TarHeader? link = null
     )
     {
         if (!source.CanSeek && size is null)
@@ -139,6 +140,7 @@ public partial class TarWriter : AbstractWriter
         header.Name = NormalizeFilename(filename);
         header.Size = realSize;
         header.Metadata = metadata;
+        SetLink(header, link);
         header.Write(OutputStream.NotNull(), HeaderBuffer);
         var progressStream = WrapWithProgress(source, filename);
         var written = progressStream.TransferTo(
@@ -148,6 +150,21 @@ public partial class TarWriter : AbstractWriter
         );
         ThrowIfShort(filename, written, realSize);
         PadTo512(written);
+    }
+
+    private void SetLink(TarHeader header, TarHeader? link)
+    {
+        if (link is null)
+        {
+            return;
+        }
+
+        header.EntryType = link.EntryType;
+        // A hard link target is the name of another entry, so it has to change with that name.
+        header.LinkName =
+            link.EntryType == EntryType.HardLink
+                ? NormalizeFilename(link.LinkName.NotNull("LinkName is null"))
+                : link.LinkName;
     }
 
     // The header already promises realSize bytes. Padding a shorter entry

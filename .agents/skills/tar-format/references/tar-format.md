@@ -231,8 +231,8 @@ The payload contains the long name or link target, padded to a 512-byte boundary
 
 Writer behavior in `GNU_TAR_LONG_LINK` mode:
 
-1. Write a synthetic `././@LongLink` header with `typeflag = 'L'` when the name exceeds 100 bytes.
-2. Write the long-name payload and 512-byte padding.
+1. Write a synthetic `././@LongLink` header with `typeflag = 'K'` when a link target exceeds 100 bytes, and one with `typeflag = 'L'` when the name does.
+2. After each, write the long payload and 512-byte padding.
 3. Write the actual file or directory header.
 
 ### Sparse Files
