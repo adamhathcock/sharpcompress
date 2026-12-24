@@ -79,6 +79,48 @@ here. Use the [benchmark commands](README.md#running-benchmarks) and
   all library builds and Windows net48 tests. Check formatting, whitespace,
   API compatibility and ownership. Record unresolved issues before beta 5.
 
+## Finding hidden costs
+
+Following [Giorgi Dalakishvili's investigation](https://www.giorgi.dev/dotnet/finding-hidden-performance-problems-in-dotnet/),
+start with controls that should do comparable work. The first three cases
+are BCJ memory reads, 7Zip LZMA async extraction and BZip2 async decoding.
+Use those cases to validate the following tooling.
+
+### 4. Automate paired benchmark comparisons
+
+- [ ] Extend the existing `XzBcjBenchmarks`, `CrossFormatBenchmarks` and
+  file-backed cases with matched inputs, offsets, read sizes and destinations.
+  Compare array/span/memory, sync/inline async/suspended async, direct
+  codec/archive/reader, seekable/forward-only and single/many-entry cases.
+  Verify output, order and boundaries outside timing. Count underlying reads,
+  bytes consumed and actual suspensions in a separate diagnostic pass.
+- [ ] Join BenchmarkDotNet JSON rows by workload and all parameters except
+  the dimension under test. Report absolute values and ratios for time and
+  allocations, ns/output byte, allocated bytes per entry and per decoded MiB,
+  reads per MiB and input consumed for a prefix. Flag missing pairs and
+  zero denominators explicitly. Keep runtime, architecture, tiering, fixture
+  revision and cold/warm runs separate.
+- [ ] Publish a non-blocking comparison report. Test the report with known
+  equal, regressed and missing cases. Repeat outliers in reverse order and
+  apply the [decision rules](allocation-guidelines.md#decision-rules-for-each-change)
+  to confirmed changes. Different APIs can have different fixed costs.
+
+### 5. Investigate unexplained differences in generated code
+
+- [ ] Attribute allocations and sample CPU independently. For a hot method
+  and its control, run a warmed Release loop with `DOTNET_JitDisasm` set to
+  the method pattern, `DOTNET_JitDisasmOnlyOptimized=1` and a separate
+  `DOTNET_JitStdOutFile` per run. Confirm Tier 1 and inspect async `MoveNext`
+  and indirect callees explicitly. Check boxing, dispatch, repeated bounds
+  checks, stack clearing, inlining and cold exception paths.
+- [ ] For suspected store-forwarding stalls, isolate narrow stores followed
+  by a wider overlapping load. Compare cycles, instructions and a supported
+  CPU-specific event on physical hardware with a matched control. Record
+  unavailable counters as a limitation. Assembly alone cannot prove a stall.
+- [ ] Change one cause at a time. Recheck the listing and adjacent benchmarks,
+  then repeat untraced end-to-end runs on ARM64 and x64 where available.
+  Record before/after results, rejected explanations and platform limits.
+
 ## Deferred experiments
 
 Use fresh profiles before committing to any of these changes. The
