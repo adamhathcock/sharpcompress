@@ -188,6 +188,33 @@ public class ZipArchiveAsyncTests : ArchiveTests
     }
 
     [Fact]
+    public async ValueTask Zip_Archive_SaveTo_Async_Preserves_Modification_Times()
+    {
+        var first = new DateTime(2024, 1, 2, 3, 4, 6, DateTimeKind.Local);
+        var second = first.AddDays(1);
+        var options = new ZipWriterOptions(CompressionType.Deflate) { LeaveStreamOpen = true };
+        using var created = new MemoryStream();
+        await using (var archive = await ZipArchive.CreateAsyncArchive())
+        {
+            await archive.AddEntryAsync("first.txt", new MemoryStream([1]), true, 1, first);
+            await archive.SaveToAsync(created, options);
+        }
+
+        using var updated = new MemoryStream();
+        created.Position = 0;
+        await using (var archive = await ZipArchive.OpenAsyncArchive(created))
+        {
+            await archive.AddEntryAsync("second.txt", new MemoryStream([2]), true, 1, second);
+            await archive.SaveToAsync(updated, options);
+        }
+
+        updated.Position = 0;
+        await using var result = await ZipArchive.OpenAsyncArchive(updated);
+        var entries = await result.EntriesAsync.ToListAsync();
+        Assert.Equal([first, second], entries.Select(entry => entry.LastModifiedTime));
+    }
+
+    [Fact]
     public async ValueTask Zip_Async_Dispose_Closes_New_Entry_Stream()
     {
         var entryStream = new TestStream(new MemoryStream(Encoding.UTF8.GetBytes("test")));
