@@ -42,13 +42,27 @@ internal sealed partial class GZipFilePart : FilePart
             CompressionType.Deflate,
             _stream
         );
+        (_decompressor as DeflateStream)?.ReadGZipMembers();
         return _decompressor;
     }
 
-    internal Stream WrapWithChecksumValidation(Stream source, string? entryName) =>
-        new GZipChecksumValidationStream(source, _stream, entryName, Crc, UncompressedSize, () =>
-            (_decompressor as DeflateStream)?.InputBuffer
+    internal Stream WrapWithChecksumValidation(Stream source, string? entryName)
+    {
+        var deflateStream = _decompressor as DeflateStream;
+        var validationStream = new GZipChecksumValidationStream(
+            source,
+            _stream,
+            entryName,
+            Crc,
+            UncompressedSize,
+            () => deflateStream?.InputBuffer
         );
+        if (deflateStream is not null)
+        {
+            deflateStream.GZipMemberCompleted = validationStream.CompleteMember;
+        }
+        return validationStream;
+    }
 
     internal override Stream GetRawStream() => _stream;
 

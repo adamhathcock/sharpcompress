@@ -28,7 +28,8 @@ public partial class GZipStream
     /// </summary>
     ///
     /// <remarks>
-    ///   With a <c>GZipStream</c>, decompression is done through reading.
+    ///   With a <c>GZipStream</c>, decompression is done through reading. If the source has several
+    ///   GZIP members one after the other, the data of all members is returned.
     /// </remarks>
     ///
     /// <example>

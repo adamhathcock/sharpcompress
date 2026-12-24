@@ -222,7 +222,9 @@ public partial class GZipStream : Stream
             }
             if (BaseStream._streamMode == ZlibBaseStream.StreamMode.Reader)
             {
-                return BaseStream._z.TotalBytesIn + BaseStream._gzipHeaderByteCount;
+                return BaseStream._z.TotalBytesIn
+                    + BaseStream._gzipHeaderByteCount
+                    + BaseStream.PreviousMembersByteCount;
             }
             return 0;
         }

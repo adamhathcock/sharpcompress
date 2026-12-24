@@ -145,10 +145,14 @@ public class GZipFactory
             // Do not dispose the probe GZip stream directly. Disposing after a partial probe read
             // can throw in the decompressor finalize path, so probe through a non-disposing wrapper.
             using var testStream = SharpCompressStream.CreateNonDisposing(
-                options.Providers.CreateDecompressStream(
-                    CompressionType.GZip,
-                    SharpCompressStream.CreateNonDisposing(sharpCompressStream),
-                    CompressionContext.FromStream(sharpCompressStream).WithReaderOptions(options)
+                TarFactory.PrepareProbeStream(
+                    options.Providers.CreateDecompressStream(
+                        CompressionType.GZip,
+                        SharpCompressStream.CreateNonDisposing(sharpCompressStream),
+                        CompressionContext
+                            .FromStream(sharpCompressStream)
+                            .WithReaderOptions(options)
+                    )
                 )
             );
             var isTarArchive = TarArchive.IsTarFile(testStream);
@@ -186,14 +190,18 @@ public class GZipFactory
 
         sharpCompressStream.Rewind();
         using var testStream = SharpCompressStream.CreateNonDisposing(
-            await options
-                .Providers.CreateDecompressStreamAsync(
-                    CompressionType.GZip,
-                    SharpCompressStream.CreateNonDisposing(sharpCompressStream),
-                    CompressionContext.FromStream(sharpCompressStream).WithReaderOptions(options),
-                    cancellationToken
-                )
-                .ConfigureAwait(false)
+            TarFactory.PrepareProbeStream(
+                await options
+                    .Providers.CreateDecompressStreamAsync(
+                        CompressionType.GZip,
+                        SharpCompressStream.CreateNonDisposing(sharpCompressStream),
+                        CompressionContext
+                            .FromStream(sharpCompressStream)
+                            .WithReaderOptions(options),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+            )
         );
         var isTarArchive = await TarArchive
             .IsTarFileAsync(testStream, cancellationToken)

@@ -45,6 +45,12 @@
 - Streaming reads honor local-header ZIP64 metadata when reading data descriptors, using 8-byte sizes even for small entries or sizes whose low word equals a record signature. When that metadata is absent, legacy 32-/64-bit descriptor detection is retained. Descriptor size words are values, not ZIP64 sentinels.
 - ZIP supports ZStandard for reading and writing. Tar.Zstandard support is read/decompress only.
 
+### GZip Format Notes
+
+- A GZip file can hold several members one after the other, for example from `cat a.gz b.gz` or `bgzip`. `GZipArchive`, `GZipReader`, `GZipStream` and Tar.GZip return the data of all members. Data after the last member is ignored.
+- `Size` and `Crc` of the entry come from the trailer at the end of the file, so they describe only the last member. Extraction checks the checksum and the size of each member.
+- A custom `CompressionType.Deflate` provider decodes only the first member of a standalone GZip file.
+
 ### Rar Format Notes
 
 - RAR4 DOS timestamps are local times. Extended records restore odd seconds and fractions to 100 ns precision. RAR5 Unix timestamps and Windows file times are stored in UTC and returned in local time. Nanoseconds are truncated to the nearest lower `DateTime` tick (100 ns).

@@ -303,4 +303,17 @@ public partial class DeflateStream : Stream, IStreamStack
 
     public MemoryStream InputBuffer =>
         new(_baseStream._z.InputBuffer, _baseStream._z.NextIn, _baseStream._z.AvailableBytesIn);
+
+    /// <summary>
+    /// Continues with the next members of the GZIP file that this data belongs to.
+    /// </summary>
+    internal void ReadGZipMembers() => _baseStream.ReadsGzipMembers = true;
+
+    /// <summary>
+    /// Called with the CRC32 and the size from the trailer of each member before the last one.
+    /// </summary>
+    internal Action<uint, uint> GZipMemberCompleted
+    {
+        set => _baseStream.GzipMemberCompleted = value;
+    }
 }

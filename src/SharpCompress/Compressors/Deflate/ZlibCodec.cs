@@ -295,6 +295,9 @@ internal sealed class ZlibCodec
         return istate.Initialize(this, windowBits);
     }
 
+    // Starts a new stream with the same settings and buffers.
+    internal void ResetInflate() => istate.NotNull().Reset();
+
     /// <summary>
     /// Inflate the data in the InputBuffer, placing the result in the OutputBuffer.
     /// </summary>

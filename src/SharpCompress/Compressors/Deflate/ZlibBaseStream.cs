@@ -78,8 +78,20 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
     internal int Crc32 => crc?.Crc32Result ?? 0;
 
-    // Format detection reads only a prefix, so no complete GZIP trailer is available.
+    // Format detection reads only a prefix, so no complete GZIP trailer is available. It also stays
+    // in the first member, because the bytes that it reads have to fit in the rewind buffer.
     internal bool IsFormatProbe { get; set; }
+
+    // A GZIP file can have several members one after the other (RFC 1952, section 2.2). Raw DEFLATE
+    // data can continue with them too, when GZipFilePart has read the header of the first member.
+    internal bool ReadsGzipMembers { get; set; }
+
+    // Gets the CRC32 and the size of each member that another one follows. Only raw DEFLATE data
+    // needs it, the GZIP flavor checks them itself.
+    internal Action<uint, uint> GzipMemberCompleted { get; set; }
+
+    // The compressed size of the members before the current one, with their headers and trailers.
+    internal long PreviousMembersByteCount { get; private set; }
 
     public ZlibBaseStream(
         Stream stream,
@@ -114,6 +126,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         if (flavor == ZlibStreamFlavor.GZIP)
         {
             crc = new CRC32();
+            ReadsGzipMembers = !_wantCompress;
         }
     }
 
@@ -795,6 +808,139 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         return totalBytesRead;
     }
 
+    /// <summary>
+    /// Prepares to read the member that follows the completed one. If there is none, the input stays
+    /// at the trailer of the last member, and data after it is ignored.
+    /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<bool> MoveToNextGzipMemberAsync(CancellationToken cancellationToken)
+    {
+        const int trailerLength = 8;
+        ReadsGzipMembers =
+            ReadsGzipMembers
+            && !IsFormatProbe
+            && await FillInputAsync(trailerLength + 3, cancellationToken).ConfigureAwait(false)
+            && _workingBuffer[_z.NextIn + trailerLength] == 0x1F
+            && _workingBuffer[_z.NextIn + trailerLength + 1] == 0x8B
+            && _workingBuffer[_z.NextIn + trailerLength + 2] == 8;
+        if (!ReadsGzipMembers)
+        {
+            return false;
+        }
+
+        CompleteGzipMember(_workingBuffer.AsSpan(_z.NextIn, trailerLength));
+        PreviousMembersByteCount += _z.TotalBytesIn;
+        _z.ResetInflate();
+        _readCompleted = false;
+        SkipInput(trailerLength);
+        await SkipGzipHeaderAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    private void CompleteGzipMember(ReadOnlySpan<byte> trailer)
+    {
+        if (crc != null)
+        {
+            ValidateGzipTrailer(trailer);
+            crc.Reset();
+            return;
+        }
+        GzipMemberCompleted?.Invoke(
+            BinaryPrimitives.ReadUInt32LittleEndian(trailer),
+            BinaryPrimitives.ReadUInt32LittleEndian(trailer.Slice(4))
+        );
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask SkipGzipHeaderAsync(CancellationToken cancellationToken)
+    {
+        await RequireGzipHeaderAsync(10, cancellationToken).ConfigureAwait(false);
+        var flags = _workingBuffer[_z.NextIn + 3];
+        SkipInput(10);
+        if ((flags & 0x04) != 0) // extra field
+        {
+            await RequireGzipHeaderAsync(2, cancellationToken).ConfigureAwait(false);
+            var length = _workingBuffer[_z.NextIn] | (_workingBuffer[_z.NextIn + 1] << 8);
+            SkipInput(2);
+            while (length > 0)
+            {
+                await RequireGzipHeaderAsync(1, cancellationToken).ConfigureAwait(false);
+                var skipped = Math.Min(length, _z.AvailableBytesIn);
+                SkipInput(skipped);
+                length -= skipped;
+            }
+        }
+        if ((flags & 0x08) != 0) // file name
+        {
+            await SkipZeroTerminatedStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if ((flags & 0x10) != 0) // comment
+        {
+            await SkipZeroTerminatedStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if ((flags & 0x02) != 0) // header CRC
+        {
+            await RequireGzipHeaderAsync(2, cancellationToken).ConfigureAwait(false);
+            SkipInput(2);
+        }
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask SkipZeroTerminatedStringAsync(CancellationToken cancellationToken)
+    {
+        byte value;
+        do
+        {
+            await RequireGzipHeaderAsync(1, cancellationToken).ConfigureAwait(false);
+            value = _workingBuffer[_z.NextIn];
+            SkipInput(1);
+        } while (value != 0);
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask RequireGzipHeaderAsync(int count, CancellationToken cancellationToken)
+    {
+        if (!await FillInputAsync(count, cancellationToken).ConfigureAwait(false))
+        {
+            throw new ZlibException("Unexpected end-of-file reading GZIP header.");
+        }
+    }
+
+    // Reads until the working buffer has the requested bytes. Returns false if the input ends before.
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<bool> FillInputAsync(int count, CancellationToken cancellationToken)
+    {
+        if (_z.AvailableBytesIn < count)
+        {
+            Buffer.BlockCopy(_workingBuffer, _z.NextIn, _workingBuffer, 0, _z.AvailableBytesIn);
+            _z.NextIn = 0;
+        }
+        while (_z.AvailableBytesIn < count)
+        {
+            var read = await _stream
+                .ReadAsync(
+                    _workingBuffer,
+                    _z.AvailableBytesIn,
+                    _workingBuffer.Length - _z.AvailableBytesIn,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                return false;
+            }
+            _z.AvailableBytesIn += read;
+        }
+        return true;
+    }
+
+    private void SkipInput(int count)
+    {
+        _z.NextIn += count;
+        _z.AvailableBytesIn -= count;
+        PreviousMembersByteCount += count;
+    }
+
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async Task<int> ReadAsync(
         byte[] buffer,
@@ -805,13 +951,37 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
     {
         try
         {
-            return await ReadCoreAsync(buffer, offset, count, cancellationToken)
+            return await ReadMembersAsync(buffer, offset, count, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
         {
             ClearOutputBuffer();
         }
+    }
+
+    // Returns 0 only at the end of the last member: a member can be empty.
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<int> ReadMembersAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
+        int read;
+        do
+        {
+            read = await ReadCoreAsync(buffer, offset, count, cancellationToken)
+                .ConfigureAwait(false);
+        } while (
+            read == 0
+            && count != 0
+            && _readCompleted
+            && await MoveToNextGzipMemberAsync(cancellationToken).ConfigureAwait(false)
+        );
+        return read;
     }
 
     private void ClearOutputBuffer()
@@ -1035,7 +1205,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         {
             try
             {
-                return await ReadCoreAsync(
+                return await ReadMembersAsync(
                         segment.Array,
                         segment.Offset,
                         segment.Count,
@@ -1054,7 +1224,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         byte[] array = System.Buffers.ArrayPool<byte>.Shared.Rent(buffer.Length);
         try
         {
-            int read = await ReadCoreAsync(array, 0, buffer.Length, cancellationToken)
+            int read = await ReadMembersAsync(array, 0, buffer.Length, cancellationToken)
                 .ConfigureAwait(false);
             array.AsSpan(0, read).CopyTo(buffer.Span);
             return read;

@@ -260,16 +260,18 @@ internal sealed partial class ArchiveDetector
         using var nonDisposingStream = SharpCompressStream.CreateNonDisposing(stream);
         var testStream =
             compressionType == CompressionType.GZip
-                ? await readerOptions
-                    .Providers.CreateDecompressStreamAsync(
-                        compressionType,
-                        nonDisposingStream,
-                        CompressionContext
-                            .FromStream(nonDisposingStream)
-                            .WithReaderOptions(readerOptions),
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
+                ? TarFactory.PrepareProbeStream(
+                    await readerOptions
+                        .Providers.CreateDecompressStreamAsync(
+                            compressionType,
+                            nonDisposingStream,
+                            CompressionContext
+                                .FromStream(nonDisposingStream)
+                                .WithReaderOptions(readerOptions),
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                )
                 : await readerOptions
                     .Providers.CreateDecompressStreamAsync(
                         compressionType,

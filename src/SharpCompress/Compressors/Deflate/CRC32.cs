@@ -110,6 +110,12 @@ public class CRC32
     /// </summary>
     public int Crc32Result => unchecked((int)(~runningCrc32Result));
 
+    internal void Reset()
+    {
+        runningCrc32Result = 0xFFFFFFFF;
+        TotalBytesRead = 0;
+    }
+
     /// <summary>
     /// Returns the CRC32 for the specified stream.
     /// </summary>

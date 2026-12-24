@@ -197,6 +197,15 @@ internal sealed partial class GZipChecksumValidationStream : Stream
         ValidateValues(expectedCrc.Value, expectedSize.Value);
     }
 
+    // The checksum and the size are stored for each member. The next read returns data of the next one.
+    internal void CompleteMember(uint expectedCrc, uint expectedSize)
+    {
+        ValidateValues(expectedCrc, expectedSize);
+        _validated = false;
+        _seed = Crc32Stream.DEFAULT_SEED;
+        _size = 0;
+    }
+
     private int ReadBufferedTrailer(Span<byte> trailer)
     {
         // The inflater may have read ahead beyond the final compressed bit.
