@@ -1,15 +1,16 @@
-# SharpCompress allocation and throughput roadmap
+# Allocation and throughput guidelines
 
-**Steps 0–11, 15 and 16 are complete.** Start the next
-session with the [cross-format plan](allocation-plan-next.md).
-See the measurements for
+Use the [decision rules](#decision-rules-for-each-change) for new changes.
+The [roadmap](roadmap.md) tracks open work. The numbered studies below
+describe the original baselines, experiment designs and acceptance criteria.
+For measured outcomes see
 [steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),
 [step 5](allocation-results-5.md), [step 6](allocation-results-6.md),
-[step 7](allocation-results-7.md) and [steps 8–11](allocation-results-8-11.md).
-The original observations below are historical baselines. The roadmap follows
+[step 7](allocation-results-7.md), [steps 8–11](allocation-results-8-11.md),
+[step 15](allocation-results-15.md) and [step 16](allocation-results-16.md).
+The studies draw on
 [Ben Bowen's TinyFFR article](https://benbowen.blog/post/advanced-csharp-used-to-make-tinyffr)
-and builds on the [previous performance work](performance-plan.md). Targets below
-are proposed acceptance criteria, not measured improvements.
+and the [previous performance work](archive-performance-results.md).
 
 ## What to borrow from TinyFFR
 
@@ -104,7 +105,7 @@ Two controls separate these costs:
   1.727 ms. .NET `ZipArchive` read all entries and matched the payloads.
   The roughly 6.5 kB/entry difference includes the complete codec path.
 
-## Implementation order
+## Completed studies
 
 - [x] 0 — Add reproducible allocation probes and the low-invocation job.
 - [x] 1a — Index normalized active keys across sync and async edits, including retries.
@@ -119,17 +120,15 @@ Two controls separate these costs:
 - [x] 5 — Reuse Deflate64 Huffman construction state as dynamic block count grows.
 - [x] 6 — Defer PPMd I1 dictionaries, bound scratch and release decoder state.
   [Reader arena experiment](allocation-results-6.md#reader-arena-experiment):
-  full clearing increased resident memory; keep fresh decoder arenas.
+  full clearing increased resident memory in that experiment. The later
+  [ZIP I1 measurements](image-optimization-results.md#step-4-results)
+  cover the bounded, volume-owned cache now used for eligible entries.
 - [x] 7 — Index multipart seeks, stream ARC output and reuse bounded Zstandard TAR probes.
 - [x] 8 — Size the ZIP Shrink decoding table by the code space.
 - [x] 9 — Bound Reduce and Implode history by the maximum encoded distance.
 - [x] 10 — Batch Implode input within known ZIP entry boundaries.
 - [x] 11 — Measure Reduce follower storage separately from Shrink and share empty rows.
-- [ ] 12 — Investigate remaining Shrink dictionary costs (backlog).
-- [ ] 13 — Profile Reduce and Implode async decoding loops (backlog).
-- [ ] 14 — Revisit ZIP metadata allocation on large directories (backlog).
-- [x] 15 — [Profile 7Zip, RAR, TAR wrappers and ZIP controls](allocation-results-15.md)
-  before choosing the next implementation. Steps 12–14 remain proposals.
+- [x] 15 — [Profile 7Zip, RAR, TAR wrappers and ZIP controls](allocation-results-15.md).
 - [x] 16 — [Reuse successful BZip2 and LZW TAR probes](allocation-results-16.md).
 
 ### 0. Turn the evidence into repeatable benchmarks
@@ -155,7 +154,7 @@ Two controls separate these costs:
    workloads and 1/4/16 independent concurrent streams. Report peak and
    post-burst live heap, large-object heap and working set separately.
 
-For context, [previous BZip2 measurements](performance-plan.md#bzip2-decoder-block-index-pooling)
+For context, [previous BZip2 measurements](archive-performance-results.md#bzip2-decoder-block-index-pooling)
 showed a warm drop from 4.95 MB to 1.35 MB per multi-block decode **and**
 4.20 MB more live heap after a full GC. A warm allocation chart alone would
 miss that cost.
@@ -342,7 +341,7 @@ to improve one warm benchmark. Keep the I1 experiment isolated from H/H7Z.
   part zero. Benchmark current-part hits first, then a lazily built prefix
   index and binary search for many-part random access. Preserve exact-boundary
   selection, unloaded parts, empty parts, `IsVolumes` and position reporting.
-- **Format detection:** the [earlier I/O study](performance-plan.md#zstandard-async-io-attribution)
+- **Format detection:** the [earlier I/O study](archive-performance-results.md#zstandard-async-io-attribution)
   found extra reads for unhinted compressed TAR. Recount bytes and decoder
   starts in `ReaderService` with correct, absent and wrong hints. Explore
   reusing a successful bounded probe within a single open. Require identical
@@ -368,6 +367,20 @@ to improve one warm benchmark. Keep the I1 experiment isolated from H/H7Z.
 
 ## Decision rules for each change
 
+- **Use a stable baseline.** Run Release builds in fresh processes in both
+  orders. Record the SDK, runtime, architecture, tiering, fixtures and job.
+  Separate cold and warm runs, and report variance. Trace CPU and allocation
+  stacks separately from timing. Verify interoperability independently.
+- **Measure the entire stream lifetime.** For [partial reads](partial-read-results.md#acceptance-checks),
+  count input from before open through the requested prefix. Measure any
+  disposal drain and the next entry separately. For [decoder reuse](image-optimization-results.md#step-4-results),
+  report cumulative allocations, peak live bytes, idle retention and bytes
+  retained after close. Compare sequential, mixed-size and concurrent use.
+- **Check boundaries and dispatch.** Count decoder starts and source reads
+  outside timed runs. Preserve short reads, replay positions and following
+  headers. Exercise array-only and derived streams alongside span and memory
+  overloads. On failure, verify that [cleanup](entry-failure-audit.md#error-precedence-and-lifecycle)
+  preserves the first exception and releases owned resources exactly once.
 - **Prefer deletion of work to pooling.** Try a single pass, a direct slice,
   or owner-local scratch first. Use `ArrayPool<T>` only with an explicit
   return path on success, exception, cancellation and early disposal. Use
@@ -403,5 +416,4 @@ dotnet run -c Release --project tests/SharpCompress.Performance -- --filter '*Zi
 dotnet test tests/SharpCompress.Test -c Release -f net10.0 --filter 'FullyQualifiedName~ArchiveDuplicateTests|FullyQualifiedName~WritableArchiveIdentityTests|FullyQualifiedName~SourceStreamLengthTests'
 ```
 
-Add the new focused benchmark filters as each phase lands. Keep historical
-results separate from the new comparisons.
+Keep historical results separate from new comparisons.

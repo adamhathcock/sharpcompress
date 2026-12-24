@@ -74,7 +74,7 @@ highly compressible data before generalizing to other workloads.
 `Allocator.Start` accounted for about 369 MB of sampled allocation on ZIP
 PPMd reads, consistent with 22 separate 16 MiB dictionaries. One exclusively
 leased arena reused across sequential entries could avoid 21 allocations
-(336 MiB). Follow the [lifetime checks](allocation-roadmap.md#6-treat-ppmd-as-a-memory-lifetime-problem)
+(336 MiB). Follow the [lifetime checks](allocation-guidelines.md#6-treat-ppmd-as-a-memory-lifetime-problem)
 for overlapping streams, resets, clearing and retained memory. The writer
 already reuses an encoder allocator. For CPU, profile the masked-state loops
 in `PpmContext.cs`: `DecodeSymbol2` and `EncodeSymbol2` accounted for 73% and

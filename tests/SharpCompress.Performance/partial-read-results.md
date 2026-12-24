@@ -58,19 +58,10 @@ On the 16 KiB scan, `DecodeNumber` and the two `Unpack5` loops accounted for
 Reopening an entry on the same archive still allocated 20,336 B sync / 20,616 B
 async for RAR5, versus 1,376 B / 2,008 B for RAR4. These are per-open totals.
 
-- [x] Inspect [`UnpInitData(false)`](../src/SharpCompress/Compressors/Rar/UnpackV2017/Unpack.unpack_cpp.cs).
-  It runs at construction and again for each non-solid entry.
-  [`UnpackBlockTables`](../src/SharpCompress/Compressors/Rar/UnpackV2017/unpack_hpp.cs)
-  owns five tables, each with five arrays. Allocate once per unpacker and
-  reset to fresh state on each non-solid start. Preserve solid continuation.
-- [ ] Alternate entries with different tables, short and long output, and
-  malformed data. Verify both APIs, checksums, cancellation and early close.
-  Compare allocations on repeated opens and the 40-entry scan. Check full
-  throughput in case clearing arrays offsets the allocation savings.
-- [ ] Revisit lazy `RarStream` initialization only after measuring #1545.
-  Open-only workloads may benefit. Deferring initialization can change error
-  timing and shared unpacker state. The current scan provides little evidence
-  for prioritizing a first-buffer copy optimization.
+[`UnpackBlockTables`](../../src/SharpCompress/Compressors/Rar/UnpackV2017/unpack_hpp.cs)
+owns five tables per unpacker.
+[`UnpInitData(false)`](../../src/SharpCompress/Compressors/Rar/UnpackV2017/Unpack.unpack_cpp.cs)
+resets them on non-solid starts. Solid continuation requires the prior state.
 
 ## 2. Reduce ZIP Shrink scratch allocations before rewriting the decoder
 
@@ -78,56 +69,39 @@ For `TEST.EXE`, sync open read just the 38-byte local header. The first 64-byte
 read consumed all 25,138 compressed bytes. Async consumed both during open.
 Reopening on the same archive still allocated about **164 KB per decode**.
 
-- [x] In [HwUnshrink.cs](../src/SharpCompress/Compressors/Shrink/HwUnshrink.cs),
-  measure reuse of the 8,192-entry code table (58% of sampled allocated bytes),
-  the prefix bitmap recreated during partial clears (30%) and the code queue
-  (10%). Reset all required state, honor logical sizes with oversized rentals
-  and return scratch on every exit. Preserve `ShrinkAllocationTests` and add
-  repeated partial clears with dirty buffers.
-- [ ] Evaluate deferring async decode to first nonempty read separately. Verify
-  cancellation and when callers see errors. This helps open-only calls; a
-  prefix read would still decode the full entry.
-- [ ] Defer incremental decoding until a larger workload justifies it.
-  `OutputCode` accounted for 77% of thread samples. `lastDstPos` refers to
-  previous output, so a streaming design needs independent dictionary storage.
+[HwUnshrink.cs](../../src/SharpCompress/Compressors/Shrink/HwUnshrink.cs)
+reuses the 8,192-entry code table (58% of sampled allocated bytes), the
+prefix bitmap (30%) and the code queue (10%). `OutputCode` accounted for
+77% of thread samples. `lastDstPos` refers to previous output, so a
+streaming design would need independent dictionary storage.
 
 ## 3. Legacy RAR coverage
 
 `Rar2.rar` and `Rar15.rar` consumed the entire compressed entry at open.
 Their largest outputs are only 44 KiB. A 64 KiB threshold cannot improve them.
 For fresh archives, traces also showed `ModelPpm` initialization even on these
-legacy paths. If archive creation matters, evaluate lazy PPMd construction in
-`UnpackV1` separately and verify PPMd, solid state and disposal.
+legacy paths.
 
 ### RAR 2.x (algorithms 20 and 26)
 
-[`RarEntry.IsRarV3`](../src/SharpCompress/Common/Rar/RarEntry.cs) routes these
-entries to `UnpackV1`. In [Unpack20.cs](../src/SharpCompress/Compressors/Rar/UnpackV1/Unpack20.cs)
+[`RarEntry.IsRarV3`](../../src/SharpCompress/Common/Rar/RarEntry.cs) routes these
+entries to `UnpackV1`. In [Unpack20.cs](../../src/SharpCompress/Compressors/Rar/UnpackV1/Unpack20.cs)
 and its async twin, the original loop called `oldUnpWriteBuf` only when fewer than 270 bytes
 remain free in the 4 MiB window. Otherwise it writes at the end. A 256 KiB entry
 can therefore finish decoding before `RarStream.Write` can request suspension.
 
-- [x] Reuse the partial-read test pattern from #1545. Verify the fixture's actual
-  algorithm and compression method. Use a low-compressibility, non-solid entry
-  of at least 256 KiB; the PR's RAR4 and RAR5 fixtures exercise different loops.
-- [x] Keep the window and dictionary. Replace the near-full guard with a flush when
-  `((unpPtr - wrPtr) & PackDef.MAXWINMASK) >= 64 * 1024`. Reuse the existing
-  suspension check in both loops. Treat 64 KiB as a target: a match can cross it.
-- [x] Verify resume with a single byte remaining. Both legacy loops now track
-  actual bytes remaining because `RarStream.Read` resumes only for positive `DestSize`.
-- [x] Verify window wrap using temporary 4 MiB + 1 byte variants of both
-  literal streams. Sync and async full reads matched independent RAR 7.22 output.
-- [ ] Exercise early suspension inside audio blocks and across solid continuation.
+The updated loops keep the window and dictionary and flush when
+`((unpPtr - wrPtr) & PackDef.MAXWINMASK) >= 64 * 1024`. A match can cross
+the 64 KiB target. Both legacy loops track actual bytes remaining because
+`RarStream.Read` resumes only for positive `DestSize`. Temporary 4 MiB + 1
+byte variants of both literal streams exercised window wrap. Sync and async
+full reads matched independent RAR 7.22 output.
 
-### Gate RAR 1.5 on correct resume
+### RAR 1.5 resume
 
-[Unpack15.cs](../src/SharpCompress/Compressors/Rar/UnpackV1/Unpack15.cs) now
-preserves the remaining flag bits across suspension.
-
-- [x] Find a larger algorithm-15 fixture and compare against independently
-  extracted bytes. Force suspension partway through a flag byte in a test.
-- [x] Confirm flag and bit state survive resume in both implementations before
-  applying the RAR 2.x threshold. Defer this change if coverage is unavailable.
+[Unpack15.cs](../../src/SharpCompress/Compressors/Rar/UnpackV1/Unpack15.cs) now
+preserves the remaining flag bits across suspension. The large algorithm-15
+fixture forces suspension partway through a flag byte in both implementations.
 
 ## Single-entry baseline and methodology
 

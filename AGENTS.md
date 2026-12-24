@@ -213,7 +213,7 @@ private package reference in `src/SharpCompress/SharpCompress.csproj`).
   - `async ValueTask<T>`: `[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]`
   - Consume each pooled `ValueTask` once. If the method has `[CreateSyncVersion]`, inspect the generated sync method too.
 - Verify output, entry order, metadata and stream position outside timed runs. Test cancellation, failures and stream ownership.
-- Compare Release allocations and throughput before and after each isolated change. For async I/O, measure both synchronous completion and actual suspension. Aim for 10% fewer allocated bytes, 5% higher throughput, or a demonstrated scaling or peak-memory improvement. Investigate repeatable control slowdowns above 3%. See the [allocation roadmap](tests/SharpCompress.Performance/allocation-roadmap.md#decision-rules-for-each-change).
+- Compare Release allocations and throughput before and after each isolated change. For async I/O, measure both synchronous completion and actual suspension. Aim for 10% fewer allocated bytes, 5% higher throughput, or a demonstrated scaling or peak-memory improvement. Investigate repeatable control slowdowns above 3%. See the [performance guidelines](tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change).
 
 ## Testing
 

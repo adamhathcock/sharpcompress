@@ -5,13 +5,8 @@ reproduced a second exception during disposal in 11 sync/async cases.
 Phases 1 and 2 record the original behavior and design; Phases 3–5 describe
 the implementation and verification.
 
-## Progress
-
-- [x] Phase 1 — Inventory reader streams, trace cleanup, reproduce failures and prioritize follow-up.
-- [x] Phase 2 — Define when a failure prevents reaching the next entry and when the reader can recover.
-- [x] Phase 3 — Decide how wrappers expose faults and how cleanup releases resources after a failed drain.
-- [x] Phase 4 — Fix confirmed cases by format, each with a failing regression test first.
-- [x] Phase 5 — Verify consistent behavior across sync/async, partial reads, cancellation and stream ownership.
+The [roadmap](roadmap.md) tracks short reads that the original probe did
+not detect as faults.
 
 ## Phase 1: where cleanup can fail
 
@@ -54,7 +49,7 @@ return different streams. Empty entries may use `Stream.Null`.
 | [TAR](../../src/SharpCompress/Common/Tar/TarReadOnlySubStream.cs) | `TarReadOnlySubStream` → plain input or wrapper decoder (GZip, BZip2, LZip, XZ, Zstandard or LZW). Premature EOF sets `IsFaulted` and prevents both padding skips. An exception thrown by the decoder bypasses that EOF check. |
 | [ARJ](../../src/SharpCompress/Common/Arj/ArjFilePart.cs) | Stored: `ReadOnlySubStream`; methods 1–3: `LhaStream<Lh7DecoderCfg>`; method 4: `LHDecoderStream`. Only [LhaStream](../../src/SharpCompress/Compressors/Arj/LhaStream.Async.cs) signals a fault, on cancellation inside `DecodeAsync`. Pre-cancelled reads exit before decoding. |
 | [RAR](../../src/SharpCompress/Readers/Rar/RarReader.cs) | `RarCrcStream` or `RarBLAKE2spStream` → unpacker and multi-volume input. Integrity checks occur on reads. `RarStream` disposes the volume stream. Distinguish incomplete unpacking from a checksum failure at the boundary. |
-| [ZIP](../../src/SharpCompress/Common/Zip/StreamingZipFilePart.Async.cs) | Provider decoder or stored stream over optional crypto and packed input. Stored data can use `DataDescriptorStream`. Descriptor or ZIP64 entries can add a non-disposing `SharpCompressStream` around the decoder; it does not forward fault state. Test both shapes. |
+| [ZIP](../../src/SharpCompress/Common/Zip/ZipFilePart.Async.cs) | Provider decoder or stored stream over optional crypto and packed input. Stored data can use `DataDescriptorStream`. Descriptor or ZIP64 entries could add a non-disposing `SharpCompressStream` around the decoder that did not forward fault state at the audit baseline. |
 | [GZip](../../src/SharpCompress/Common/GZip/GZipFilePart.cs) | Deflate provider over the input after header processing. `GZipChecksumValidationStream` is added by extraction with validation enabled. Opening a raw reader entry alone does not exercise that validation. |
 | [LZW](../../src/SharpCompress/Common/Lzw/LzwFilePart.cs) | LZW provider over input. Plain `.Z` has no reliable expected output length for this probe. |
 | [ACE](../../src/SharpCompress/Common/Ace/AceFilePart.cs) | Stored `ReadOnlySubStream`; unsupported methods fail before an entry stream is returned. |
@@ -130,6 +125,19 @@ follow-ups. Existing TAR truncation, corrupt TAR and ARJ async tests passed
 ```sh
 dotnet test tests/SharpCompress.Test -f net10.0 --filter 'FullyQualifiedName~TarTruncatedEntryTests|FullyQualifiedName~Tar_Corrupted|FullyQualifiedName~ArjReaderAsyncTests'
 ```
+
+### Short reads reproduced at `05d909a1`
+
+Repeated the half-length probe on macOS ARM64, .NET 10 Release (SDK
+10.0.405). All intact entries matched their declared lengths. The truncated
+inputs below returned zero early without an exception during read or
+disposal. Both reader modes returned the same counts.
+
+| Fixture | Entry (one-based) | Intact bytes | Truncated sync | Truncated async |
+| --- | ---: | ---: | ---: | ---: |
+| `Zip.deflate.zip` | 5 | 40,372 | 13,118 | 13,118 |
+| `Arj.method4.arj` | 2 | 40,372 | 11,463 | 11,463 |
+| `Ace.store.ace` | 4 | 40,372 | 5,319 | 5,319 |
 
 ## Phase 2: failure and disposal contract
 

@@ -2,8 +2,16 @@
 
 This project contains performance benchmarks for SharpCompress using [BenchmarkDotNet](https://benchmarkdotnet.org/).
 
-See the [allocation and throughput roadmap](allocation-roadmap.md) for baseline
-probes, prioritized experiments, and how to evaluate memory and speed together.
+See the [roadmap](roadmap.md) for open work and the
+[performance guidelines](allocation-guidelines.md#decision-rules-for-each-change)
+for comparing memory, throughput and stream behavior.
+
+## Measurement reports
+
+- [Archive comparisons](archive-performance-results.md) and [allocation studies](allocation-guidelines.md#completed-studies)
+- [Decoder scratch, buffering and async I/O](decoder-results.md)
+- [Partial entry reads](partial-read-results.md) and [entry failure audit](entry-failure-audit.md)
+- [JPEG baseline](image-measurements.md) and [optimization results](image-optimization-results.md)
 
 ## Overview
 
@@ -62,8 +70,8 @@ Allow several minutes per PPMd case.
 #### Measure allocations and trace CPU
 
 See the [JPEG measurements](image-measurements.md) for the baseline and
-method-level profiles, and the [optimization plan](image-optimization-plan.md)
-for follow-up work. For a quick comparison, use the same fixtures and
+method-level profiles, and the [optimization results](image-optimization-results.md)
+for before/after comparisons. For a quick comparison, use the same fixtures and
 benchmark methods directly:
 
 ```bash
