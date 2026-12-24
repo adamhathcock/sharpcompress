@@ -1,7 +1,6 @@
 # Step 15: cross-format allocation profile
 
-**Start with [the next-session plan](allocation-plan-next.md).** These are
-baselines, not before/after improvements. Library `a9e4731d`, benchmark
+These are baseline measurements. Library `a9e4731d`, benchmark
 `84de186e`, macOS ARM64, SDK 10.0.403, .NET 10.0.14, Release. No library
 changes in this step.
 

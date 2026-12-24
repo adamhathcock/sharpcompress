@@ -1,4 +1,4 @@
-# JPEG archive optimization plan
+# JPEG archive optimization results
 
 Use the [baseline measurements](image-measurements.md) and the
 [profiling commands](README.md#measure-allocations-and-trace-cpu). Keep the
@@ -74,7 +74,7 @@ All three outputs matched their previous bytes and passed `bzip2 -t`.
 ## 4. Investigate PPMd memory and CPU separately
 
 Evaluate exclusive, size-matched dictionary reuse during sequential I1
-decoding. Follow the [lifetime checks](allocation-roadmap.md#6-treat-ppmd-as-a-memory-lifetime-problem)
+decoding. Follow the [lifetime checks](allocation-guidelines.md#6-treat-ppmd-as-a-memory-lifetime-problem)
 for clearing, retained memory, concurrency and failures. Separately profile
 the masked-state scans in `EncodeSymbol2` and `DecodeSymbol2` and test more
 compact scratch storage without changing the bitstream.

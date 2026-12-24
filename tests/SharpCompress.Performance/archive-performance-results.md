@@ -1,9 +1,9 @@
-# Archive performance: branch review and plan
+# Archive performance: branch review and results
 
 Reviewed `adam/archive-performance` at `0dbde84b`. The [28-case comparison](performance-vs-master.md)
 measured `45266c2e` against `841fa198`, before the later codec and 7z changes
 and the merge from master. It is useful evidence for that revision, not a
-scorecard for HEAD. The current merge base with `origin/master` is `bbe9e6a4`.
+scorecard for HEAD. The merge base with `origin/master` was `bbe9e6a4`.
 
 ## Implemented correction
 
@@ -39,13 +39,6 @@ both revisions. Many-entry file probes used 10 warmups and 50 iterations;
 suspending-stream probes used 20 measured iterations on a single-thread
 continuation pump. These are whole-branch comparisons, not savings attributable
 to any one pooling annotation. kB and MB here are decimal managed bytes.
-
-## Future work — no implementation decision yet
-
-1. **Secondary allocation targets.** Profile Deflate64 dynamic Huffman
-   tables only after measuring the pooled window. For sync ZIP, use a
-   many-entry fixture to separate directory scan cost from payload decoding
-   before proposing another header optimization.
 
 ## BZip2 writer allocation follow-up
 

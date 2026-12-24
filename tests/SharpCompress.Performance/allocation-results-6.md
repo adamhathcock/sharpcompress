@@ -1,4 +1,4 @@
-# Allocation roadmap: PPMd I1 workspace lifetime
+# Step 6: PPMd I1 workspace lifetime
 
 Release, .NET 10.0.14, macOS ARM64, Apple M4, BenchmarkDotNet 0.15.8,
 default tiering. `03ce8400` adds the baseline, `fd74fe5a` reuses model
@@ -105,11 +105,13 @@ cleared, cleared, fresh order, the 16 MiB case fell from 16,821,991 to
 In a separate eight-entry burst, sampled working set rose from 63 to 76 MiB
 with clearing. At 1 MiB the timings were essentially tied (5.75 ms cleared
 versus 5.74–5.79 ms fresh). This is a codec-level prototype, excluding
-reader plumbing and lease coordination. Keep fresh dictionaries: the full
-clear touches pages a short decode never needs, and a retained arena would
-extend that cost across entries.
+reader plumbing and lease coordination. This experiment kept fresh
+dictionaries because a full clear touches pages a short decode never needs.
+The later [ZIP cache study](image-optimization-results.md#step-4-results)
+adopted bounded reuse for eligible entries. Keep short decodes as a control
+when measuring the cost of clearing and retention.
 
-## Follow-up: why ZIP still allocates 48 MiB
+## Follow-up: why ZIP allocated 48 MiB before cache reuse
 
 The fixture has three nonempty entries, each declaring a 16 MiB model,
 but only 100,926 decoded bytes in total. The 48 MiB is cumulative allocation,

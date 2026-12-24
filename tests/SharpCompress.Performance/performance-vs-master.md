@@ -44,8 +44,8 @@ fixture has one additional empty directory. The individual time deltas were
 
 #### Follow-ups identified at `45266c2e` (historical)
 
-Items 1–3 were subsequently implemented. For their validation status and the
-remaining work, see the [branch performance plan](performance-plan.md).
+Items 1–3 were subsequently implemented. See the
+[branch results](archive-performance-results.md) for validation.
 
 1. **ZIP BZip2 extraction: size the decoder buffers to the decoded block.**
    Each of the three entries declares `BZh9`.
@@ -219,5 +219,5 @@ Tar.XZ and ZStandard file timings were also unstable across the full runs.
 
 **BZip2:** before the correction, file-backed ZIP extraction allocated
 1,094,264 B/op. The final implementation reduced this to 851,671 B/op and
-also recovered the full-block allocation regression. The [branch plan](performance-plan.md)
+also recovered the full-block allocation regression. The [branch results document](archive-performance-results.md)
 records that control and the many-entry, cold/warm, and suspending-I/O checks.
