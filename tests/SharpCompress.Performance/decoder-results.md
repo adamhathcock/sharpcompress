@@ -1,5 +1,61 @@
 # Decoder performance results
 
+## Async filter, 7Zip LZMA and BZip2 comparisons
+
+Compared `2ae23ec5` with `4da37151` on macOS ARM64, .NET 10 Release,
+SDK 10.0.405, default tiering. A temporary harness used a 64 KiB output
+slice at offset 5. Each process warmed each case for 600 ms, then took the
+median of five batches of 20 operations. Ranges cover two fresh processes
+per build in baseline, candidate, candidate, baseline order. Some runs
+overlapped the test suite. Allocations use `GC.GetTotalAllocatedBytes(true)`.
+
+| Async `Memory<byte>` workload | Baseline ms | Candidate ms | Allocated bytes/op before → after |
+| --- | ---: | ---: | ---: |
+| x86 BCJ, 1 MiB | 0.536–0.552 | 0.471–0.472 | 1,050,088 → 616 |
+| `7Zip.LZMA.7z` | 6.309–6.357 | 2.049–2.199 | 74,320 → 13,064 |
+| `7Zip.LZMA2.7z` | 2.102–2.213 | 2.116–2.194 | 57,816 → 12,704 |
+| `Zip.bzip2.zip` | 5.457–5.563 | 4.586–4.723 | 494,749 → 494,749 |
+| `Zip.lzma.zip` | 2.073–2.339 | 2.051–2.140 | 11,488 → 11,488 |
+
+The filter used `Random(42).NextBytes` and a new decoder per operation.
+The archive cases included opening, reading all entries and disposal
+through `ExtractAllEntriesAsync` for 7Zip and `ReaderFactory` for ZIP.
+Concatenated output from both async overloads matched sync outside timing.
+With an input that yielded on each async read and returned at most 4 KiB,
+BCJ took 1.217–1.259 → 0.835–0.863 ms, 7Zip LZMA took 6.872–7.104 →
+2.243–2.462 ms and ZIP BZip2 took 6.232–6.608 → 4.922–4.965 ms.
+Yielding simulates suspension; it does not model disk latency.
+
+Longer checks used nine batches of 50 operations. An apparent slowdown
+in synchronous 7Zip LZMA did not repeat in three isolated processes per
+revision (2.047–2.097 → 2.036–2.088 ms). Yielding ZIP LZMA took
+2.547–2.559 → 2.464–2.481 ms. Yielding TAR LZip took 121.6–121.8 →
+120.6–120.8 ms, with 59,230 async source reads on each revision. The
+7Zip LZMA case yielded only three times per extraction: the synchronous
+folder open can already populate the packed stream cache.
+
+### Isolating the changes
+
+Separate runs disabled tiering and compared successive commits with six
+warmups and 20 operations per batch, reversing overload order. Absolute
+times differ from the default-tiering results above.
+
+1. `14faa1c5`: `Filter.ReadAsync(Memory<byte>)` transforms in place and
+   copies the tail directly into its window. On `7Zip.LZMA.7z` allocations
+   fell from 74,720 to 29,608 bytes, while time stayed near 10.6 ms.
+2. `7efd0c89`: sequential 7Zip opens the folder synchronously. Capturing
+   the packed stream's remaining length before initialization lets the
+   existing async decoder buffer eligible inputs without requiring exact
+   consumption of padding. Time fell to 3.00–3.23 ms and allocations to
+   13,464 bytes. Unknown lengths on shared input still require caution.
+3. `4da37151`: BZip2 output advances without an await when enough block
+   symbols remain to guarantee no refill. ZIP BZip2 took 11.18–11.49 →
+   4.98–5.00 ms. Block transitions still use async I/O, and async extraction
+   remains slower than the 3.48–3.54 ms synchronous control.
+
+For ongoing archive comparisons run `CrossFormatBenchmarks` with the same
+fixtures. Its extraction methods and buffer sizes differ from this probe.
+
 ## Steps 0–2 results
 
 Updated the guidance and implemented both scratch reuse changes. A temporary

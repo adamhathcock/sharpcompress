@@ -82,9 +82,9 @@ here. Use the [benchmark commands](README.md#running-benchmarks) and
 ## Finding hidden costs
 
 Following [Giorgi Dalakishvili's investigation](https://www.giorgi.dev/dotnet/finding-hidden-performance-problems-in-dotnet/),
-start with controls that should do comparable work. The first three cases
-are BCJ memory reads, 7Zip LZMA async extraction and BZip2 async decoding.
-Use those cases to validate the following tooling.
+start with controls that should do comparable work. Use the
+[first three comparisons](decoder-results.md#async-filter-7zip-lzma-and-bzip2-comparisons)
+to validate the following tooling.
 
 ### 4. Automate paired benchmark comparisons
 
@@ -130,6 +130,6 @@ Use fresh profiles before committing to any of these changes. The
 | --- | --- |
 | Legacy ZIP and metadata (12–14) | Does deferring async Shrink decode help open-only calls without changing error or cancellation timing? Require a larger workload before incremental decoding. Profile Reduce and Implode async loops and isolate directory scans from payloads on many-entry ZIPs. |
 | RAR (18) | Measure lazy `UnpackV1` PPMd creation separately from lazy `RarStream` initialization on stored and non-PPMd files. Check open-time errors, solid history, independent decoders and full extraction. |
-| Async filters (19) | Separate `Filter.Async.cs` array copies from CPU time for 7Zip LZMA/LZMA2, Copy, ZIP LZMA and TAR LZip. Check BCJ tails, short reads, slices, non-array memory and suspension. |
+| TAR LZip | The yielding `Tar.tar.lz` control made 59,230 async source reads per extraction on both revisions. Investigate bounded refills while preserving the trailer and any following member. |
 | Buffers (20) | Reprofile BZip2 symbol growth and selector arrays after TAR probe reuse. Compare direct multi-block, ZIP and 7Zip inputs. Measure pool misses and retained capacity for 7Zip Zstandard and TAR XZ/LZip. |
 | Simplifications | Independently test BZip2 span moves on small alphabets, ordinary `await` for RLE90 literals and repeats, buffered versus forwarded `WriteByte` on array-only and optimized streams, and shared ring replay helpers. Check byte-identical external decoding, virtual dispatch and wraparound. Earlier helper sharing slowed array reads. |
