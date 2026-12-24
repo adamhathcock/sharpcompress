@@ -112,6 +112,7 @@ public partial class ZipArchive
                     .WriteAsync(
                         entry.Key.NotNull("Entry Key is null"),
                         entryStream,
+                        entry.LastModifiedTime,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -141,6 +142,7 @@ public partial class ZipArchive
                     .WriteAsync(
                         entry.Key.NotNull("Entry Key is null"),
                         entryStream,
+                        entry.LastModifiedTime,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
