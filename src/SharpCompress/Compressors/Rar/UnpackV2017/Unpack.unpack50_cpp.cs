@@ -534,42 +534,12 @@ internal partial class Unpack
         {
             case FILTER_E8:
             case FILTER_E8E9:
-                {
-                    var FileOffset = (uint)WrittenFileSize;
-
-                    const uint FileSize = 0x1000000;
-                    var CmpByte2 = Flt.Type == FILTER_E8E9 ? (byte)0xe9 : (byte)0xe8;
-                    // DataSize is unsigned, so we use "CurPos+4" and not "DataSize-4"
-                    // to avoid overflow for DataSize<4.
-                    for (uint CurPos = 0; CurPos + 4 < DataSize; )
-                    {
-                        //x byte CurByte=*(Data++);
-                        var CurByte = __d[Data++];
-                        CurPos++;
-                        if (CurByte == 0xe8 || CurByte == CmpByte2)
-                        {
-                            var Offset = (CurPos + FileOffset) % FileSize;
-                            var Addr = RawGet4(__d, Data);
-
-                            // We check 0x80000000 bit instead of '< 0' comparison
-                            // not assuming int32 presence or uint size and endianness.
-                            if ((Addr & 0x80000000) != 0) // Addr<0
-                            {
-                                if (((Addr + Offset) & 0x80000000) == 0) // Addr+Offset>=0
-                                {
-                                    RawPut4(Addr + FileSize, __d, Data);
-                                }
-                            }
-                            else if (((Addr - FileSize) & 0x80000000) != 0) // Addr<FileSize
-                            {
-                                RawPut4(Addr - Offset, __d, Data);
-                            }
-
-                            Data += 4;
-                            CurPos += 4;
-                        }
-                    }
-                }
+                RarX86Filter.Decode(
+                    __d.AsSpan(0, (int)DataSize),
+                    (uint)WrittenFileSize,
+                    Flt.Type == FILTER_E8E9,
+                    rar5: true
+                );
                 return SrcData;
             case FILTER_ARM:
                 {
