@@ -355,14 +355,27 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
     {
         ThrowIfDisposed();
         ThrowHelper.ValidateReadArguments(buffer, offset, count);
-        if (count > 0)
+        return ReadCore(buffer.AsSpan(offset, count));
+    }
+
+#if !LEGACY_DOTNET
+    public override int Read(Span<byte> buffer)
+    {
+        ThrowIfDisposed();
+        return ReadCore(buffer);
+    }
+#endif
+
+    private int ReadCore(Span<byte> buffer)
+    {
+        if (!buffer.IsEmpty)
         {
             EnsureReadMode(ReadMode.Synchronous);
         }
 
         try
         {
-            return ReadCore(buffer, offset, count);
+            return Decode(buffer);
         }
         catch
         {
@@ -371,8 +384,9 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
         }
     }
 
-    private int ReadCore(byte[] buffer, int offset, int count)
+    private int Decode(Span<byte> buffer)
     {
+        var count = buffer.Length;
         if (_endReached)
         {
             return 0;
@@ -418,14 +432,13 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
                 HandleEndMarker();
             }
 
-            var read = _outWindow.Read(buffer, offset, toProcess);
+            var read = _outWindow.Read(buffer.Slice(total, toProcess));
             // Unknown-size raw LZMA can end without output; otherwise no progress is corruption.
             if (read == 0 && _availableBytes > 0)
             {
                 throw new DataErrorException();
             }
             total += read;
-            offset += read;
             _position += read;
             _availableBytes -= read;
 

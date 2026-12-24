@@ -10,6 +10,7 @@ for comparing memory, throughput and stream behavior.
 
 - [Archive comparisons](archive-performance-results.md) and [allocation studies](allocation-guidelines.md#completed-studies)
 - [Decoder scratch, buffering and async I/O](decoder-results.md)
+- [Choosing `IndexOf`, `IndexOfAny` or a scalar scan](span-searches.md)
 - [Partial entry reads](partial-read-results.md) and [entry failure audit](entry-failure-audit.md)
 - [JPEG baseline](image-measurements.md) and [optimization results](image-optimization-results.md)
 

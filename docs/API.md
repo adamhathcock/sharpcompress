@@ -1021,6 +1021,8 @@ array-based async signatures are unchanged.
 
 `SharpCompressStream` rejects reading and starting recording after disposal. Its pooled ring buffer is released even when disposal of the underlying stream fails.
 
+On .NET 8 and later, `LzmaStream.Read(Span<byte>)` decodes directly into the supplied slice from the output window. It follows the same read-mode restrictions as synchronous array reads.
+
 `LzmaStream` also rejects reads and writes after disposal. Failed initialization releases internal buffers without closing the supplied stream; successful construction retains the specified `leaveOpen` semantics. Disposal releases internal buffers even if finalization or underlying stream disposal throws.
 
 On modern .NET targets, async LZMA2 reads may prefetch the current compressed

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Filters;
+using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.PPMd.H;
 using SharpCompress.Compressors.RLE90;
 using Xunit;
@@ -15,6 +16,160 @@ namespace SharpCompress.Test.Streams;
 
 public class DecoderScratchTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(79)]
+    [InlineData(80)]
+    [InlineData(512)]
+    [InlineData(4096)]
+    public void Bcj2_Follows_Calls_Jumps_And_Split_Conditional_Jumps(int size)
+    {
+        // Put the conditional jump prefix at the last byte of a 512-byte refill.
+        var main = new byte[518];
+        byte[] suffix = [0x0f, 0x85, 0xe8, 0xe9, 0x90, 0x0f, 0x90];
+        suffix.CopyTo(main, 511);
+        using var input = new MemoryStream(main);
+        using var calls = new MemoryStream([0, 0, 2, 0x0b]);
+        using var jumps = new MemoryStream([0, 0, 2, 6, 0, 0, 2, 0x10]);
+        using var control = new MemoryStream([0, 0xff, 0xff, 0xff, 0xfe]);
+        using var decoder = new Bcj2DecoderStream([input, calls, jumps, control]);
+        var buffer = new byte[size + 2];
+        using var output = new MemoryStream();
+        int read;
+        while ((read = decoder.Read(buffer, 1, size)) != 0)
+        {
+            output.Write(buffer, 1, read);
+            if (output.Length == 512)
+            {
+                Assert.Equal(512, input.Position);
+                Assert.Equal(0, jumps.Position);
+                Assert.Equal(0, calls.Position);
+            }
+            Assert.Equal(0, buffer[0]);
+            Assert.Equal(0, buffer[size + 1]);
+        }
+        var expected = new byte[530];
+        byte[] decoded =
+        [
+            0x0f,
+            0x85,
+            1,
+            0,
+            0,
+            0,
+            0xe8,
+            1,
+            0,
+            0,
+            0,
+            0xe9,
+            1,
+            0,
+            0,
+            0,
+            0x90,
+            0x0f,
+            0x90,
+        ];
+        decoded.CopyTo(expected, 511);
+        Assert.Equal(expected, output.ToArray());
+    }
+
+    [Fact]
+    public void Bcj2_Delays_Truncated_Call_Until_Operand_Is_Requested()
+    {
+        var main = new byte[81];
+        main[79] = 0xe8;
+        using var input = new MemoryStream(main);
+        using var calls = new MemoryStream([0, 0, 0]);
+        using var control = new MemoryStream([0, 0x80, 0, 0, 0]);
+        using var decoder = new Bcj2DecoderStream([input, calls, Stream.Null, control]);
+        Assert.Equal(80, decoder.Read(new byte[80], 0, 80));
+        Assert.Equal(80, input.Position);
+        Assert.Equal(0, calls.Position);
+        Assert.Throws<IncompleteArchiveException>(() => decoder.ReadByte());
+    }
+
+    [Fact]
+    public void RiscV_Branch_Position_Is_Independent_Of_Array_Offset()
+    {
+        byte[] packed = [0xef, 0, 0, 0, 0, 0, 0, 0];
+        using var decoder = new BCJFilterRISCV(false, new MemoryStream(packed));
+        var output = new byte[packed.Length + 3];
+        Assert.Equal(packed.Length, decoder.Read(output, 3, packed.Length));
+        Assert.Equal(packed, output.AsSpan(3).ToArray());
+    }
+
+#if !LEGACY_DOTNET
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(17)]
+    public void Bcj_Span_Reads_Preserve_Split_Instructions_And_Guards(int length)
+    {
+        byte[] packed = [0x90, 0xe8, 6, 0, 0, 0, 0xe9, 11, 0, 0, 0, 0xe8, 1, 2];
+        byte[] expected = [0x90, 0xe8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0, 0xe8, 1, 2];
+        using var filter = new BCJFilter(false, new MemoryStream(packed));
+        Span<byte> buffer = stackalloc byte[19];
+        buffer.Fill(0xcc);
+        using var output = new MemoryStream();
+        int read;
+        while ((read = filter.Read(buffer.Slice(1, length))) > 0)
+        {
+            output.Write(buffer.Slice(1, read));
+            Assert.Equal(0, filter.Read(Span<byte>.Empty));
+            Assert.Equal(0xcc, buffer[0]);
+            Assert.Equal(0xcc, buffer[length + 1]);
+        }
+        Assert.Equal(expected, output.ToArray());
+    }
+
+    [Fact]
+    public void Bcj2_Span_Reads_Resume_Across_Converted_Address()
+    {
+        using var decoder = new Bcj2DecoderStream([
+            new MemoryStream([0xe8, 0x90]),
+            new MemoryStream([0, 0, 0, 6]),
+            Stream.Null,
+            new MemoryStream([0, 0x80, 0, 0, 0]),
+        ]);
+        Span<byte> output = stackalloc byte[6];
+        Assert.Equal(2, decoder.Read(output.Slice(0, 2)));
+        Assert.Equal(0, decoder.Read(Span<byte>.Empty));
+        Assert.Equal(4, decoder.Read(output.Slice(2)));
+        Assert.Equal(0, decoder.Read(output));
+        Assert.Equal(new byte[] { 0xe8, 1, 0, 0, 0, 0x90 }, output.ToArray());
+    }
+#endif
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(31)]
+    [InlineData(8191)]
+    public void X86_Filter_Finds_Dense_And_Distant_Branches_And_Leaves_The_Tail(int prefix)
+    {
+        var data = new byte[prefix + 14];
+        byte[] instructions = [0xe8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0, 0xe8, 1, 2, 3];
+        instructions.CopyTo(data, prefix);
+        var original = (byte[])data.Clone();
+        using var output = new MemoryStream();
+        using var encoder = new BCJFilter(true, output);
+        encoder.Write(data, 0, data.Length);
+        Assert.Equal(
+            prefix + 5,
+            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(prefix + 1))
+        );
+        Assert.Equal(
+            prefix + 10,
+            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(prefix + 6))
+        );
+        uint state = 0;
+        BranchExecFilter.X86Converter(data, 0, ref state);
+        Assert.Equal(original, data);
+    }
+
 #if !LEGACY_DOTNET
     [Theory]
     [InlineData(1)]

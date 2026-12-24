@@ -11,16 +11,16 @@ internal class BCJFilterRISCV : Filter
     public BCJFilterRISCV(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 8) => _pos = 0;
 
-    private int Decode(Span<byte> buffer, int offset, int count)
+    private int Decode(Span<byte> buffer)
     {
-        if (count < 8)
+        if (buffer.Length < 8)
         {
             return 0;
         }
 
-        var end = offset + count - 8;
+        var end = buffer.Length - 8;
         int i;
-        for (i = offset; i <= end; i += 2)
+        for (i = 0; i <= end; i += 2)
         {
             uint inst = buffer[i];
             if (inst == 0xEF)
@@ -93,21 +93,20 @@ internal class BCJFilterRISCV : Filter
                 i += 8 - 2;
             }
         }
-        i -= offset;
         _pos += i;
         return i;
     }
 
-    private int Encode(Span<byte> buffer, int offset, int count)
+    private int Encode(Span<byte> buffer)
     {
-        if (count < 8)
+        if (buffer.Length < 8)
         {
             return 0;
         }
 
-        var end = offset + count - 8;
+        var end = buffer.Length - 8;
         int i;
-        for (i = offset; i <= end; i += 2)
+        for (i = 0; i <= end; i += 2)
         {
             uint inst = buffer[i];
             if (inst == 0xEF)
@@ -186,20 +185,10 @@ internal class BCJFilterRISCV : Filter
                 i += 8 - 2;
             }
         }
-        i -= offset;
         _pos += i;
         return i;
     }
 
-    protected override int Transform(Span<byte> buffer, int offset, int count)
-    {
-        if (_isEncoder)
-        {
-            return Encode(buffer, offset, count);
-        }
-        else
-        {
-            return Decode(buffer, offset, count);
-        }
-    }
+    protected override int Transform(Span<byte> buffer) =>
+        _isEncoder ? Encode(buffer) : Decode(buffer);
 }

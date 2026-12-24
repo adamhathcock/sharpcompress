@@ -1,5 +1,88 @@
 # Decoder performance results
 
+## BCJ searches and synchronous span I/O
+
+Compared `5265646e` with `cfc3e2e` (x86: `e6e2f108` and `6c05234`;
+filter slices and BCJ2: `52f20a1`; LZMA reads: `a6895f7`; LZMA2 writes:
+`cfc3e2e`). A temporary Release probe ran on macOS ARM64, SDK 10.0.405,
+.NET 10 with default tiering. Each case warmed for 1.1 seconds, then ran
+seven batches with at least three operations per batch. Times below are
+the two process medians in microseconds per operation, rounded. Fresh
+processes ran in baseline, candidate, candidate, baseline order. The
+first baseline overlapped part of the test suite; compare the second
+baseline for a quieter control. These are warm, combined measurements.
+
+| Operation | Baseline µs | Candidate µs |
+| --- | ---: | ---: |
+| x86 conversion, `Original/exe/test.exe` | 20.78 / 19.50 | 6.71 / 6.71 |
+| x86 conversion, 64 KiB random | 30.33 / 28.56 | 7.56 / 7.51 |
+| x86 conversion, 64 KiB zero | 31.35 / 25.73 | 2.03 / 2.05 |
+| x86 conversion, call every five bytes | 27.72 / 25.57 | 16.24 / 16.20 |
+| x86 conversion, two branches per 16 bytes | 31.77 / 24.38 | 21.55 / 21.57 |
+| 7Zip x86 filter, 4 KiB span | 479 / 481 | 202 / 206 |
+| XZ x86 filter, 4 KiB span | 492 / 493 | 189 / 183 |
+| BCJ2 literals, 4-byte span | 315 / 315 | 226 / 225 |
+| BCJ2 literals, 4 KiB span | 188 / 187 | 186 / 186 |
+| Compressed LZMA, 4 KiB span | 45,230 / 44,650 | 44,777 / 44,350 |
+| Stored LZMA2 chunks, 4 KiB span | 50.86 / 47.41 | 35.43 / 35.35 |
+| LZMA2 input buffering, 4 KiB span | 34.62 / 39.59 | 27.74 / 27.01 |
+
+Conversion includes copying the original bytes before each call. The
+two-branch case repeats the x86 pattern from `XzBcjBenchmarks`. Starting
+`IndexOfAny` immediately after each operand tripled time on that pattern.
+Checking nearby bytes directly and loading and storing the operand with
+`BinaryPrimitives` kept both dense controls faster than baseline.
+
+Stream reads include construction through disposal, with output at offset
+five. Input was 1 MiB of `Random(42)` bytes, except for BCJ2 (64 KiB of
+`01`). The stored case uses sixteen 64 KiB LZMA2 chunks. Output SHA-256
+matched across builds outside timing. The write probe reset the buffer
+position after each MiB to isolate copying; the chunk-boundary test checks
+encoded output. No compression speedup is implied. Compressed LZMA and
+large BCJ2 reads showed little change. No new pool or retained buffer was
+introduced. Cold starts, x64 and Windows runtime performance remain unmeasured.
+
+### `IndexOfAny` follow-up: RAR and BCJ2
+
+Compared `b423d754` with the RAR (`26f8195`) and BCJ2 (`d9d2c42`) changes
+on the same macOS ARM64 host, .NET 10 Release with default tiering. A
+temporary probe ran baseline, candidate, candidate, baseline in fresh
+processes. Each case warmed for 600 ms and measured seven batches. Values
+are the two process medians in µs. Output SHA-256 matched across builds.
+
+| Filter and input | Baseline µs | Candidate µs |
+| --- | ---: | ---: |
+| RAR5 E8, `test.exe` | 35.64 / 35.33 | 5.03 / 5.02 |
+| RAR5 E8/E9, `test.exe` | 35.37 / 35.01 | 6.37 / 6.36 |
+| RAR VM E8/E9, `test.exe` | 34.82 / 34.81 | 6.41 / 6.43 |
+| RAR5 E8/E9, E8 every eight bytes | 34.29 / 34.31 | 20.61 / 20.63 |
+| RAR VM E8/E9, E8 every eight bytes | 31.81 / 31.99 | 20.68 / 20.64 |
+| BCJ2 random, 4 KiB reads | 191.11 / 199.22 | 15.63 / 15.45 |
+| BCJ2 E8 every five bytes, 4 KiB reads | 211.96 / 224.83 | 128.52 / 128.99 |
+| BCJ2 random, single-byte array reads | 244.50 / 229.35 | 217.17 / 217.24 |
+
+The RAR probe copied each input and invoked the existing filter entry points
+with file offset `0x1234567`. E8 uses `IndexOf`; E8/E9 uses `IndexOfAny`.
+Searching immediately after every operand slowed the eight-byte pattern.
+Checking the first eight positions directly removed that regression. The
+VM retains the full offset; RAR5 wraps it at 16 MiB.
+
+Synthetic inputs were 64 KiB, using `Random(42)` or E8 in zero-filled data.
+BCJ2 included stream construction and disposal with zero control bytes
+(no converted addresses). The speedup includes replacing the byte iterator.
+On modern targets, a 512-byte stack buffer takes at most one main byte per
+five requested output bytes. This bounds expansion without retained scratch.
+Tests exercise converted addresses, split `0F` prefixes, truncation and
+stream positions. These warm filter measurements do not predict whole-archive
+throughput, cold starts or performance on other architectures.
+
+**RISC-V experiment rejected.** Searching for `EF`, `17` and `97` and
+rounding odd matches to the next halfword reduced random-input time by 44%.
+It increased time by 90% for `EF` every four bytes, 138% every eight bytes
+and 103% at odd offsets. Kept the aligned two-byte stride. Directory splitting
+already uses `IndexOfAny`; signature scanning and PAX field parsing each
+search for a single value at a time.
+
 ## Async filter, 7Zip LZMA and BZip2 comparisons
 
 Compared `2ae23ec5` with `4da37151` on macOS ARM64, .NET 10 Release,

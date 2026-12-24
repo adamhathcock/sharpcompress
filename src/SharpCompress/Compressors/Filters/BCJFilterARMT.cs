@@ -9,12 +9,12 @@ internal class BCJFilterARMT : Filter
     public BCJFilterARMT(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 4) => _pos = 4;
 
-    protected override int Transform(System.Span<byte> buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer)
     {
-        var end = offset + count - 4;
+        var end = buffer.Length - 4;
         int i;
 
-        for (i = offset; i <= end; i += 2)
+        for (i = 0; i <= end; i += 2)
         {
             if ((buffer[i + 1] & 0xF8) == 0xF0 && (buffer[i + 3] & 0xF8) == 0xF8)
             {
@@ -28,11 +28,11 @@ internal class BCJFilterARMT : Filter
                 int dest;
                 if (_isEncoder)
                 {
-                    dest = src + (_pos + i - offset);
+                    dest = src + (_pos + i);
                 }
                 else
                 {
-                    dest = src - (_pos + i - offset);
+                    dest = src - (_pos + i);
                 }
 
                 dest >>>= 1;
@@ -44,7 +44,6 @@ internal class BCJFilterARMT : Filter
             }
         }
 
-        i -= offset;
         _pos += i;
         return i;
     }

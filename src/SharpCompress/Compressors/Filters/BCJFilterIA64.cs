@@ -45,12 +45,12 @@ internal class BCJFilterIA64 : Filter
     public BCJFilterIA64(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 16) => _pos = 0;
 
-    protected override int Transform(System.Span<byte> buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer)
     {
-        var end = offset + count - 16;
+        var end = buffer.Length - 16;
         int i;
 
-        for (i = offset; i <= end; i += 16)
+        for (i = 0; i <= end; i += 16)
         {
             var instrTemplate = buffer[i] & 0x1F;
             var mask = BRANCH_TABLE[instrTemplate];
@@ -85,11 +85,11 @@ internal class BCJFilterIA64 : Filter
                 int dest;
                 if (_isEncoder)
                 {
-                    dest = src + (_pos + i - offset);
+                    dest = src + (_pos + i);
                 }
                 else
                 {
-                    dest = src - (_pos + i - offset);
+                    dest = src - (_pos + i);
                 }
 
                 dest >>>= 4;
@@ -108,7 +108,6 @@ internal class BCJFilterIA64 : Filter
             }
         }
 
-        i -= offset;
         _pos += i;
         return i;
     }

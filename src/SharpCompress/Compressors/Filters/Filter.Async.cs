@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,90 +14,31 @@ internal abstract partial class Filter
         CancellationToken cancellationToken
     )
     {
-        var size = 0;
-
-        if (_transformed > 0)
-        {
-            var copySize = _transformed;
-            if (copySize > count)
-            {
-                copySize = count;
-            }
-            Buffer.BlockCopy(_tail, 0, buffer, offset, copySize);
-            _transformed -= copySize;
-            _read -= copySize;
-            offset += copySize;
-            count -= copySize;
-            size += copySize;
-            Buffer.BlockCopy(_tail, copySize, _tail, 0, _read);
-        }
+        var ready = StartRead(buffer.AsSpan(offset, count), out var inSize);
+        offset += ready;
+        count -= ready;
         if (count == 0)
         {
-            return size;
+            return ready;
         }
-
-        var inSize = _read;
-        if (inSize > count)
-        {
-            inSize = count;
-        }
-        Buffer.BlockCopy(_tail, 0, buffer, offset, inSize);
-        _read -= inSize;
-        Buffer.BlockCopy(_tail, inSize, _tail, 0, _read);
         while (!_endReached && inSize < count)
         {
-            var baseRead = await _baseStream
+            var read = await _baseStream
                 .ReadAsync(buffer, offset + inSize, count - inSize, cancellationToken)
                 .ConfigureAwait(false);
-            inSize += baseRead;
-            if (baseRead == 0)
-            {
-                _endReached = true;
-            }
+            inSize += read;
+            _endReached = read == 0;
         }
         while (!_endReached && _read < _tail.Length)
         {
-            var baseRead = await _baseStream
+            var read = await _baseStream
                 .ReadAsync(_tail, _read, _tail.Length - _read, cancellationToken)
                 .ConfigureAwait(false);
-            _read += baseRead;
-            if (baseRead == 0)
-            {
-                _endReached = true;
-            }
+            _read += read;
+            _endReached = read == 0;
         }
-
-        if (inSize > _tail.Length)
-        {
-            _transformed = Transform(buffer, offset, inSize);
-            offset += _transformed;
-            count -= _transformed;
-            size += _transformed;
-            inSize -= _transformed;
-            _transformed = 0;
-        }
-
-        if (count == 0)
-        {
-            return size;
-        }
-
-        Buffer.BlockCopy(buffer, offset, _window, 0, inSize);
-        Buffer.BlockCopy(_tail, 0, _window, inSize, _read);
-        if (inSize + _read > _tail.Length)
-        {
-            _transformed = Transform(_window, 0, inSize + _read);
-        }
-        else
-        {
-            _transformed = inSize + _read;
-        }
-        Buffer.BlockCopy(_window, 0, buffer, offset, inSize);
-        Buffer.BlockCopy(_window, inSize, _tail, 0, _read);
-        size += inSize;
-        _transformed -= inSize;
-
-        return size;
+        FinishRead(buffer.AsSpan(offset, inSize));
+        return ready + inSize;
     }
 
 #if !LEGACY_DOTNET
@@ -107,92 +47,30 @@ internal abstract partial class Filter
         CancellationToken cancellationToken = default
     )
     {
-        var size = 0;
-        var offset = 0;
-        var count = buffer.Length;
-
-        if (_transformed > 0)
+        var ready = StartRead(buffer.Span, out var inSize);
+        buffer = buffer.Slice(ready);
+        if (buffer.IsEmpty)
         {
-            var copySize = _transformed;
-            if (copySize > count)
-            {
-                copySize = count;
-            }
-            _tail.AsSpan(0, copySize).CopyTo(buffer.Span.Slice(offset, copySize));
-            _transformed -= copySize;
-            _read -= copySize;
-            offset += copySize;
-            count -= copySize;
-            size += copySize;
-            Buffer.BlockCopy(_tail, copySize, _tail, 0, _read);
+            return ready;
         }
-        if (count == 0)
+        while (!_endReached && inSize < buffer.Length)
         {
-            return size;
-        }
-
-        var inSize = _read;
-        if (inSize > count)
-        {
-            inSize = count;
-        }
-        _tail.AsSpan(0, inSize).CopyTo(buffer.Span.Slice(offset, inSize));
-        _read -= inSize;
-        Buffer.BlockCopy(_tail, inSize, _tail, 0, _read);
-        while (!_endReached && inSize < count)
-        {
-            var baseRead = await _baseStream
-                .ReadAsync(buffer.Slice(offset + inSize, count - inSize), cancellationToken)
+            var read = await _baseStream
+                .ReadAsync(buffer.Slice(inSize), cancellationToken)
                 .ConfigureAwait(false);
-            inSize += baseRead;
-            if (baseRead == 0)
-            {
-                _endReached = true;
-            }
+            inSize += read;
+            _endReached = read == 0;
         }
         while (!_endReached && _read < _tail.Length)
         {
-            var baseRead = await _baseStream
-                .ReadAsync(_tail.AsMemory(_read, _tail.Length - _read), cancellationToken)
+            var read = await _baseStream
+                .ReadAsync(_tail.AsMemory(_read), cancellationToken)
                 .ConfigureAwait(false);
-            _read += baseRead;
-            if (baseRead == 0)
-            {
-                _endReached = true;
-            }
+            _read += read;
+            _endReached = read == 0;
         }
-
-        if (inSize > _tail.Length)
-        {
-            _transformed = Transform(buffer.Span.Slice(offset, inSize), 0, inSize);
-            offset += _transformed;
-            count -= _transformed;
-            size += _transformed;
-            inSize -= _transformed;
-            _transformed = 0;
-        }
-
-        if (count == 0)
-        {
-            return size;
-        }
-
-        buffer.Span.Slice(offset, inSize).CopyTo(_window);
-        Buffer.BlockCopy(_tail, 0, _window, inSize, _read);
-        if (inSize + _read > _tail.Length)
-        {
-            _transformed = Transform(_window, 0, inSize + _read);
-        }
-        else
-        {
-            _transformed = inSize + _read;
-        }
-        _window.AsSpan(0, inSize).CopyTo(buffer.Span.Slice(offset, inSize));
-        _window.AsSpan(inSize, _read).CopyTo(_tail.AsSpan());
-        size += inSize;
-        _transformed -= inSize;
-
-        return size;
+        FinishRead(buffer.Span.Slice(0, inSize));
+        return ready + inSize;
     }
 #endif
 
@@ -204,7 +82,7 @@ internal abstract partial class Filter
         CancellationToken cancellationToken
     )
     {
-        Transform(buffer, offset, count);
+        Transform(buffer.AsSpan(offset, count));
         await _baseStream
             .WriteAsync(buffer, offset, count, cancellationToken)
             .ConfigureAwait(false);
@@ -218,7 +96,7 @@ internal abstract partial class Filter
     {
         // Encoding mutates its input, so preserve the caller's read-only memory.
         var array = buffer.ToArray();
-        Transform(array, 0, array.Length);
+        Transform(array);
         await _baseStream.WriteAsync(array, cancellationToken).ConfigureAwait(false);
     }
 #endif

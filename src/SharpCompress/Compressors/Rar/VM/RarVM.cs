@@ -1150,54 +1150,16 @@ internal sealed class RarVM : BitInput
             case VMStandardFilters.VMSF_E8E9:
                 {
                     var dataSize = R[4];
-                    long fileOffset = R[6] & unchecked((int)0xFFffFFff);
-
-                    if (dataSize >= VM_GLOBALMEMADDR)
+                    if (dataSize <= 4 || dataSize >= VM_GLOBALMEMADDR)
                     {
                         break;
                     }
-                    var fileSize = 0x1000000;
-                    var cmpByte2 = (byte)(
-                        (filterType == VMStandardFilters.VMSF_E8E9) ? 0xe9 : 0xe8
+                    RarX86Filter.Decode(
+                        mem.AsSpan(0, dataSize),
+                        (uint)R[6],
+                        filterType == VMStandardFilters.VMSF_E8E9,
+                        rar5: false
                     );
-                    for (var curPos = 0; curPos < dataSize - 4; )
-                    {
-                        var curByte = mem[curPos++];
-                        if (curByte == 0xe8 || curByte == cmpByte2)
-                        {
-                            //		#ifdef PRESENT_INT32
-                            //		            sint32 Offset=CurPos+FileOffset;
-                            //		            sint32 Addr=GET_VALUE(false,Data);
-                            //		            if (Addr<0)
-                            //		            {
-                            //		              if (Addr+Offset>=0)
-                            //		                SET_VALUE(false,Data,Addr+FileSize);
-                            //		            }
-                            //		            else
-                            //		              if (Addr<FileSize)
-                            //		                SET_VALUE(false,Data,Addr-Offset);
-                            //		#else
-                            var offset = curPos + fileOffset;
-                            long Addr = GetValue(false, mem, curPos);
-                            if ((Addr & unchecked((int)0x80000000)) != 0)
-                            {
-                                if (((Addr + offset) & unchecked((int)0x80000000)) == 0)
-                                {
-                                    SetValue(false, mem, curPos, (int)Addr + fileSize);
-                                }
-                            }
-                            else
-                            {
-                                if (((Addr - fileSize) & unchecked((int)0x80000000)) != 0)
-                                {
-                                    SetValue(false, mem, curPos, (int)(Addr - offset));
-                                }
-                            }
-
-                            //		#endif
-                            curPos += 4;
-                        }
-                    }
                 }
                 break;
 

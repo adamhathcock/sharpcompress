@@ -5,6 +5,7 @@
  */
 
 using System;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using SharpCompress.Common;
 
@@ -34,11 +35,13 @@ public sealed class BranchExecFilter
         X86Converter(buf, buf.Length, ip, ref state);
     }
 
-    internal static int X86Converter(byte[] buf, int count, uint ip, ref uint state)
-    {
-        var mask_to_allowed_status = new[] { true, true, true, false, true, false, false, false };
+    internal static int X86Converter(byte[] buf, int count, uint ip, ref uint state) =>
+        ConvertX86(buf.AsSpan(0, count), ip, ref state, encode: false);
 
-        var mask_to_bit_num = new byte[] { 0, 1, 2, 2, 3, 3, 3, 3 };
+    internal static int ConvertX86(Span<byte> buf, uint ip, ref uint state, bool encode)
+    {
+        ReadOnlySpan<byte> mask_to_allowed_status = [1, 1, 1, 0, 1, 0, 0, 0];
+        ReadOnlySpan<byte> mask_to_bit_num = [0, 1, 2, 2, 3, 3, 3, 3];
 
         int i;
         var prev_pos = -1;
@@ -47,21 +50,30 @@ public sealed class BranchExecFilter
         uint dest;
         uint j;
         byte b;
-        var pos = ip;
-
-        var size = (uint)count;
-
-        if (size <= 4)
+        // Leave incomplete instructions for the next input block.
+        var size = buf.Length - 4;
+        if (size <= 0)
         {
             return 0;
         }
 
-        size -= 4;
         for (i = 0; i < size; ++i)
         {
             if ((buf[i] & 0xFE) != 0xE8)
             {
-                continue;
+                // Stay scalar for a few bytes after the four-byte operand. Executable
+                // code can have very short gaps between successive calls and jumps.
+                if (i - prev_pos <= 12)
+                {
+                    continue;
+                }
+                var skip = buf.Slice(i, size - i).IndexOfAny((byte)0xE8, (byte)0xE9);
+                if (skip < 0)
+                {
+                    i = size;
+                    break;
+                }
+                i += skip;
             }
 
             prev_pos = i - prev_pos;
@@ -74,8 +86,8 @@ public sealed class BranchExecFilter
                 prev_mask = (prev_mask << (prev_pos - 1)) & 7;
                 if (prev_mask != 0)
                 {
-                    b = buf[i + 4 - mask_to_bit_num[prev_mask]];
-                    if (!mask_to_allowed_status[prev_mask] || X86TestByte(b))
+                    b = buf[i + 4 - mask_to_bit_num[(int)prev_mask]];
+                    if (mask_to_allowed_status[(int)prev_mask] == 0 || X86TestByte(b))
                     {
                         prev_pos = i;
                         prev_mask = (prev_mask << 1) | 1;
@@ -88,21 +100,19 @@ public sealed class BranchExecFilter
 
             if (X86TestByte(buf[i + 4]))
             {
-                src =
-                    ((uint)buf[i + 4] << 24)
-                    | ((uint)buf[i + 3] << 16)
-                    | ((uint)buf[i + 2] << 8)
-                    | buf[i + 1];
+                var operand = buf.Slice(i + 1, 4);
+                src = BinaryPrimitives.ReadUInt32LittleEndian(operand);
 
                 while (true)
                 {
-                    dest = src - (pos + (uint)i + 5);
+                    var pc = ip + (uint)i + 5;
+                    dest = encode ? src + pc : src - pc;
                     if (prev_mask == 0)
                     {
                         break;
                     }
 
-                    j = mask_to_bit_num[prev_mask] * 8u;
+                    j = mask_to_bit_num[(int)prev_mask] * 8u;
                     b = (byte)(dest >> (24 - (int)j));
                     if (!X86TestByte(b))
                     {
@@ -114,10 +124,7 @@ public sealed class BranchExecFilter
 
                 dest &= 0x01FFFFFF;
                 dest |= 0 - (dest & 0x01000000);
-                buf[i + 1] = (byte)dest;
-                buf[i + 2] = (byte)(dest >> 8);
-                buf[i + 3] = (byte)(dest >> 16);
-                buf[i + 4] = (byte)(dest >> 24);
+                BinaryPrimitives.WriteUInt32LittleEndian(operand, dest);
                 i += 4;
             }
             else
