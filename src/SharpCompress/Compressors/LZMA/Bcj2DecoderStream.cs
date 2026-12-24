@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -85,7 +85,10 @@ internal class Bcj2DecoderStream : DecoderStream2
     private readonly RangeDecoder _mRangeDecoder;
     private readonly StatusDecoder[] _mStatusDecoder;
     private long _mWritten;
-    private readonly IEnumerator<byte> _mIter;
+    private byte _previous;
+    private int _pendingBranch = -1;
+    private uint _address;
+    private int _addressBytes;
     private bool _mFinished;
     private bool _isDisposed;
 
@@ -106,8 +109,6 @@ internal class Bcj2DecoderStream : DecoderStream2
         {
             _mStatusDecoder[i] = new StatusDecoder();
         }
-
-        _mIter = Run().GetEnumerator();
     }
 
     protected override void Dispose(bool disposing)
@@ -149,24 +150,36 @@ internal class Bcj2DecoderStream : DecoderStream2
 
     private int ReadCore(Span<byte> buffer)
     {
-        var count = buffer.Length;
-        if (count == 0 || _mFinished)
+        if (buffer.IsEmpty || _mFinished)
         {
             return 0;
         }
 
-        for (var i = 0; i < count; i++)
+        var written = 0;
+        while (written < buffer.Length)
         {
-            if (!_mIter.MoveNext())
+#if !LEGACY_DOTNET
+            if (buffer.Length - written >= 80 && _pendingBranch < 0 && _addressBytes == 0)
             {
-                _mFinished = true;
-                return i;
+                written += ReadBulk(buffer.Slice(written));
+                if (_mFinished)
+                {
+                    break;
+                }
             }
-
-            buffer[i] = _mIter.Current;
+#endif
+            if (written == buffer.Length)
+            {
+                break;
+            }
+            var value = ReadByte();
+            if (value < 0)
+            {
+                break;
+            }
+            buffer[written++] = (byte)value;
         }
-
-        return count;
+        return written;
     }
 
     public override Task<int> ReadAsync(
@@ -188,83 +201,110 @@ internal class Bcj2DecoderStream : DecoderStream2
             return -1;
         }
 
-        if (!_mIter.MoveNext())
+        // Defer the side streams until the caller requests the byte after the opcode.
+        if (_pendingBranch >= 0)
+        {
+            var index = _pendingBranch;
+            _pendingBranch = -1;
+            if (_mStatusDecoder[index].Decode(_mRangeDecoder) != 0)
+            {
+                _address = ReadAddress(index);
+                _addressBytes = 4;
+            }
+        }
+        if (_addressBytes > 0)
+        {
+            _previous = (byte)_address;
+            _address >>= 8;
+            _addressBytes--;
+            _mWritten++;
+            return _previous;
+        }
+        var value = _mMainStream.ReadByte();
+        if (value < 0)
         {
             _mFinished = true;
             return -1;
         }
-
-        return _mIter.Current;
+        if (IsJ(_previous, (byte)value))
+        {
+            _pendingBranch = GetIndex(_previous, (byte)value);
+        }
+        _previous = (byte)value;
+        _mWritten++;
+        return value;
     }
 
-    public IEnumerable<byte> Run()
+    private uint ReadAddress(int index)
     {
-        const uint kBurstSize = (1u << 18);
-
-        byte prevByte = 0;
-        uint processedBytes = 0;
-        for (; ; )
+        var stream = index < 256 ? _mCallStream : _mJumpStream;
+        uint source = 0;
+        for (var i = 0; i < 4; i++)
         {
-            byte b = 0;
-            uint i;
-            for (i = 0; i < kBurstSize; i++)
+            var value = stream.ReadByte();
+            if (value < 0)
             {
-                var tmp = _mMainStream.ReadByte();
-                if (tmp < 0)
-                {
-                    yield break;
-                }
-
-                b = (byte)tmp;
-                _mWritten++;
-                yield return b;
-                if (IsJ(prevByte, b))
-                {
-                    break;
-                }
-
-                prevByte = b;
+                throw new IncompleteArchiveException("Unexpected end of stream.");
             }
+            source = (source << 8) | (uint)value;
+        }
+        return source - (uint)(_mWritten + 4);
+    }
 
-            processedBytes += i;
-            if (i == kBurstSize)
+#if !LEGACY_DOTNET
+    private int ReadBulk(Span<byte> output)
+    {
+        Span<byte> scratch = stackalloc byte[512];
+        var written = 0;
+        // Each main byte expands to at most five bytes. Bound the read so even
+        // an all-branch input never consumes bytes needed by the next request.
+        while (output.Length - written >= 80)
+        {
+            var count = Math.Min(scratch.Length, (output.Length - written) / 5);
+            var read = _mMainStream.Read(scratch.Slice(0, count));
+            if (read == 0)
             {
-                continue;
+                _mFinished = true;
+                break;
             }
-
-            if (_mStatusDecoder[GetIndex(prevByte, b)].Decode(_mRangeDecoder) == 1)
+            var input = scratch.Slice(0, read);
+            while (!input.IsEmpty)
             {
-                var s = (b == 0xE8) ? _mCallStream : _mJumpStream;
-
-                uint src = 0;
-                for (i = 0; i < 4; i++)
+                if (!IsJ(_previous, input[0]))
                 {
-                    var b0 = s.ReadByte();
-                    if (b0 < 0)
+                    // Include the 0F prefix in the literal run. The next byte
+                    // may be a conditional jump, even across a refill.
+                    var next = input.IndexOfAny((byte)0xe8, (byte)0xe9, (byte)0x0f);
+                    if (next < 0)
                     {
-                        throw new IncompleteArchiveException("Unexpected end of stream.");
+                        next = input.Length;
                     }
-
-                    src <<= 8;
-                    src |= (uint)b0;
+                    else if (input[next] == 0x0f)
+                    {
+                        next++;
+                    }
+                    input.Slice(0, next).CopyTo(output.Slice(written));
+                    _previous = input[next - 1];
+                    input = input.Slice(next);
+                    written += next;
+                    _mWritten += next;
+                    continue;
                 }
-
-                var dest = src - (uint)(_mWritten + 4);
+                var index = GetIndex(_previous, input[0]);
+                _previous = output[written++] = input[0];
+                input = input.Slice(1);
                 _mWritten++;
-                yield return (byte)dest;
-                _mWritten++;
-                yield return (byte)(dest >> 8);
-                _mWritten++;
-                yield return (byte)(dest >> 16);
-                _mWritten++;
-                yield return (byte)(dest >> 24);
-                prevByte = (byte)(dest >> 24);
-                processedBytes += 4;
-            }
-            else
-            {
-                prevByte = b;
+                if (_mStatusDecoder[index].Decode(_mRangeDecoder) != 0)
+                {
+                    var address = ReadAddress(index);
+                    BinaryPrimitives.WriteUInt32LittleEndian(output.Slice(written), address);
+                    _previous = (byte)(address >> 24);
+                    written += 4;
+                    _mWritten += 4;
+                }
             }
         }
+        return written;
     }
+#endif
 }
