@@ -7,6 +7,7 @@ using SharpCompress.Archives;
 using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
 using SharpCompress.Common.Tar.Headers;
+using SharpCompress.Readers;
 using SharpCompress.Writers.Tar;
 using Xunit;
 
@@ -20,6 +21,10 @@ public class TarArchiveLinkTests
     private const char LongLink = 'K';
     private const char LongName = 'L';
     private const char GlobalHeader = 'g';
+
+    // CreateEntry writes UTF-8 even when .NET Framework defaults to a Windows code page.
+    private static ReaderOptions Utf8ReaderOptions =>
+        new() { ArchiveEncoding = new ArchiveEncoding { Default = Encoding.UTF8 } };
 
     [Theory]
     [InlineData(TarHeaderWriteFormat.GNU_TAR_LONG_LINK, false)]
@@ -80,7 +85,7 @@ public class TarArchiveLinkTests
             CreateEntry("last.txt", File, content: "last")
         );
 
-        using var archive = TarArchive.OpenArchive(new MemoryStream(saved));
+        using var archive = TarArchive.OpenArchive(new MemoryStream(saved), Utf8ReaderOptions);
         Assert.Equal(new[] { name, "last.txt" }, archive.Entries.Select(e => e.Key));
         Assert.Equal(target, archive.Entries.First().LinkTarget);
     }
@@ -206,10 +211,15 @@ public class TarArchiveLinkTests
         var added = new MemoryStream(Encoding.UTF8.GetBytes("new"));
         var source = new MemoryStream(entries.SelectMany(e => e).Concat(new byte[1024]).ToArray());
         var saved = new MemoryStream();
-        var options = new TarWriterOptions(CompressionType.None, true) { HeaderFormat = format };
+        var readerOptions = Utf8ReaderOptions;
+        var options = new TarWriterOptions(CompressionType.None, true)
+        {
+            HeaderFormat = format,
+            ArchiveEncoding = readerOptions.ArchiveEncoding,
+        };
         if (useAsync)
         {
-            await using var archive = await TarArchive.OpenAsyncArchive(source);
+            await using var archive = await TarArchive.OpenAsyncArchive(source, readerOptions);
             foreach (var entry in await archive.EntriesAsync.ToListAsync())
             {
                 if (remove.Contains(entry.Key))
@@ -225,7 +235,7 @@ public class TarArchiveLinkTests
         }
         else
         {
-            using var archive = TarArchive.OpenArchive(source);
+            using var archive = TarArchive.OpenArchive(source, readerOptions);
             foreach (var entry in archive.Entries.Where(e => remove.Contains(e.Key)).ToList())
             {
                 archive.RemoveEntry(entry);
