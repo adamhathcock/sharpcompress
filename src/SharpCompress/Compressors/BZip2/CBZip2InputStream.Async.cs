@@ -812,12 +812,19 @@ internal partial class CBZip2InputStream
         CancellationToken cancellationToken = default
     )
     {
-        var c = -1;
         int k;
         for (k = 0; k < count; ++k)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            c = await ReadByteAsync(cancellationToken).ConfigureAwait(false);
+            // Advancing the output consumes at most two block symbols (a run length
+            // and the next literal). With both available, ReadByte cannot refill.
+            // Leave the last symbol and all block transitions to the async path.
+#pragma warning disable VSTHRD103
+            var c =
+                i2 < last
+                    ? ReadByte()
+                    : await ReadByteAsync(cancellationToken).ConfigureAwait(false);
+#pragma warning restore VSTHRD103
             if (c == -1)
             {
                 break;
