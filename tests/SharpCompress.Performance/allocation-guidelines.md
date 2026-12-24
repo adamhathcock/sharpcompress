@@ -367,6 +367,9 @@ to improve one warm benchmark. Keep the I1 experiment isolated from H/H7Z.
 
 ## Decision rules for each change
 
+For byte, character and integer scans, see the [span search guide](span-searches.md)
+for examples, open candidates and dense-input controls.
+
 - **Use a stable baseline.** Run Release builds in fresh processes in both
   orders. Record the SDK, runtime, architecture, tiering, fixtures and job.
   Separate cold and warm runs, and report variance. Trace CPU and allocation
