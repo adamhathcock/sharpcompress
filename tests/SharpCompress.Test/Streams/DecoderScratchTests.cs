@@ -15,6 +15,33 @@ namespace SharpCompress.Test.Streams;
 
 public class DecoderScratchTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(31)]
+    [InlineData(8191)]
+    public void X86_Filter_Finds_Dense_And_Distant_Branches_And_Leaves_The_Tail(int prefix)
+    {
+        var data = new byte[prefix + 14];
+        byte[] instructions = [0xe8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0, 0xe8, 1, 2, 3];
+        instructions.CopyTo(data, prefix);
+        var original = (byte[])data.Clone();
+        using var output = new MemoryStream();
+        using var encoder = new BCJFilter(true, output);
+        encoder.Write(data, 0, data.Length);
+        Assert.Equal(
+            prefix + 5,
+            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(prefix + 1))
+        );
+        Assert.Equal(
+            prefix + 10,
+            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(prefix + 6))
+        );
+        uint state = 0;
+        BranchExecFilter.X86Converter(data, 0, ref state);
+        Assert.Equal(original, data);
+    }
+
 #if !LEGACY_DOTNET
     [Theory]
     [InlineData(1)]
