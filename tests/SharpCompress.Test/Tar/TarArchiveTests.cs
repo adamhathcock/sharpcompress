@@ -410,6 +410,38 @@ public class TarArchiveTests : ArchiveTests
         CompareArchivesByPath(modified, scratchPath);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tar_AddEntry_Without_Size_Stores_The_Whole_Stream(bool useAsync)
+    {
+        var data = Encoding.UTF8.GetBytes("test");
+        using var source = new MemoryStream(data);
+        var saved = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true);
+        if (useAsync)
+        {
+            await using var archive = await TarArchive.CreateAsyncArchive();
+            await archive.AddEntryAsync("test.txt", source);
+            await archive.SaveToAsync(saved, options);
+        }
+        else
+        {
+            using var archive = TarArchive.CreateArchive();
+            archive.AddEntry("test.txt", source);
+            archive.SaveTo(saved, options);
+        }
+        saved.Position = 0;
+
+        using var reread = TarArchive.OpenArchive(saved);
+        using var content = new MemoryStream();
+        using (var entryStream = reread.Entries.Single().OpenEntryStream())
+        {
+            entryStream.CopyTo(content);
+        }
+        Assert.Equal(data, content.ToArray());
+    }
+
     [Fact]
     public void Tar_Random_Write_Remove()
     {
