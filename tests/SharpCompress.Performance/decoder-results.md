@@ -56,6 +56,59 @@ times differ from the default-tiering results above.
 For ongoing archive comparisons run `CrossFormatBenchmarks` with the same
 fixtures. Its extraction methods and buffer sizes differ from this probe.
 
+### Validation after merging master
+
+Compared `59b19938` (master) with `854a6a02` (merge) on macOS ARM64,
+SDK 10.0.405, .NET 10.0.16, Release, default tiering. Used the same
+fixtures and output slice as above, with 800 ms warmup per case and seven
+batches of 30 extractions (500 for Copy). Ran master, merge, merge, master
+in fresh processes. Times are ranges of process medians. The yielding
+source used `Task.Yield()` on async reads and limited reads to 4 KiB.
+
+| Async memory read | Inline ms, master → merge | Yielding ms, master → merge | Inline bytes/op, master → merge |
+| --- | --- | --- | ---: |
+| BCJ, 1 MiB | 0.541–0.544 → 0.470–0.540 | 1.117–1.152 → 0.865–0.882 | 1,050,096 → 624 |
+| 7Zip LZMA | 6.556–6.593 → 2.176–2.224 | 6.566–6.732 → 2.156–2.233 | 74,328 → 13,072 |
+| ZIP BZip2 | 5.556–5.637 → 4.391–4.400 | 6.097–6.113 → 4.909–5.203 | 494,761 → 494,761 |
+| 7Zip LZMA2 | 2.123–2.433 → 2.130–2.138 | 2.302–2.486 → 2.257–2.388 | 57,824 → 12,712 |
+| ZIP LZMA | 2.059–2.129 → 2.128–2.137 | 2.350–2.634 → 2.455–2.551 | 11,496 → 11,496 |
+
+All three changes passed the [decision rules](allocation-guidelines.md#decision-rules-for-each-change).
+BCJ eliminated over 99% of allocations. The optimized `MoveNext` listing
+lost both array allocation helpers. Using the mean of the two process
+medians, inline throughput increased 199% for 7Zip LZMA and 27% for ZIP
+BZip2. The yielding input recorded 272, 3 and 63 async source calls for
+BCJ, 7Zip LZMA and ZIP BZip2 respectively on both builds. The small 7Zip
+fixture can fit in the cache during synchronous folder opening; the yields
+do not establish suspension inside the range decoder.
+
+The first comparison flagged 7Zip Copy and sync LZMA control slowdowns
+above 3%. With the test suite finished, repeated in four fresh processes
+per revision, reversing order, using 10,000 operations per batch for Copy
+and 100 for LZMA/LZMA2. Median time changes were −0.2% and under 0.1%
+for sync and async Copy, −0.2% for sync LZMA and −0.4% for sync LZMA2.
+
+**First use and retention.** Two fresh processes per fixture and revision
+measured first async memory reads separately. BCJ allocated 1,051,992 →
+2,520 bytes, 7Zip LZMA 604,568–616,904 → 614,000 bytes and ZIP BZip2
+994,912 bytes on both builds. Cold LZMA allocations did not show the warm
+savings. The buffered path can rent up to 64 KiB per active small LZMA
+decoder. A separate forced-GC probe kept 1, 4 and 16 readers open together
+after a 64-byte prefix, then disposed them in reverse order with wrappers
+still reachable. On the first expansion from 4 to 16, live managed heap grew
+by 3.02 → 3.81–3.82 MB and post-disposal growth was 3.01–3.02 → 3.94–3.96 MB.
+Repeating 16 readers in the same process added 0.56 → 0.29–0.30 MB after
+disposal. These are heap deltas including shared pools, not peak RSS.
+
+**Correctness.** Across five archive fixtures, both input types and sync,
+async array and async memory reads, all 156 entry records matched between
+revisions (order, names, directory flags, timestamps, lengths and SHA-256).
+Payloads matched the originals and independent `7zz` extraction. Both
+revisions displayed replacement characters in the legacy ZIP text filename
+with default settings. The .NET 10 suite passed 5,395 tests with 16 optional
+JPEG skips. All library targets and net48 tests compiled; Windows and x64
+runtime validation remain outstanding.
+
 ## Steps 0–2 results
 
 Updated the guidance and implemented both scratch reuse changes. A temporary
