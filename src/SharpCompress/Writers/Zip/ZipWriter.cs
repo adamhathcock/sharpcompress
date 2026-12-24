@@ -194,10 +194,10 @@ public partial class ZipWriter : AbstractWriter
         );
         stream.Write(intBuf);
 
-        // Use the destination's seekability, not the async header buffer's. Directories
-        // on forward-only output also need ZIP64 placeholders but have no descriptor.
+        // Use the destination's seekability, not the async header buffer's.
         var patchSizes = OutputStream.NotNull().CanSeek && !entry.UsesDataDescriptor;
-        var sizePlaceholder = useZip64 && !patchSizes ? uint.MaxValue : 0;
+        // Directories are never patched, so their header needs the ZIP64 placeholders too.
+        var sizePlaceholder = useZip64 ? uint.MaxValue : 0;
         WriteFooter(stream, 0, sizePlaceholder, sizePlaceholder);
 
         BinaryPrimitives.WriteUInt16LittleEndian(intBuf, (ushort)encodedFilename.Length);
