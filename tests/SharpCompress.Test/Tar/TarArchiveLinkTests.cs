@@ -151,6 +151,34 @@ public class TarArchiveLinkTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Tar_SaveTo_Matches_Dot_Components_In_Removed_Hard_Link_Targets(bool useAsync)
+    {
+        var saved = await SaveAsync(
+            TarHeaderWriteFormat.GNU_TAR_LONG_LINK,
+            useAsync,
+            new[] { "./file", "dir/item" },
+            CreateEntry("./file", File, content: "first"),
+            CreateEntry("hard", HardLink, "file"),
+            CreateEntry("dir/item", File, content: "second"),
+            CreateEntry("other", HardLink, "./dir/././item"),
+            CreateEntry("sym", SymLink, "./file")
+        );
+
+        using var archive = TarArchive.OpenArchive(new MemoryStream(saved));
+        Assert.Equal(
+            new[]
+            {
+                ("hard", (string?)null, "first"),
+                ("other", null, "second"),
+                ("sym", "./file", ""),
+            },
+            archive.Entries.Select(e => (e.Key!, e.LinkTarget, ReadContent(e))).ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Tar_SaveTo_Ustar_Rejects_Long_Link_Target(bool useAsync) =>
         await Assert.ThrowsAsync<InvalidFormatException>(() =>
             SaveAsync(

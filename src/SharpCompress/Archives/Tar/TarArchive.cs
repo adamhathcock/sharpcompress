@@ -142,9 +142,35 @@ public partial class TarArchive
                 .LastOrDefault(e => IsTargetOf(e, entry))
             : null;
 
-    private static bool IsTargetOf(TarArchiveEntry entry, TarArchiveEntry link) =>
-        Utility.NormalizeTarOrZipEntryName(entry.Key.NotNull())
-        == Utility.NormalizeTarOrZipEntryName(link.LinkTarget.NotNull());
+    private static bool IsTargetOf(TarArchiveEntry entry, TarArchiveEntry link)
+    {
+        var name = Utility.NormalizeTarOrZipEntryName(entry.Key.NotNull()).AsSpan();
+        var target = Utility.NormalizeTarOrZipEntryName(link.LinkTarget.NotNull()).AsSpan();
+        while (!name.IsEmpty || !target.IsEmpty)
+        {
+            if (!NextComponent(ref name).SequenceEqual(NextComponent(ref target)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Ignore "." and redundant separators only for lookup. Keep ".." and link text intact.
+    private static ReadOnlySpan<char> NextComponent(ref ReadOnlySpan<char> path)
+    {
+        while (!path.IsEmpty)
+        {
+            var slash = path.IndexOf('/');
+            var component = slash < 0 ? path : path.Slice(0, slash);
+            path = slash < 0 ? default : path.Slice(slash + 1);
+            if (!component.IsEmpty && !component.SequenceEqual(".".AsSpan()))
+            {
+                return component;
+            }
+        }
+        return default;
+    }
 
     protected override IReader CreateReaderForSolidExtraction()
     {
