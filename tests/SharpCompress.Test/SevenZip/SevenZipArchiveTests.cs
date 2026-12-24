@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.SevenZip;
 using SharpCompress.Common;
@@ -350,6 +351,47 @@ public class SevenZipArchiveTests : ArchiveTests
         }
 
         VerifyFiles();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SevenZipArchive_Solid_ReadsNextEntryAfterPartialRead(bool async)
+    {
+        using var archive = SevenZipArchive.OpenArchive(
+            Path.Combine(TEST_ARCHIVES_PATH, "7Zip.solid.1block.7z")
+        );
+        var entries = archive.Entries.Where(x => !x.IsDirectory).ToList();
+        using (
+            var stream = async
+                ? await entries[0].OpenEntryStreamAsync()
+                : entries[0].OpenEntryStream()
+        )
+        {
+            _ = async ? await stream.ReadAsync(new byte[1], 0, 1) : stream.Read(new byte[1], 0, 1);
+        }
+
+        using var content = new MemoryStream();
+        using (
+            var stream = async
+                ? await entries[1].OpenEntryStreamAsync()
+                : entries[1].OpenEntryStream()
+        )
+        {
+            if (async)
+            {
+                await stream.CopyToAsync(content);
+            }
+            else
+            {
+                stream.CopyTo(content);
+            }
+        }
+
+        Assert.Equal(
+            File.ReadAllBytes(Path.Combine(ORIGINAL_FILES_PATH, entries[1].Key.NotNull())),
+            content.ToArray()
+        );
     }
 
     [Fact]
