@@ -173,13 +173,13 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
                 }
 
                 var rangeDecoder = lzma._rangeDecoder = new RangeCoder.Decoder();
+#if !LEGACY_DOTNET
+                // A synchronously opened 7z folder can subsequently be read asynchronously.
+                var readAheadLimit = RangeCoder.Decoder.GetReadAheadLimit(inputStream, inputSize);
+#endif
                 rangeDecoder.Init(inputStream);
 #if !LEGACY_DOTNET
-                // Bound the fast buffered reader to the known compressed size (when available) so
-                // it never reads past this entry's data even on unbounded/shared streams. When the
-                // size is unknown (e.g. Zip data-descriptor entries), RangeCoder.Decoder falls back
-                // to conservative per-byte reads on streams that cannot report a safe Length.
-                rangeDecoder.SetFastLimit(lzma._rangeDecoderLimit);
+                rangeDecoder.SetFastLimit(readAheadLimit);
 #endif
             }
             else

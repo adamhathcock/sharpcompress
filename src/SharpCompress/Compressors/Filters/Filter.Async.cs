@@ -164,11 +164,7 @@ internal abstract partial class Filter
 
         if (inSize > _tail.Length)
         {
-            // Transform operates in-place on a temporary array
-            var arrayBuffer = buffer.Slice(offset, inSize).ToArray();
-            _transformed = Transform(arrayBuffer, 0, inSize);
-            // Copy transformed bytes back to the original buffer
-            arrayBuffer.AsSpan(0, inSize).CopyTo(buffer.Span.Slice(offset, inSize));
+            _transformed = Transform(buffer.Span.Slice(offset, inSize), 0, inSize);
             offset += _transformed;
             count -= _transformed;
             size += _transformed;
@@ -181,8 +177,7 @@ internal abstract partial class Filter
             return size;
         }
 
-        var inputBytes = buffer.Slice(offset, inSize).ToArray();
-        Buffer.BlockCopy(inputBytes, 0, _window, 0, inSize);
+        buffer.Span.Slice(offset, inSize).CopyTo(_window);
         Buffer.BlockCopy(_tail, 0, _window, inSize, _read);
         if (inSize + _read > _tail.Length)
         {
@@ -221,7 +216,7 @@ internal abstract partial class Filter
         CancellationToken cancellationToken = default
     )
     {
-        // Transform is synchronous and requires byte[]
+        // Encoding mutates its input, so preserve the caller's read-only memory.
         var array = buffer.ToArray();
         Transform(array, 0, array.Length);
         await _baseStream.WriteAsync(array, cancellationToken).ConfigureAwait(false);

@@ -54,5 +54,5 @@ internal abstract partial class Filter : Stream
 
     public override void SetLength(long value) => throw new NotSupportedException();
 
-    protected abstract int Transform(byte[] buffer, int offset, int count);
+    protected abstract int Transform(Span<byte> buffer, int offset, int count);
 }

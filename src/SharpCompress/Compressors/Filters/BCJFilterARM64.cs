@@ -11,7 +11,7 @@ internal class BCJFilterARM64 : Filter
     public BCJFilterARM64(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 8) => _pos = 0;
 
-    protected override int Transform(byte[] buffer, int offset, int count)
+    protected override int Transform(Span<byte> buffer, int offset, int count)
     {
         var end = offset + count - 4;
         int i;
@@ -19,9 +19,7 @@ internal class BCJFilterARM64 : Filter
         for (i = offset; i <= end; i += 4)
         {
             uint pc = (uint)(_pos + i - offset);
-            uint instr = BinaryPrimitives.ReadUInt32LittleEndian(
-                new ReadOnlySpan<byte>(buffer, i, 4)
-            );
+            uint instr = BinaryPrimitives.ReadUInt32LittleEndian(buffer.Slice(i, 4));
 
             if ((instr >> 26) == 0x25)
             {
@@ -35,7 +33,7 @@ internal class BCJFilterARM64 : Filter
                 }
 
                 instr |= (src + pc) & 0x03FFFFFF;
-                BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(buffer, i, 4), instr);
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(i, 4), instr);
             }
             else if ((instr & 0x9F000000) == 0x90000000)
             {
@@ -58,7 +56,7 @@ internal class BCJFilterARM64 : Filter
                 instr |= (dest & 3) << 29;
                 instr |= (dest & 0x0003FFFC) << 3;
                 instr |= (0U - (dest & 0x00020000)) & 0x00E00000;
-                BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(buffer, i, 4), instr);
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(i, 4), instr);
             }
         }
 

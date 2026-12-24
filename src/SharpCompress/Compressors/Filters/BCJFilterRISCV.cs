@@ -11,7 +11,7 @@ internal class BCJFilterRISCV : Filter
     public BCJFilterRISCV(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 8) => _pos = 0;
 
-    private int Decode(byte[] buffer, int offset, int count)
+    private int Decode(Span<byte> buffer, int offset, int count)
     {
         if (count < 8)
         {
@@ -58,9 +58,7 @@ internal class BCJFilterRISCV : Filter
 
                 if ((inst & 0xE80) != 0)
                 {
-                    inst2 = BinaryPrimitives.ReadUInt32LittleEndian(
-                        new ReadOnlySpan<byte>(buffer, i + 4, 4)
-                    );
+                    inst2 = BinaryPrimitives.ReadUInt32LittleEndian(buffer.Slice(i + 4, 4));
                     if (((((inst) << 8) ^ (inst2)) & 0xF8003) != 3)
                     {
                         i += 6 - 2;
@@ -81,9 +79,7 @@ internal class BCJFilterRISCV : Filter
                         continue;
                     }
 
-                    uint addr = BinaryPrimitives.ReadUInt32BigEndian(
-                        new ReadOnlySpan<byte>(buffer, i + 4, 4)
-                    );
+                    uint addr = BinaryPrimitives.ReadUInt32BigEndian(buffer.Slice(i + 4, 4));
 
                     addr -= (uint)(_pos + i);
 
@@ -91,8 +87,8 @@ internal class BCJFilterRISCV : Filter
 
                     inst = 0x17 | (inst2_rs1 << 7) | ((addr + 0x800) & 0xFFFFF000);
                 }
-                BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(buffer, i, 4), inst);
-                BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(buffer, i + 4, 4), inst2);
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(i, 4), inst);
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(i + 4, 4), inst2);
 
                 i += 8 - 2;
             }
@@ -102,7 +98,7 @@ internal class BCJFilterRISCV : Filter
         return i;
     }
 
-    private int Encode(byte[] buffer, int offset, int count)
+    private int Encode(Span<byte> buffer, int offset, int count)
     {
         if (count < 8)
         {
@@ -152,9 +148,7 @@ internal class BCJFilterRISCV : Filter
 
                 if ((inst & 0xE80) != 0)
                 {
-                    uint inst2 = BinaryPrimitives.ReadUInt32LittleEndian(
-                        new ReadOnlySpan<byte>(buffer, i + 4, 4)
-                    );
+                    uint inst2 = BinaryPrimitives.ReadUInt32LittleEndian(buffer.Slice(i + 4, 4));
                     if (((((inst) << 8) ^ (inst2)) & 0xF8003) != 3)
                     {
                         i += 6 - 2;
@@ -166,8 +160,8 @@ internal class BCJFilterRISCV : Filter
                     addr += (uint)(_pos + i);
                     inst = 0x17 | (2 << 7) | (inst2 << 12);
 
-                    BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(buffer, i, 4), inst);
-                    BinaryPrimitives.WriteUInt32BigEndian(new Span<byte>(buffer, i + 4, 4), addr);
+                    BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(i, 4), inst);
+                    BinaryPrimitives.WriteUInt32BigEndian(buffer.Slice(i + 4, 4), addr);
                 }
                 else
                 {
@@ -179,18 +173,15 @@ internal class BCJFilterRISCV : Filter
                     }
 
                     uint fake_addr = BinaryPrimitives.ReadUInt32LittleEndian(
-                        new ReadOnlySpan<byte>(buffer, i + 4, 4)
+                        buffer.Slice(i + 4, 4)
                     );
 
                     uint fake_inst2 = (inst >> 12) | (fake_addr << 20);
 
                     inst = 0x17 | (fake_rs1 << 7) | (fake_addr & 0xFFFFF000);
 
-                    BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(buffer, i, 4), inst);
-                    BinaryPrimitives.WriteUInt32LittleEndian(
-                        new Span<byte>(buffer, i + 4, 4),
-                        fake_inst2
-                    );
+                    BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(i, 4), inst);
+                    BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(i + 4, 4), fake_inst2);
                 }
                 i += 8 - 2;
             }
@@ -200,7 +191,7 @@ internal class BCJFilterRISCV : Filter
         return i;
     }
 
-    protected override int Transform(byte[] buffer, int offset, int count)
+    protected override int Transform(Span<byte> buffer, int offset, int count)
     {
         if (_isEncoder)
         {

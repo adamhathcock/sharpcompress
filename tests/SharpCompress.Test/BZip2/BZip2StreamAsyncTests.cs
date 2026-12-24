@@ -17,6 +17,40 @@ namespace SharpCompress.Test.BZip2;
 public class BZip2StreamAsyncTests
 {
     [Theory]
+    [InlineData(4)]
+    [InlineData(255)]
+    public async Task BZip2_Async_Reads_Cross_Final_Run_Without_Synchronous_Refill(int repeat)
+    {
+        using var compressed = new MemoryStream();
+        var bytes = new byte[repeat + 3];
+        bytes[0] = 1;
+        bytes[1] = 2;
+        bytes[2] = 3;
+        for (var member = 0; member < 2; member++)
+        {
+            using var writer = new CBZip2OutputStream(compressed, 1, leaveOpen: true);
+            writer.Write(bytes, 0, bytes.Length);
+        }
+        compressed.Position = 0;
+        using var input = new AsyncOnlyStream(compressed, disposeStream: false);
+        using var reader = await CBZip2InputStream.CreateAsync(input, decompressConcatenated: true);
+        var buffer = new byte[9];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            reader.ReadAsync(buffer, 1, 7, new CancellationToken(true))
+        );
+        using var output = new MemoryStream();
+        int read;
+        while (
+            (read = await reader.ReadAsync(buffer, 1, 7, TestContext.Current.CancellationToken))
+            != 0
+        )
+        {
+            output.Write(buffer, 1, read);
+        }
+        Assert.Equal<byte>([.. bytes, .. bytes], output.ToArray());
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(4)]

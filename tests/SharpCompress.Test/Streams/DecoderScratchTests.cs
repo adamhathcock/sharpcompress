@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.Compressors.Filters;
 using SharpCompress.Compressors.PPMd.H;
 using SharpCompress.Compressors.RLE90;
 using Xunit;
@@ -14,6 +15,41 @@ namespace SharpCompress.Test.Streams;
 
 public class DecoderScratchTests
 {
+#if !LEGACY_DOTNET
+    [Theory]
+    [InlineData(1)]
+    [InlineData(17)]
+    [InlineData(4096)]
+    public async Task Bcj_Transforms_NonArray_Slices_Across_Short_Reads(int size)
+    {
+        var bytes = new byte[8195];
+        new Random(42).NextBytes(bytes);
+        // Place a relative call across a read boundary.
+        new byte[] { 0xe8, 1, 0, 0, 0 }.CopyTo(bytes, 4094);
+        using var source = new MemoryStream(bytes);
+        using var reference = new BCJFilter(false, source);
+        using var expected = new MemoryStream();
+        reference.CopyTo(expected);
+
+        using var input = new DelayedInput(bytes);
+        using var filter = new BCJFilter(false, input);
+        var output = new byte[bytes.Length + 2];
+        using var manager = new NonArrayMemory(output);
+        var total = 0;
+        while (total < bytes.Length)
+        {
+            var slice = manager.Memory.Slice(1 + total, Math.Min(size, bytes.Length - total));
+            var read = await filter.ReadAsync(slice, TestContext.Current.CancellationToken);
+            Assert.InRange(read, 1, slice.Length);
+            total += read;
+        }
+        Assert.Equal(0, await filter.ReadAsync(manager.Memory[..1]));
+        Assert.Equal(0, output[0]);
+        Assert.Equal(0, output[^1]);
+        Assert.Equal(expected.ToArray(), output[1..^1]);
+    }
+#endif
+
     [Fact]
     public async Task BitReaders_Refill_In_Their_Own_Bit_Order()
     {
