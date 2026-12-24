@@ -176,8 +176,12 @@ public class LzmaStreamAsyncTests : TestBase
         Assert.Equal(0xAB, packed.ReadByte());
     }
 
-    [Fact]
-    public async Task LzmaStream_AsyncReadsAheadWithinPackedSubstreamWithoutRequiringExactSize()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LzmaStream_AsyncReadsAheadWithinPackedSubstreamWithoutRequiringExactSize(
+        bool openAsync
+    )
     {
         const int headerSize = 13;
         using var input = new MemoryStream();
@@ -189,13 +193,17 @@ public class LzmaStreamAsyncTests : TestBase
             headerSize,
             LzmaData.Length - headerSize + 1
         );
-        await using var decoder = await LzmaStream.CreateAsync(
-            LzmaData.AsSpan(0, 5).ToArray(),
-            packed,
-            inputSize: -1,
-            outputSize: LzmaResultData.Length,
-            leaveOpen: true
-        );
+        // SevenZipReader opens a folder synchronously even when entries are read asynchronously.
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        await using var decoder = openAsync
+            ? await LzmaStream.CreateAsync(
+                properties,
+                packed,
+                -1,
+                LzmaResultData.Length,
+                leaveOpen: true
+            )
+            : LzmaStream.Create(properties, packed, -1, LzmaResultData.Length, leaveOpen: true);
         using var output = new MemoryStream();
         await decoder.CopyToAsync(output, CancellationToken.None);
 

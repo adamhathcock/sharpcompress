@@ -217,13 +217,7 @@ internal partial class Decoder
         {
             throw new IncompleteArchiveException("Unexpected end of stream.");
         }
-        // A directly packed 7z input is bounded even when its coder does not
-        // require consuming every packed byte. Use its remaining length only
-        // for read-ahead; LzmaStream still validates against inputSize.
-        _fastLimit =
-            inputSize < 0 && stream is BufferedSubStream packedInput
-                ? packedInput.Length
-                : inputSize;
+        _fastLimit = GetReadAheadLimit(stream, inputSize);
         _fastBufferPos = 0;
         _fastBufferLen = 0;
         _fastEndOfStream = false;

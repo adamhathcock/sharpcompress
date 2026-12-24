@@ -139,6 +139,13 @@ internal partial class Decoder
     private bool _fastBufferSafeUnbounded;
 
     public void SetFastLimit(long limit) => _fastLimit = limit;
+
+    // BufferedSubStream.Length is the remaining pack size. Capture it before reading
+    // the five initialization bytes. Padding is legal, so this only bounds read-ahead.
+    internal static long GetReadAheadLimit(Stream stream, long inputSize) =>
+        inputSize < 0 && stream is SharpCompress.IO.BufferedSubStream packed
+            ? packed.Length
+            : inputSize;
 #endif
 
     public void Init(Stream stream)
