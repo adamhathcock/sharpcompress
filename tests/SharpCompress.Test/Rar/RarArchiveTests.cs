@@ -115,9 +115,11 @@ public class RarArchiveTests : ArchiveTests
 
     [Fact]
     public void Rar_Multi_Archive_Encrypted() =>
-        Assert.Throws<InvalidFormatException>(() =>
-            ArchiveFileReadPassword("Rar.EncryptedParts.part01.rar", "test")
-        );
+        ArchiveFileReadPassword("Rar.EncryptedParts.part01.rar", "test");
+
+    [Fact]
+    public void Rar5_Multi_Archive_Encrypted() =>
+        ArchiveFileReadPassword("Rar5.EncryptedParts.part01.rar", "test");
 
     protected void ArchiveFileReadPassword(string archiveName, string password)
     {

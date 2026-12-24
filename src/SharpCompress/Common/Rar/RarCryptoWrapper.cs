@@ -3,11 +3,12 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.Compressors.Rar;
 using SharpCompress.Crypto;
 
 namespace SharpCompress.Common.Rar;
 
-internal sealed class RarCryptoWrapper : Stream
+internal sealed partial class RarCryptoWrapper : Stream
 {
     private readonly Stream _actualStream;
     private readonly BlockTransformer _rijndael;
@@ -16,9 +17,12 @@ internal sealed class RarCryptoWrapper : Stream
     private int _available;
 
     public RarCryptoWrapper(Stream actualStream, byte[] salt, ICryptKey key)
+        : this(actualStream, new BlockTransformer(key.Transformer(salt))) { }
+
+    public RarCryptoWrapper(Stream actualStream, BlockTransformer decryptor)
     {
         _actualStream = actualStream;
-        _rijndael = new BlockTransformer(key.Transformer(salt));
+        _rijndael = decryptor;
     }
 
     public override void Flush() { }
@@ -53,16 +57,11 @@ internal sealed class RarCryptoWrapper : Stream
         {
             if (_available == 0)
             {
-                // Round only the requested bytes to an AES block; never read ahead
-                // into the next entry. The buffer bounds memory independently of read size.
-                var alignedSize = PrepareBuffer(buffer.Length);
-                if (!_actualStream.ReadFully(_buffer.AsSpan(0, alignedSize)))
+                FillBuffer(buffer.Length);
+                if (_available == 0)
                 {
-                    throw new InvalidFormatException("Unexpected end of encrypted stream");
+                    break;
                 }
-                _rijndael.ProcessBlocks(_buffer, alignedSize);
-                _offset = 0;
-                _available = alignedSize;
             }
             var length = Math.Min(buffer.Length, _available);
             _buffer.AsSpan(_offset, length).CopyTo(buffer);
@@ -70,7 +69,7 @@ internal sealed class RarCryptoWrapper : Stream
             _offset += length;
             _available -= length;
         }
-        return count;
+        return count - buffer.Length;
     }
 
     public override Task<int> ReadAsync(
@@ -117,6 +116,46 @@ internal sealed class RarCryptoWrapper : Stream
         return alignedSize;
     }
 
+    /// <summary>
+    /// Decrypts the next blocks into the empty buffer. Leaves it empty at the end of a file.
+    /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask FillBufferAsync(int count, CancellationToken cancellationToken)
+    {
+        // Round only the requested bytes to an AES block; never read ahead
+        // into the next entry. The buffer bounds memory independently of read size.
+        var alignedSize = PrepareBuffer(count);
+        var total = 0;
+        int read;
+        do
+        {
+            read = await _actualStream
+#if LEGACY_DOTNET
+                .ReadAsync(_buffer, total, alignedSize - total, cancellationToken)
+#else
+                .ReadAsync(_buffer.AsMemory(total, alignedSize - total), cancellationToken)
+#endif
+                .ConfigureAwait(false);
+            total += read;
+        } while (read > 0 && total < alignedSize);
+
+        // The unpackers ask for a full buffer, so the last read of a file gets less than that.
+        var endOfFile =
+            _actualStream is MultiVolumeReadOnlyStreamBase { AllPartsConsumed: true }
+            && total % 16 == 0;
+        if (total < alignedSize && !endOfFile)
+        {
+            throw new InvalidFormatException("Unexpected end of encrypted stream");
+        }
+
+        if (total > 0)
+        {
+            _rijndael.ProcessBlocks(_buffer, total);
+        }
+        _offset = 0;
+        _available = total;
+    }
+
     private async ValueTask<int> ReadAndDecryptAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken
@@ -129,20 +168,11 @@ internal sealed class RarCryptoWrapper : Stream
         {
             if (_available == 0)
             {
-                var alignedSize = PrepareBuffer(buffer.Length);
-                try
+                await FillBufferAsync(buffer.Length, cancellationToken).ConfigureAwait(false);
+                if (_available == 0)
                 {
-                    await _actualStream
-                        .ReadExactAsync(_buffer, 0, alignedSize, cancellationToken)
-                        .ConfigureAwait(false);
+                    break;
                 }
-                catch (IncompleteArchiveException e)
-                {
-                    throw new InvalidFormatException("Unexpected end of encrypted stream", e);
-                }
-                _rijndael.ProcessBlocks(_buffer, alignedSize);
-                _offset = 0;
-                _available = alignedSize;
             }
             var length = Math.Min(buffer.Length, _available);
             _buffer.AsMemory(_offset, length).CopyTo(buffer);
@@ -150,7 +180,7 @@ internal sealed class RarCryptoWrapper : Stream
             _offset += length;
             _available -= length;
         }
-        return count;
+        return count - buffer.Length;
     }
 
 #if NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER

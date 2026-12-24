@@ -12,6 +12,8 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
     private long currentPosition;
     private long maxPosition;
     internal override bool PartConsumed => currentPosition == maxPosition;
+    internal override bool AllPartsConsumed =>
+        PartConsumed && !filePartEnumerator.Current.FileHeader.IsSplitAfter;
 
     private readonly IAsyncEnumerator<RarFilePart> filePartEnumerator;
     private Stream? currentStream;

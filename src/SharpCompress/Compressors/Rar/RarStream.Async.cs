@@ -45,7 +45,7 @@ internal partial class RarStream
 
         fetch = true;
         await unpack
-            .DoUnpackAsync(fileHeader, readStream, this, cancellationToken)
+            .DoUnpackAsync(fileHeader, packedStream, this, cancellationToken)
             .ConfigureAwait(false);
         fetch = false;
         initialized = true;

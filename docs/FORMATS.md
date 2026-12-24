@@ -50,7 +50,7 @@
 - RAR4 DOS timestamps are local times. Extended records restore odd seconds and fractions to 100 ns precision. RAR5 Unix timestamps and Windows file times are stored in UTC and returned in local time. Nanoseconds are truncated to the nearest lower `DateTime` tick (100 ns).
 - RAR5 encrypted headers and data accept KDF counts from 0 through 24 (the binary logarithm of the PBKDF2 iteration count), matching UnRAR's acceptance limit. Larger counts are rejected before key derivation.
 - RAR companion filenames use the same exact-match-first, case-insensitive fallback as ZIP, with ambiguous fallback matches rejected.
-- Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on both synchronous and asynchronous reads.
+- Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on both synchronous and asynchronous reads. A file split across volumes is one ciphertext, so its parts can end inside a block.
 - For a file split across volumes, the header in the last volume can hold the whole-file CRC; checksums in earlier headers cover only the packed data in their own volume. When the whole-file CRC is present, `RarArchive` entries and the reader returned by `RarArchive.ExtractAllEntries()` report it immediately. A `RarReader` opened on the volume streams can report it once the entry has been extracted or skipped. Before then, or if the last header has no checksum, the reader uses the first part's header.
 
 ### 7Zip Format Notes

@@ -163,9 +163,11 @@ public class RarArchiveAsyncTests : ArchiveTests
 
     [Fact]
     public async ValueTask Rar_Multi_Archive_Encrypted_Async() =>
-        await Assert.ThrowsAsync<InvalidFormatException>(async () =>
-            await ArchiveFileReadPasswordAsync("Rar.EncryptedParts.part01.rar", "test")
-        );
+        await ArchiveFileReadPasswordAsync("Rar.EncryptedParts.part01.rar", "test");
+
+    [Fact]
+    public async ValueTask Rar5_Multi_Archive_Encrypted_Async() =>
+        await ArchiveFileReadPasswordAsync("Rar5.EncryptedParts.part01.rar", "test");
 
     protected async Task ArchiveFileReadPasswordAsync(string archiveName, string password)
     {

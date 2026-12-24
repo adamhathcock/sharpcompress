@@ -139,37 +139,47 @@ public class RarReaderAsyncTests : ReaderTests
 
     [Fact]
     public async ValueTask Rar_Multi_Reader_Encrypted_Async() =>
-        await Assert.ThrowsAsync<InvalidFormatException>(async () =>
-        {
-            string[] archives =
-            [
-                "Rar.EncryptedParts.part01.rar",
-                "Rar.EncryptedParts.part02.rar",
-                "Rar.EncryptedParts.part03.rar",
-                "Rar.EncryptedParts.part04.rar",
-                "Rar.EncryptedParts.part05.rar",
-                "Rar.EncryptedParts.part06.rar",
-            ];
-            using (
-                IReader baseReader = RarReader.OpenReader(
-                    archives
-                        .Select(s => Path.Combine(TEST_ARCHIVES_PATH, s))
-                        .Select(p => File.OpenRead(p)),
-                    ReaderOptions.ForExternalStream with
-                    {
-                        Password = "test",
-                    }
-                )
-            )
-            {
-                IAsyncReader reader = (IAsyncReader)baseReader;
-                while (await reader.MoveToNextEntryAsync())
+        await DoRar_Multi_Reader_Encrypted_Async([
+            "Rar.EncryptedParts.part01.rar",
+            "Rar.EncryptedParts.part02.rar",
+            "Rar.EncryptedParts.part03.rar",
+            "Rar.EncryptedParts.part04.rar",
+            "Rar.EncryptedParts.part05.rar",
+            "Rar.EncryptedParts.part06.rar",
+        ]);
+
+    [Fact]
+    public async ValueTask Rar5_Multi_Reader_Encrypted_Async() =>
+        await DoRar_Multi_Reader_Encrypted_Async([
+            "Rar5.EncryptedParts.part01.rar",
+            "Rar5.EncryptedParts.part02.rar",
+            "Rar5.EncryptedParts.part03.rar",
+            "Rar5.EncryptedParts.part04.rar",
+            "Rar5.EncryptedParts.part05.rar",
+        ]);
+
+    private async ValueTask DoRar_Multi_Reader_Encrypted_Async(string[] archives)
+    {
+        using (
+            IReader baseReader = RarReader.OpenReader(
+                archives
+                    .Select(s => Path.Combine(TEST_ARCHIVES_PATH, s))
+                    .Select(p => new AsyncOnlyStream(File.OpenRead(p))),
+                ReaderOptions.ForExternalStream with
                 {
-                    await reader.WriteEntryToDirectoryAsync(SCRATCH_FILES_PATH);
+                    Password = "test",
                 }
+            )
+        )
+        {
+            IAsyncReader reader = (IAsyncReader)baseReader;
+            while (await reader.MoveToNextEntryAsync())
+            {
+                await reader.WriteEntryToDirectoryAsync(SCRATCH_FILES_PATH);
             }
-            VerifyFiles();
-        });
+        }
+        VerifyFiles();
+    }
 
     [Fact]
     public async ValueTask Rar_Multi_Reader_Delete_Files_Async() =>
