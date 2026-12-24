@@ -1,5 +1,64 @@
 # Decoder performance results
 
+## BCJ searches and synchronous span I/O
+
+Compared `5265646e` with `cfc3e2e` (x86: `e6e2f108` and `6c05234`;
+filter slices and BCJ2: `52f20a1`; LZMA reads: `a6895f7`; LZMA2 writes:
+`cfc3e2e`). A temporary Release probe ran on macOS ARM64, SDK 10.0.405,
+.NET 10 with default tiering. Each case warmed for 1.1 seconds, then ran
+seven batches with at least three operations per batch. Times below are
+the two process medians in microseconds per operation, rounded. Fresh
+processes ran in baseline, candidate, candidate, baseline order. The
+first baseline overlapped part of the test suite; compare the second
+baseline for a quieter control. These are warm, combined measurements.
+
+| Operation | Baseline µs | Candidate µs |
+| --- | ---: | ---: |
+| x86 conversion, `Original/exe/test.exe` | 20.78 / 19.50 | 6.71 / 6.71 |
+| x86 conversion, 64 KiB random | 30.33 / 28.56 | 7.56 / 7.51 |
+| x86 conversion, 64 KiB zero | 31.35 / 25.73 | 2.03 / 2.05 |
+| x86 conversion, call every five bytes | 27.72 / 25.57 | 16.24 / 16.20 |
+| x86 conversion, two branches per 16 bytes | 31.77 / 24.38 | 21.55 / 21.57 |
+| 7Zip x86 filter, 4 KiB span | 479 / 481 | 202 / 206 |
+| XZ x86 filter, 4 KiB span | 492 / 493 | 189 / 183 |
+| BCJ2 literals, 4-byte span | 315 / 315 | 226 / 225 |
+| BCJ2 literals, 4 KiB span | 188 / 187 | 186 / 186 |
+| Compressed LZMA, 4 KiB span | 45,230 / 44,650 | 44,777 / 44,350 |
+| Stored LZMA2 chunks, 4 KiB span | 50.86 / 47.41 | 35.43 / 35.35 |
+| LZMA2 input buffering, 4 KiB span | 34.62 / 39.59 | 27.74 / 27.01 |
+
+Conversion includes copying the original bytes before each call. The
+two-branch case repeats the x86 pattern from `XzBcjBenchmarks`. Starting
+`IndexOfAny` immediately after each operand tripled time on that pattern.
+Checking nearby bytes directly and loading and storing the operand with
+`BinaryPrimitives` kept both dense controls faster than baseline.
+
+Stream reads include construction through disposal, with output at offset
+five. Input was 1 MiB of `Random(42)` bytes, except for BCJ2 (64 KiB of
+`01`). The stored case uses sixteen 64 KiB LZMA2 chunks. Output SHA-256
+matched across builds outside timing. The write probe reset the buffer
+position after each MiB to isolate copying; the chunk-boundary test checks
+encoded output. No compression speedup is implied. Compressed LZMA and
+large BCJ2 reads showed little change. No new pool or retained buffer was
+introduced. Cold starts, x64 and Windows runtime performance remain unmeasured.
+
+### Other `IndexOfAny` candidates
+
+- RAR5 `UnpackV2017/Unpack.unpack50_cpp.cs` and `Rar/VM/RarVM.cs` scan
+  contiguous buffers for `E8` or `E9`. Benchmark `IndexOf` for E8-only
+  and `IndexOfAny` for E8/E9. Preserve the last four bytes, skip operands
+  and keep the file-relative offset in sync with the scan position.
+- BCJ2 could search for `E8`, `E9` and `0F` in buffered main-stream input.
+  The active `Bcj2DecoderStream` reads one byte at a time. A change would
+  need to preserve the previous byte across reads for conditional jumps,
+  side-stream consumption and source position.
+- RISC-V candidates are `EF`, `17` and `97`, but only at halfword boundaries.
+  Measure the cost of rejecting odd offsets before replacing the current
+  two-byte stride. Neither this nor the RAR and BCJ2 searches was timed here.
+- Directory splitting already uses `IndexOfAny`. Signature scanning has a
+  single leading byte, and PAX looks for a space then an equals sign in
+  separate fields. Those searches already match their parsing rules.
+
 ## Async filter, 7Zip LZMA and BZip2 comparisons
 
 Compared `2ae23ec5` with `4da37151` on macOS ARM64, .NET 10 Release,
