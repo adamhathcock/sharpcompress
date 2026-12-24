@@ -325,8 +325,11 @@ public partial class ZipWriter
                 entry.Compressed = (ulong)countingCount;
                 entry.Decompressed = decompressed;
 
+                // The ZIP64 extra field only holds sizes that are 0xFFFFFFFF in the header.
                 var zip64 =
-                    entry.Compressed >= uint.MaxValue || entry.Decompressed >= uint.MaxValue;
+                    entry.UsesZip64
+                    || entry.Compressed >= uint.MaxValue
+                    || entry.Decompressed >= uint.MaxValue;
                 var compressedvalue = zip64 ? uint.MaxValue : (uint)countingCount;
                 var decompressedvalue = zip64 ? uint.MaxValue : (uint)entry.Decompressed;
 
@@ -561,7 +564,10 @@ public partial class ZipWriter
             entry.Compressed = (ulong)countingCount;
             entry.Decompressed = decompressed;
 
-            var zip64 = entry.Compressed >= uint.MaxValue || entry.Decompressed >= uint.MaxValue;
+            var zip64 =
+                entry.UsesZip64
+                || entry.Compressed >= uint.MaxValue
+                || entry.Decompressed >= uint.MaxValue;
             var compressedvalue = zip64 ? uint.MaxValue : (uint)countingCount;
             var decompressedvalue = zip64 ? uint.MaxValue : (uint)entry.Decompressed;
 
