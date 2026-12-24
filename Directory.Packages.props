@@ -4,7 +4,7 @@
     <PackageVersion Include="Bullseye" Version="6.3.0" />
     <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
     <PackageVersion Include="Glob" Version="1.1.9" />
-    <PackageVersion Include="JetBrains.Profiler.SelfApi" Version="2.5.19" />
+    <PackageVersion Include="JetBrains.Profiler.SelfApi" Version="2.5.20" />
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Bcl.TimeProvider" Version="8.0.1" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.1" />
@@ -19,6 +19,6 @@
     <PackageVersion Include="System.Text.Encoding.CodePages" Version="10.0.16" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
-    <PackageVersion Include="Zomp.SyncMethodGenerator" Version="2.0.75" />
+    <PackageVersion Include="Zomp.SyncMethodGenerator" Version="2.0.81" />
   </ItemGroup>
 </Project>
