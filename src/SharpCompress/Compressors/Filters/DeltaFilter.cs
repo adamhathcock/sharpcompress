@@ -19,7 +19,7 @@ internal class DeltaFilter : Filter
         _position = 0;
     }
 
-    protected override int Transform(byte[] buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer, int offset, int count)
     {
         var end = offset + count;
 

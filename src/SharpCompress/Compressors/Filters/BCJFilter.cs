@@ -26,7 +26,7 @@ internal class BCJFilter : Filter
 
     private static bool Test86MsByte(byte b) => b == 0x00 || b == 0xFF;
 
-    protected override int Transform(byte[] buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer, int offset, int count)
     {
         var prevPos = offset - 1;
         var end = offset + count - 5;

@@ -45,7 +45,7 @@ internal class BCJFilterIA64 : Filter
     public BCJFilterIA64(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 16) => _pos = 0;
 
-    protected override int Transform(byte[] buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer, int offset, int count)
     {
         var end = offset + count - 16;
         int i;

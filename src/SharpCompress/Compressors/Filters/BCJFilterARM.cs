@@ -9,7 +9,7 @@ internal class BCJFilterARM : Filter
     public BCJFilterARM(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 8) => _pos = 8;
 
-    protected override int Transform(byte[] buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer, int offset, int count)
     {
         var end = offset + count - 4;
         int i;
