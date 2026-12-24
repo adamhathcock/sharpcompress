@@ -140,8 +140,16 @@ internal class Bcj2DecoderStream : DecoderStream2
         return 257;
     }
 
-    public override int Read(byte[] buffer, int offset, int count)
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadCore(buffer.AsSpan(offset, count));
+
+#if !LEGACY_DOTNET
+    public override int Read(Span<byte> buffer) => ReadCore(buffer);
+#endif
+
+    private int ReadCore(Span<byte> buffer)
     {
+        var count = buffer.Length;
         if (count == 0 || _mFinished)
         {
             return 0;
@@ -155,7 +163,7 @@ internal class Bcj2DecoderStream : DecoderStream2
                 return i;
             }
 
-            buffer[offset + i] = _mIter.Current;
+            buffer[i] = _mIter.Current;
         }
 
         return count;

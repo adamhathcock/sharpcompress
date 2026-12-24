@@ -9,12 +9,12 @@ internal class BCJFilterPPC : Filter
     public BCJFilterPPC(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 4) => _pos = 0;
 
-    protected override int Transform(System.Span<byte> buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer)
     {
-        var end = offset + count - 4;
+        var end = buffer.Length - 4;
         int i;
 
-        for (i = offset; i <= end; i += 4)
+        for (i = 0; i <= end; i += 4)
         {
             if ((buffer[i] & 0xFC) == 0x48 && (buffer[i + 3] & 0x03) == 0x01)
             {
@@ -27,11 +27,11 @@ internal class BCJFilterPPC : Filter
                 int dest;
                 if (_isEncoder)
                 {
-                    dest = src + (_pos + i - offset);
+                    dest = src + (_pos + i);
                 }
                 else
                 {
-                    dest = src - (_pos + i - offset);
+                    dest = src - (_pos + i);
                 }
 
                 buffer[i] = (byte)(0x48 | ((dest >>> 24) & 0x03));
@@ -41,7 +41,6 @@ internal class BCJFilterPPC : Filter
             }
         }
 
-        i -= offset;
         _pos += i;
         return i;
     }

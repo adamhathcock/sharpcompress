@@ -19,16 +19,14 @@ internal class DeltaFilter : Filter
         _position = 0;
     }
 
-    protected override int Transform(System.Span<byte> buffer, int offset, int count)
+    protected override int Transform(System.Span<byte> buffer)
     {
-        var end = offset + count;
-
-        for (var i = offset; i < end; i++)
+        for (var i = 0; i < buffer.Length; i++)
         {
             buffer[i] += _history[(_distance + _position--) & DISTANCE_MASK];
             _history[_position & DISTANCE_MASK] = buffer[i];
         }
 
-        return count;
+        return buffer.Length;
     }
 }
