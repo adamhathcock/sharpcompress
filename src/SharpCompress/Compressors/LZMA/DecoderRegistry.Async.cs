@@ -10,6 +10,7 @@ using SharpCompress.Compressors.Filters;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.Compressors.PPMd;
 using SharpCompress.Compressors.ZStandard;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
 
@@ -77,14 +78,19 @@ internal static partial class DecoderRegistry
                     )
                     .ConfigureAwait(false);
             case K_PPMD:
-                return await PpmdStream
-                    .CreateAsync(
-                        new PpmdProperties(info.NotNull()),
-                        inStreams.Single(),
-                        false,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
+                // 7z PPMd data has no end mark and filters read ahead, so stop at the unpacked size.
+                return new ReadOnlySubStream(
+                    await PpmdStream
+                        .CreateAsync(
+                            new PpmdProperties(info.NotNull()),
+                            inStreams.Single(),
+                            false,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false),
+                    limit,
+                    leaveOpen: false
+                );
             case K_DEFLATE:
                 return new DeflateStream(inStreams.Single(), CompressionMode.Decompress);
             case K_ZSTD:

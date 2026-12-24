@@ -8,6 +8,7 @@ using SharpCompress.Compressors.Filters;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.Compressors.PPMd;
 using SharpCompress.Compressors.ZStandard;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
 
@@ -75,10 +76,15 @@ internal static partial class DecoderRegistry
             case K_B_ZIP2:
                 return BZip2Stream.Create(inStreams.Single(), CompressionMode.Decompress, true);
             case K_PPMD:
-                return PpmdStream.Create(
-                    new PpmdProperties(info.NotNull()),
-                    inStreams.Single(),
-                    false
+                // 7z PPMd data has no end mark and filters read ahead, so stop at the unpacked size.
+                return new ReadOnlySubStream(
+                    PpmdStream.Create(
+                        new PpmdProperties(info.NotNull()),
+                        inStreams.Single(),
+                        false
+                    ),
+                    limit,
+                    leaveOpen: false
                 );
             case K_DEFLATE:
                 return new DeflateStream(inStreams.Single(), CompressionMode.Decompress);
