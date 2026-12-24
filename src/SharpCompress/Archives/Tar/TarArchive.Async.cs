@@ -40,7 +40,8 @@ public partial class TarArchive
             }
             else
             {
-                var entryStream = await entry
+                var content = GetContentEntry(entry);
+                var entryStream = await content
                     .OpenEntryStreamAsync(cancellationToken)
                     .ConfigureAwait(false);
                 await using var entryStreamScope = entryStream
@@ -51,8 +52,9 @@ public partial class TarArchive
                         entry.Key.NotNull("Entry Key is null"),
                         entryStream,
                         entry.LastModifiedTime,
-                        entry.Size,
+                        content.Size,
                         entry.Metadata,
+                        content.LinkHeader,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -86,6 +88,7 @@ public partial class TarArchive
                         entry.LastModifiedTime,
                         entry.Size,
                         entry.Metadata,
+                        entry.LinkHeader,
                         cancellationToken
                     )
                     .ConfigureAwait(false);

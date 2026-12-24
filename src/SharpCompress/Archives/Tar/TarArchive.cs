@@ -97,17 +97,54 @@ public partial class TarArchive
             }
             else
             {
-                using var entryStream = entry.OpenEntryStream();
+                var content = GetContentEntry(entry);
+                using var entryStream = content.OpenEntryStream();
                 writer.Write(
                     entry.Key.NotNull("Entry Key is null"),
                     entryStream,
                     entry.LastModifiedTime,
-                    entry.Size,
-                    entry.Metadata
+                    content.Size,
+                    entry.Metadata,
+                    content.LinkHeader
                 );
             }
         }
     }
+
+    // A hard link has no content of its own. If its target was removed, the link would point to
+    // nothing or to a new entry with that name, so it is saved with the content of the target.
+    private TarArchiveEntry GetContentEntry(TarArchiveEntry entry)
+    {
+        // Look at the few removed entries first: finding the target scans the whole archive.
+        if (!entry.IsHardLink || !RemovedEntries.Any(e => IsTargetOf(e, entry)))
+        {
+            return entry;
+        }
+
+        var target = FindHardLinkTarget(entry);
+        if (target is null || !RemovedEntries.Contains(target))
+        {
+            return entry;
+        }
+
+        while (FindHardLinkTarget(target) is { } next)
+        {
+            target = next;
+        }
+        return target.IsHardLink ? entry : target;
+    }
+
+    // A hard link refers to the last entry with that name before it.
+    private TarArchiveEntry? FindHardLinkTarget(TarArchiveEntry entry) =>
+        entry.IsHardLink
+            ? LoadedOriginalEntries
+                .TakeWhile(e => e != entry)
+                .LastOrDefault(e => IsTargetOf(e, entry))
+            : null;
+
+    private static bool IsTargetOf(TarArchiveEntry entry, TarArchiveEntry link) =>
+        Utility.NormalizeTarOrZipEntryName(entry.Key.NotNull())
+        == Utility.NormalizeTarOrZipEntryName(link.LinkTarget.NotNull());
 
     protected override IReader CreateReaderForSolidExtraction()
     {
