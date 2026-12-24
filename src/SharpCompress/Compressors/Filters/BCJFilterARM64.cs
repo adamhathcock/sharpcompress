@@ -9,7 +9,7 @@ internal class BCJFilterARM64 : Filter
     private int _pos;
 
     public BCJFilterARM64(bool isEncoder, Stream baseStream)
-        : base(isEncoder, baseStream, 8) => _pos = 0;
+        : base(isEncoder, baseStream, 4) => _pos = 0;
 
     protected override int Transform(Span<byte> buffer)
     {
