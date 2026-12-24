@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,77 @@ namespace SharpCompress.Test.GZip;
 
 public class GZipCrcExtractionTests : TestBase
 {
+    // The compressed data is larger than what format detection reads ahead.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ReaderFactory_NonSeekable_FlatGZip_Validates_Trailer(
+        bool leaveStreamOpen,
+        bool corrupt
+    )
+    {
+        var source = new byte[200_000];
+        new Random(1).NextBytes(source);
+        using var compressed = new MemoryStream();
+        using (var gzip = new GZipStream(compressed, CompressionMode.Compress, true))
+        {
+            gzip.Write(source, 0, source.Length);
+        }
+        var bytes = compressed.ToArray();
+        if (corrupt)
+        {
+            bytes[bytes.Length - 8] ^= 0xFF;
+        }
+
+        var options = new ReaderOptions { LeaveStreamOpen = leaveStreamOpen };
+        var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
+        using (
+            var reader = ReaderFactory.OpenReader(
+                new ForwardOnlyStream(new MemoryStream(bytes)),
+                options
+            )
+        )
+        {
+            Assert.True(reader.MoveToNextEntry());
+            if (corrupt)
+            {
+                Assert.Throws<InvalidFormatException>(() => reader.WriteEntryToFile(destination));
+            }
+            else
+            {
+                reader.WriteEntryToFile(destination);
+                Assert.Equal(source, File.ReadAllBytes(destination));
+            }
+        }
+
+        var asyncDestination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+            new ForwardOnlyStream(new MemoryStream(bytes)),
+            options,
+            CancellationToken.None
+        );
+        Assert.True(await asyncReader.MoveToNextEntryAsync(CancellationToken.None));
+        if (corrupt)
+        {
+            await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+                await asyncReader.WriteEntryToFileAsync(
+                    asyncDestination,
+                    cancellationToken: CancellationToken.None
+                )
+            );
+        }
+        else
+        {
+            await asyncReader.WriteEntryToFileAsync(
+                asyncDestination,
+                cancellationToken: CancellationToken.None
+            );
+            Assert.Equal(source, File.ReadAllBytes(asyncDestination));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

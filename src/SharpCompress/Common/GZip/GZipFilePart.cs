@@ -52,6 +52,16 @@ internal sealed partial class GZipFilePart : FilePart
 
     internal override Stream GetRawStream() => _stream;
 
+    // A rolling buffer advertises CanSeek, but its end is only the last byte read so far.
+    private static bool CanSeekToTrailer(Stream stream)
+    {
+        while (stream is SharpCompressStream wrapper)
+        {
+            stream = wrapper.BaseStream();
+        }
+        return stream.CanSeek;
+    }
+
     private static string DeriveFileName(Stream stream)
     {
         // Unwrap only the wrappers around the source, not streams of an outer archive
