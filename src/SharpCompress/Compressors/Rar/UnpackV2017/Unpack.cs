@@ -135,6 +135,8 @@ internal partial class Unpack : IRarUnpack
             {
                 break;
             }
+            // Encrypted data is padded to a whole AES block. The padding is not part of the file.
+            n = (int)Math.Min(n, DestUnpSize);
             writeStream.Write(b.Slice(0, n));
             DestUnpSize -= n;
         } while (!Suspended);
@@ -153,6 +155,7 @@ internal partial class Unpack : IRarUnpack
                 {
                     break;
                 }
+                n = (int)Math.Min(n, DestUnpSize);
                 await writeStream.WriteAsync(buffer, 0, n, cancellationToken).ConfigureAwait(false);
                 DestUnpSize -= n;
             } while (!Suspended);
