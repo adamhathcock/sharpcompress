@@ -85,6 +85,28 @@ public class SevenZipArchiveTests : ArchiveTests
     public void SevenZipArchive_PPMd_PathRead() => ArchiveFileRead("7Zip.PPMd.7z");
 
     [Fact]
+    public async Task SevenZipArchive_PPMd_ReadingInvalidatedEntryThrowsObjectDisposedException()
+    {
+        using var archive = SevenZipArchive.OpenArchive(
+            Path.Combine(TEST_ARCHIVES_PATH, "7Zip.PPMd.7z")
+        );
+        var entries = archive.Entries.Where(e => !e.IsDirectory).ToList();
+        using var first = entries[0].OpenEntryStream();
+        Assert.NotEqual(-1, first.ReadByte());
+        using var second = entries[1].OpenEntryStream();
+
+        Assert.Throws<ObjectDisposedException>(() => first.ReadByte());
+        var buffer = new byte[1];
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => first.ReadAsync(buffer, 0, 1));
+#if NET8_0_OR_GREATER
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            first.ReadAsync(buffer.AsMemory()).AsTask()
+        );
+#endif
+        Assert.NotEqual(-1, second.ReadByte());
+    }
+
+    [Fact]
     public void SevenZipArchive_LZMA2_StreamRead() => ArchiveStreamRead("7Zip.LZMA2.7z");
 
     [Fact]

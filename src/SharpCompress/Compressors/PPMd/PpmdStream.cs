@@ -243,8 +243,17 @@ public class PpmdStream : Stream, IAsyncDisposable
 
     private Model ActiveModel => _model ?? throw new ObjectDisposedException(nameof(PpmdStream));
 
+    private void ThrowIfDisposed()
+    {
+        if (_isDisposed)
+        {
+            throw new ObjectDisposedException(nameof(PpmdStream));
+        }
+    }
+
     public override int Read(byte[] buffer, int offset, int count)
     {
+        ThrowIfDisposed();
         if (_compress)
         {
             return 0;
@@ -287,6 +296,7 @@ public class PpmdStream : Stream, IAsyncDisposable
         CancellationToken cancellationToken
     )
     {
+        ThrowIfDisposed();
         if (_compress)
         {
             return 0;
@@ -339,6 +349,7 @@ public class PpmdStream : Stream, IAsyncDisposable
         CancellationToken cancellationToken = default
     )
     {
+        ThrowIfDisposed();
         if (_compress)
         {
             return 0;
