@@ -119,7 +119,7 @@ Reader behavior:
 - `GZip`
 - `ZStandard`
 - `LZip`
-- `Xz`
+- `Xz` (all concatenated streams of the file, for example from `cat a.xz b.xz`)
 - `Lzw`
 
 ### Reader Entry Semantics

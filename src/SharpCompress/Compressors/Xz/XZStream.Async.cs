@@ -51,15 +51,29 @@ public sealed partial class XZStream
             await ReadHeaderAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        bytesRead = await ReadBlocksAsync(buffer, offset, count, cancellationToken)
-            .ConfigureAwait(false);
-        if (bytesRead < count)
+        while (true)
         {
-            _endOfStream = true;
+            bytesRead += await ReadBlocksAsync(
+                    buffer,
+                    offset + bytesRead,
+                    count - bytesRead,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (bytesRead == count)
+            {
+                return bytesRead;
+            }
+
             await ReadIndexAsync(cancellationToken).ConfigureAwait(false);
             await ReadFooterAsync(cancellationToken).ConfigureAwait(false);
+            if (
+                !StartNextStream(await ReadNextHeaderAsync(cancellationToken).ConfigureAwait(false))
+            )
+            {
+                return bytesRead;
+            }
         }
-        return bytesRead;
     }
 
 #if !LEGACY_DOTNET
@@ -89,14 +103,25 @@ public sealed partial class XZStream
         {
             return buffered;
         }
-        var bytesRead = await ReadBlocksAsync(buffer, cancellationToken).ConfigureAwait(false);
-        if (bytesRead < buffer.Length)
+        var bytesRead = 0;
+        while (true)
         {
-            _endOfStream = true;
+            bytesRead += await ReadBlocksAsync(buffer.Slice(bytesRead), cancellationToken)
+                .ConfigureAwait(false);
+            if (bytesRead == buffer.Length)
+            {
+                return bytesRead;
+            }
+
             await ReadIndexAsync(cancellationToken).ConfigureAwait(false);
             await ReadFooterAsync(cancellationToken).ConfigureAwait(false);
+            if (
+                !StartNextStream(await ReadNextHeaderAsync(cancellationToken).ConfigureAwait(false))
+            )
+            {
+                return bytesRead;
+            }
         }
-        return bytesRead;
     }
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
@@ -144,6 +169,16 @@ public sealed partial class XZStream
         AssertBlockCheckTypeIsSupported();
         HeaderIsRead = true;
     }
+
+    /// <summary>
+    /// Asynchronously reads the header of the next concatenated XZ stream, if there is one.
+    /// </summary>
+    private async ValueTask<XZHeader> ReadNextHeaderAsync(CancellationToken cancellationToken) =>
+        _decompressConcatenated
+            ? await XZHeader
+                .FromConcatenatedStreamAsync(BaseStream, cancellationToken)
+                .ConfigureAwait(false)
+            : null;
 
     /// <summary>
     /// Asynchronously reads the XZ index.
