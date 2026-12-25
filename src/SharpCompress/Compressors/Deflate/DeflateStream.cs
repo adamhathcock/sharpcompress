@@ -37,7 +37,7 @@ public partial class DeflateStream : Stream, IStreamStack
         , IAsyncDisposable
 #endif
 {
-    private readonly ZlibBaseStream _baseStream;
+    internal readonly ZlibBaseStream _baseStream;
     private bool _disposed;
 
     public DeflateStream(
@@ -232,7 +232,7 @@ public partial class DeflateStream : Stream, IStreamStack
             }
             if (_baseStream._streamMode == ZlibBaseStream.StreamMode.Reader)
             {
-                return _baseStream._z.TotalBytesIn;
+                return _baseStream._z.TotalBytesIn + _baseStream._gzipHeaderByteCount;
             }
             return 0;
         }

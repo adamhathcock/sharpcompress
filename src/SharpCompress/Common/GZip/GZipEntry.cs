@@ -18,6 +18,10 @@ public partial class GZipEntry : Entry
 
     public override CompressionType CompressionType => CompressionType.GZip;
 
+    /// <summary>
+    /// The CRC from the last 8 bytes of the file, or 0 if the source can't seek. If the file has
+    /// several members, this is only the CRC of the last one.
+    /// </summary>
     public override long Crc => _filePart?.Crc ?? 0;
 
     internal override Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options) =>
@@ -29,6 +33,11 @@ public partial class GZipEntry : Entry
 
     public override long CompressedSize => 0;
 
+    /// <summary>
+    /// The size, modulo 2^32, from the last 8 bytes of the file, or 0 if the source can't seek. If
+    /// the file has several members, this is only the size of the last one: the total isn't known
+    /// without decompressing everything.
+    /// </summary>
     public override long Size => _filePart?.UncompressedSize ?? 0;
 
     public override DateTime? LastModifiedTime => _filePart?.DateModified;

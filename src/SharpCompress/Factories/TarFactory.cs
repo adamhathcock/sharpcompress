@@ -71,7 +71,7 @@ public class TarFactory
     {
         if (stream is GZipStream gzip)
         {
-            gzip.BaseStream.IsFormatProbe = true;
+            gzip.BaseStream.SkipTrailerValidation = true;
         }
         return stream;
     }

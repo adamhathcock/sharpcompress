@@ -57,13 +57,26 @@ internal sealed partial class GZipFilePart : FilePart
             CompressionType.Deflate,
             _stream
         );
+        ContinueAfterHeader(_decompressor);
         return _decompressor;
     }
 
-    internal Stream WrapWithChecksumValidation(Stream source, string? entryName) =>
-        new GZipChecksumValidationStream(source, _stream, entryName, Crc, UncompressedSize, () =>
-            (_decompressor as DeflateStream)?.InputBuffer
-        );
+    // A decoder from another provider doesn't tell where its data ends, so only the first member
+    // can be read with it.
+    private static void ContinueAfterHeader(Stream decompressor) =>
+        (decompressor as DeflateStream)?._baseStream.ContinueAfterGzipHeader();
+
+    internal Stream WrapWithChecksumValidation(Stream source, string? entryName)
+    {
+        if (_decompressor is DeflateStream deflateStream)
+        {
+            deflateStream._baseStream.ValidateGzipEntry(
+                string.IsNullOrEmpty(entryName) ? "Entry" : entryName!
+            );
+            return source;
+        }
+        return new GZipChecksumValidationStream(source, _stream, entryName, Crc, UncompressedSize);
+    }
 
     internal override Stream GetRawStream() => _stream;
 

@@ -50,7 +50,7 @@ If using Compression Stream classes directly and you don't want the wrapped stre
 
 For a standalone GZip entry with a missing or empty header filename, the Archive and Reader APIs derive `Entry.Key` from the source filename. `sample.txt.gz` becomes `sample.txt`, `sample.tgz` becomes `sample.tar`, and other filenames get an `.out` suffix so you can extract beside the source. If the stream has no filename or stripping `.gz` leaves no usable name, the key is `data`.
 
-On forward-only streams, `Entry.Size` and `Entry.Crc` return zero because the trailer is unavailable when the reader opens the entry. For standalone GZip, SharpCompress substitutes its built-in DEFLATE decoder when `SystemDeflateCompressionProvider` is configured so it can recover any trailer bytes read ahead. Checked file extraction validates the trailer and checks for another GZip member, which can require waiting for end of input. Concatenated members are unsupported.
+On forward-only streams, `Entry.Size` and `Entry.Crc` return zero because the trailer is unavailable when the reader opens the entry. For standalone GZip, SharpCompress substitutes its built-in DEFLATE decoder when `SystemDeflateCompressionProvider` is configured so it can recover any trailer bytes read ahead. Checked file extraction validates the trailer of every member. Reading to the end checks for another GZip member, which can require waiting for end of input. Concatenated members are read as one entry, except with a custom provider for `CompressionType.Deflate`: see [GZip Members](FORMATS.md#gzip-members).
 
 When extracting several unnamed streams into one directory, set `ExtractionOptions.Overwrite = false` to avoid replacing an existing `data` file.
 

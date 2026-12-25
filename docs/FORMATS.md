@@ -71,6 +71,13 @@
 - XZ streams can include per-block integrity checks selected by the stream header: CRC32, CRC64/XZ, SHA-256, or none. SharpCompress validates these checks while reading XZ blocks.
 - Raw LZMA/LZMA2 decoding does not provide the same container-level CRC validation; it only validates what the decoder format itself can detect, such as malformed compressed data or invalid end markers.
 
+## GZip Members
+
+A GZip file can consist of several members, one after another, for example when files are joined with `cat` or written by `bgzip`. `GZipStream` and the reader and archive APIs read all members as one stream, and a flat `.gz` file still has a single entry. The CRC and size of each member are checked separately. Data after the last member, such as padding, is ignored unless it starts with the GZip magic bytes `1F 8B`.
+
+- For a seekable flat `.gz` file, `Entry.Size` and `Entry.Crc` come from the last 8 bytes of the file, so they describe only the last member. They are 0 if the source can't seek.
+- If a custom provider is registered for `CompressionType.Deflate`, only the first member of a flat `.gz` file is read, and checked extraction of a file with several members fails. For `SystemDeflateCompressionProvider`, this applies only to seekable sources.
+
 ## Compression Streams
 
 For those who want to directly compress/decompress bits. The single file formats are represented here as well. However, BZip2, LZip and XZ have no metadata (GZip has a little) so using them without something like a Tar file makes little sense.

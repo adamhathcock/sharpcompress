@@ -67,19 +67,24 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
     protected internal CompressionStrategy Strategy = CompressionStrategy.Default;
 
     // workitem 7159
-    private readonly CRC32 crc;
+    private CRC32 crc;
     protected internal string _GzipFileName;
     protected internal string _GzipComment;
     protected internal DateTime? _GzipMtime;
-    protected internal int _gzipHeaderByteCount;
+    protected internal long _gzipHeaderByteCount;
 
-    private readonly Encoding _encoding;
+    private Encoding _encoding;
     private readonly bool _leaveOpen;
 
     internal int Crc32 => crc?.Crc32Result ?? 0;
 
-    // Format detection reads only a prefix, so no complete GZIP trailer is available.
-    internal bool IsFormatProbe { get; set; }
+    // Set when nothing should fail because of a GZIP trailer: format detection reads only a
+    // prefix, and extraction can be asked not to check the CRC.
+    internal bool SkipTrailerValidation { get; set; }
+
+    // The entry of a flat .gz file. It is named in errors, which are then archive errors.
+    private string _gzipEntryName;
+    private bool _gzipHeaderRead;
 
     public ZlibBaseStream(
         Stream stream,
@@ -115,6 +120,22 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         {
             crc = new CRC32();
         }
+    }
+
+    // GZipFilePart parses the first header itself, to get the name and time of the entry.
+    internal void ContinueAfterGzipHeader()
+    {
+        _encoding ??= Encoding.UTF8;
+        _flavor = ZlibStreamFlavor.GZIP;
+        _gzipHeaderRead = true;
+        SkipTrailerValidation = true;
+        crc = new CRC32();
+    }
+
+    internal void ValidateGzipEntry(string entryName)
+    {
+        _gzipEntryName = entryName;
+        SkipTrailerValidation = false;
     }
 
     protected internal bool _wantCompress => (_compressionMode == CompressionMode.Compress);
@@ -282,36 +303,22 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         // workitem 7159
         else if (_streamMode == StreamMode.Reader)
         {
-            if (_flavor == ZlibStreamFlavor.GZIP && !IsFormatProbe)
+            if (
+                _flavor == ZlibStreamFlavor.GZIP
+                && !SkipTrailerValidation
+                && !_gzipTrailerRead
+                && _gzipEntryName is null
+            )
             {
                 if (!_wantCompress)
                 {
                     // workitem 8501: handle edge case (decompress empty stream)
-                    if (_z.TotalBytesOut == 0L && !_readCompleted)
+                    if (_z.TotalBytesOut == 0L && !_readCompleted && !_isLaterGzipMember)
                     {
                         return;
                     }
 
-                    // Read and potentially verify the GZIP trailer: CRC32 and  size mod 2^32
-                    Span<byte> trailer = stackalloc byte[8];
-
-                    // workitem 8679
-                    if (_z.AvailableBytesIn < 8)
-                    {
-                        // Make sure we have read to the end of the stream
-                        _z.InputBuffer.AsSpan(_z.NextIn, _z.AvailableBytesIn).CopyTo(trailer);
-                        var bytesNeeded = 8 - _z.AvailableBytesIn;
-                        if (!_stream.ReadFully(trailer.Slice(_z.AvailableBytesIn, bytesNeeded)))
-                        {
-                            throw new ZlibException("Unexpected end-of-file reading GZIP trailer.");
-                        }
-                    }
-                    else
-                    {
-                        _z.InputBuffer.AsSpan(_z.NextIn, trailer.Length).CopyTo(trailer);
-                    }
-
-                    ValidateGzipTrailer(trailer);
+                    ReadGzipTrailer();
                 }
                 else
                 {
@@ -403,44 +410,22 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         // workitem 7159
         else if (_streamMode == StreamMode.Reader)
         {
-            if (_flavor == ZlibStreamFlavor.GZIP && !IsFormatProbe)
+            if (
+                _flavor == ZlibStreamFlavor.GZIP
+                && !SkipTrailerValidation
+                && !_gzipTrailerRead
+                && _gzipEntryName is null
+            )
             {
                 if (!_wantCompress)
                 {
                     // workitem 8501: handle edge case (decompress empty stream)
-                    if (_z.TotalBytesOut == 0L && !_readCompleted)
+                    if (_z.TotalBytesOut == 0L && !_readCompleted && !_isLaterGzipMember)
                     {
                         return;
                     }
 
-                    // Read and potentially verify the GZIP trailer: CRC32 and  size mod 2^32
-                    byte[] trailer = new byte[8];
-
-                    // workitem 8679
-                    if (_z.AvailableBytesIn < 8)
-                    {
-                        // Make sure we have read to the end of the stream
-                        _z.InputBuffer.AsSpan(_z.NextIn, _z.AvailableBytesIn).CopyTo(trailer);
-                        var bytesNeeded = 8 - _z.AvailableBytesIn;
-                        if (
-                            !await _stream
-                                .ReadFullyAsync(
-                                    trailer,
-                                    _z.AvailableBytesIn,
-                                    bytesNeeded,
-                                    cancellationToken
-                                )
-                                .ConfigureAwait(false)
-                        )
-                        {
-                            throw new ZlibException("Unexpected end-of-file reading GZIP trailer.");
-                        }
-                    }
-                    else
-                    {
-                        _z.InputBuffer.AsSpan(_z.NextIn, trailer.Length).CopyTo(trailer);
-                    }
-                    ValidateGzipTrailer(trailer);
+                    await ReadGzipTrailerAsync(cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
@@ -456,6 +441,12 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         var actualCrc = crc.Crc32Result;
         if (actualCrc != expectedCrc)
         {
+            if (_gzipEntryName is not null)
+            {
+                throw new InvalidFormatException(
+                    $"CRC mismatch for entry '{_gzipEntryName}'. Expected 0x{expectedCrc:X8}, actual 0x{actualCrc:X8}."
+                );
+            }
             throw new ZlibException(
                 String.Format(
                     Constants.DefaultCultureInfo,
@@ -469,6 +460,12 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         var actualSize = unchecked((int)_z.TotalBytesOut);
         if (actualSize != expectedSize)
         {
+            if (_gzipEntryName is not null)
+            {
+                throw new InvalidFormatException(
+                    $"Size mismatch for entry '{_gzipEntryName}'. Expected {(uint)expectedSize}, actual {(uint)actualSize}."
+                );
+            }
             throw new ZlibException(
                 String.Format(
                     Constants.DefaultCultureInfo,
@@ -478,6 +475,126 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
                 )
             );
         }
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask ReadGzipTrailerAsync(CancellationToken cancellationToken)
+    {
+        // Also set if the trailer is bad, so that the error isn't reported again on disposal
+        _gzipTrailerRead = true;
+        if (!await FillInputAsync(8, cancellationToken).ConfigureAwait(false))
+        {
+            throw _gzipEntryName is null
+                ? new ZlibException("Unexpected end-of-file reading GZIP trailer.")
+                : new IncompleteArchiveException("Unexpected end of GZIP trailer.");
+        }
+        if (!SkipTrailerValidation)
+        {
+            ValidateGzipTrailer(_workingBuffer.AsSpan(_z.NextIn, 8));
+        }
+        _z.NextIn += 8;
+        _z.AvailableBytesIn -= 8;
+    }
+
+    // Called at the end of the data. A GZIP file can hold several members, one after another, and
+    // its content is that of all members together. Returns the length of the next header, or 0 if no
+    // other member follows.
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<int> MoveToNextGzipMemberAsync(CancellationToken cancellationToken)
+    {
+        if (_flavor != ZlibStreamFlavor.GZIP || _wantCompress || _gzipTrailerRead)
+        {
+            return 0;
+        }
+        if (!_readCompleted)
+        {
+            // The compressed data is cut off. GZipStream reports that when it is disposed.
+            if (_gzipEntryName is not null)
+            {
+                throw new IncompleteArchiveException("Unexpected end of GZIP data.");
+            }
+            return 0;
+        }
+        // Look at the two bytes after the 8 bytes of the trailer.
+        var hasNext =
+            await FillInputAsync(10, cancellationToken).ConfigureAwait(false)
+            && _workingBuffer[_z.NextIn + 8] == 0x1F
+            && _workingBuffer[_z.NextIn + 9] == 0x8B;
+        if (!hasNext && _gzipEntryName is null)
+        {
+            // The end, or padding or other data that isn't part of the GZIP file. The last trailer
+            // is checked when the stream is disposed, also if there is only one member.
+            return 0;
+        }
+        await ReadGzipTrailerAsync(cancellationToken).ConfigureAwait(false);
+        if (!hasNext)
+        {
+            return 0;
+        }
+
+        // The name, comment and time of the first member stay those of the whole stream.
+        var (fileName, comment, mtime) = (_GzipFileName, _GzipComment, _GzipMtime);
+        // Position counts the bytes of all members.
+        _gzipHeaderByteCount += _z.TotalBytesIn + 8;
+        var headerLength = await _ReadAndValidateGzipHeaderAsync(cancellationToken)
+            .ConfigureAwait(false);
+        _gzipHeaderByteCount += headerLength;
+        (_GzipFileName, _GzipComment, _GzipMtime) = (fileName, comment, mtime);
+
+        _z.istate.Reset();
+        crc = new CRC32();
+        _readCompleted = false;
+        _gzipTrailerRead = false;
+        _isLaterGzipMember = true;
+        return headerLength;
+    }
+
+    // Makes at least count bytes available in the working buffer, without reading more than that.
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<bool> FillInputAsync(int count, CancellationToken cancellationToken)
+    {
+        if (_z.AvailableBytesIn < count)
+        {
+            var buffer = workingBuffer;
+            Buffer.BlockCopy(buffer, _z.NextIn, buffer, 0, _z.AvailableBytesIn);
+            _z.NextIn = 0;
+            while (_z.AvailableBytesIn < count)
+            {
+                var n = await _stream
+                    .ReadAsync(
+                        buffer,
+                        _z.AvailableBytesIn,
+                        count - _z.AvailableBytesIn,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                if (n == 0)
+                {
+                    return false;
+                }
+                _z.AvailableBytesIn += n;
+            }
+        }
+        return true;
+    }
+
+    // Takes what the inflater has read ahead, so that a later header can start in it.
+    private int TakeInput(Span<byte> destination)
+    {
+        var n = Math.Min(destination.Length, _z.AvailableBytesIn);
+        _workingBuffer.AsSpan(_z.NextIn, n).CopyTo(destination);
+        _z.NextIn += n;
+        _z.AvailableBytesIn -= n;
+        return n;
+    }
+
+    private bool ReadInputFully(Span<byte> buffer) =>
+        _stream.ReadFully(buffer.Slice(TakeInput(buffer)));
+
+    private ValueTask<bool> ReadInputFullyAsync(byte[] buffer, CancellationToken cancellationToken)
+    {
+        var n = TakeInput(buffer);
+        return _stream.ReadFullyAsync(buffer, n, buffer.Length - n, cancellationToken);
     }
 
     private void end()
@@ -625,6 +742,8 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
     private bool nomoreinput;
     private bool _readCompleted;
+    private bool _gzipTrailerRead;
+    private bool _isLaterGzipMember;
     private bool isDisposed;
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
@@ -637,8 +756,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         do
         {
             // workitem 7740
-            var n = await _stream.ReadAsync(_buf1, 0, 1, cancellationToken).ConfigureAwait(false);
-            if (n != 1)
+            if (!await ReadInputFullyAsync(_buf1, cancellationToken).ConfigureAwait(false))
             {
                 throw new ZlibException("Unexpected EOF reading GZIP header.");
             }
@@ -661,7 +779,11 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
         // read the header on the first read
         Span<byte> header = stackalloc byte[10];
-        var n = _stream.Read(header);
+        var n = TakeInput(header);
+        if (n == 0)
+        {
+            n = _stream.Read(header);
+        }
 
         // workitem 8501: handle edge case (decompress empty stream)
         if (n == 0)
@@ -669,7 +791,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
             return 0;
         }
 
-        if (!_stream.ReadFully(header.Slice(n)))
+        if (!ReadInputFully(header.Slice(n)))
         {
             throw new ZlibException("Not a valid GZIP stream.");
         }
@@ -685,7 +807,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         if ((header[3] & 0x04) == 0x04)
         {
             // read and discard extra field
-            if (!_stream.ReadFully(header.Slice(0, 2)))
+            if (!ReadInputFully(header.Slice(0, 2)))
             {
                 throw new ZlibException("Unexpected end-of-file reading GZIP header.");
             }
@@ -693,7 +815,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
             var extraLength = header[0] + (header[1] * 256);
             var extra = new byte[extraLength];
-            if (!_stream.ReadFully(extra))
+            if (!ReadInputFully(extra))
             {
                 throw new ZlibException("Unexpected end-of-file reading GZIP header.");
             }
@@ -710,7 +832,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         if ((header[3] & 0x02) == 0x02)
         {
             Span<byte> headerCrc = stackalloc byte[2];
-            if (!_stream.ReadFully(headerCrc))
+            if (!ReadInputFully(headerCrc))
             {
                 throw new ZlibException("Unexpected end-of-file reading GZIP header CRC.");
             }
@@ -728,7 +850,11 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
         // read the header on the first read
         byte[] header = new byte[10];
-        var n = await _stream.ReadAsync(header, 0, 10, cancellationToken).ConfigureAwait(false);
+        var n = TakeInput(header);
+        if (n == 0)
+        {
+            n = await _stream.ReadAsync(header, 0, 10, cancellationToken).ConfigureAwait(false);
+        }
 
         // workitem 8501: handle edge case (decompress empty stream)
         if (n == 0)
@@ -756,17 +882,16 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         if ((header[3] & 0x04) == 0x04)
         {
             // read and discard extra field
-            if (
-                !await _stream.ReadFullyAsync(header, 0, 2, cancellationToken).ConfigureAwait(false)
-            )
+            var lengthField = new byte[2];
+            if (!await ReadInputFullyAsync(lengthField, cancellationToken).ConfigureAwait(false))
             {
                 throw new ZlibException("Unexpected end-of-file reading GZIP header.");
             }
             totalBytesRead += 2;
 
-            var extraLength = header[0] + (header[1] * 256);
+            var extraLength = lengthField[0] + (lengthField[1] * 256);
             var extra = new byte[extraLength];
-            if (!await _stream.ReadFullyAsync(extra, cancellationToken).ConfigureAwait(false))
+            if (!await ReadInputFullyAsync(extra, cancellationToken).ConfigureAwait(false))
             {
                 throw new ZlibException("Unexpected end-of-file reading GZIP header.");
             }
@@ -785,7 +910,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         if ((header[3] & 0x02) == 0x02)
         {
             var headerCrc = new byte[2];
-            if (!await _stream.ReadFullyAsync(headerCrc, cancellationToken).ConfigureAwait(false))
+            if (!await ReadInputFullyAsync(headerCrc, cancellationToken).ConfigureAwait(false))
             {
                 throw new ZlibException("Unexpected end-of-file reading GZIP header CRC.");
             }
@@ -852,7 +977,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
             // (The first reference to _z goes through the private accessor which
             // may initialize it.)
             z.AvailableBytesIn = 0;
-            if (_flavor == ZlibStreamFlavor.GZIP)
+            if (_flavor == ZlibStreamFlavor.GZIP && !_gzipHeaderRead)
             {
                 _gzipHeaderByteCount = await _ReadAndValidateGzipHeaderAsync(cancellationToken)
                     .ConfigureAwait(false);
@@ -870,17 +995,28 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
             throw new ZlibException("Cannot Read after Writing.");
         }
 
-        var rc = 0;
+        if (count == 0)
+        {
+            return 0;
+        }
+
+        // 0 at the end of a member. Members can be empty, so this can be needed several times.
+        var rc = _readCompleted ? 0 : 1;
+        NextMember:
+        if (rc == 0)
+        {
+            rc = await MoveToNextGzipMemberAsync(cancellationToken).ConfigureAwait(false);
+            if (rc == 0)
+            {
+                return 0;
+            }
+        }
 
         // set up the output of the deflate/inflate codec:
         _z.OutputBuffer = buffer;
         _z.NextOut = offset;
         _z.AvailableBytesOut = count;
 
-        if (count == 0 || _readCompleted)
-        {
-            return 0;
-        }
         if (nomoreinput && _wantCompress)
         {
             // no more input data available; therefore we flush to
@@ -951,7 +1087,8 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
 
             if (nomoreinput && (rc == ZlibConstants.Z_BUF_ERROR))
             {
-                return 0;
+                rc = 0;
+                goto NextMember;
             }
 
             if (rc != ZlibConstants.Z_OK && rc != ZlibConstants.Z_STREAM_END)
@@ -1014,9 +1151,14 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         rc = (count - _z.AvailableBytesOut);
 
         // calculate CRC after reading
-        if (crc != null)
+        if (crc != null && !SkipTrailerValidation)
         {
             crc.SlurpBlock(buffer, offset, rc);
+        }
+
+        if (rc == 0)
+        {
+            goto NextMember;
         }
 
         // Preserve read-ahead bytes, as in the synchronous path.
