@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.GZip;
 using SharpCompress.Common;
+using SharpCompress.Providers.System;
 using SharpCompress.Readers;
 using SharpCompress.Readers.GZip;
 using SharpCompress.Test.Mocks;
@@ -17,18 +18,26 @@ namespace SharpCompress.Test.GZip;
 
 public class GZipCrcExtractionTests : TestBase
 {
-    // The compressed data is larger than what format detection reads ahead.
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
+    [InlineData(200_000, false, false, null)]
+    [InlineData(200_000, true, false, null)]
+    [InlineData(1, true, false, null)]
+    [InlineData(1, false, true, null)]
+    [InlineData(200_000, true, true, null)]
+    [InlineData(200_000, false, false, "CRC mismatch")]
+    [InlineData(1, true, true, "CRC mismatch")]
+    [InlineData(200_000, true, false, "Size mismatch")]
+    [InlineData(1, false, false, "Concatenated")]
+    [InlineData(1, true, true, "Concatenated")]
     public async Task ReaderFactory_NonSeekable_FlatGZip_Validates_Trailer(
-        bool leaveStreamOpen,
-        bool corrupt
+        int size,
+        bool leaveOpen,
+        bool systemProvider,
+        string? expectedError
     )
     {
-        var source = new byte[200_000];
+        // Random data keeps the large entries beyond the format detection buffer.
+        var source = new byte[size];
         new Random(1).NextBytes(source);
         using var compressed = new MemoryStream();
         using (var gzip = new GZipStream(compressed, CompressionMode.Compress, true))
@@ -36,56 +45,68 @@ public class GZipCrcExtractionTests : TestBase
             gzip.Write(source, 0, source.Length);
         }
         var bytes = compressed.ToArray();
-        if (corrupt)
+        switch (expectedError)
         {
-            bytes[bytes.Length - 8] ^= 0xFF;
+            case "CRC mismatch":
+                bytes[bytes.Length - 8] ^= 1;
+                break;
+            case "Size mismatch":
+                bytes[bytes.Length - 4] ^= 1;
+                break;
+            case "Concatenated":
+                bytes = bytes.Concat(bytes).ToArray();
+                break;
+        }
+        var options = new ReaderOptions { LeaveStreamOpen = leaveOpen };
+        if (systemProvider)
+        {
+            options.Providers = options.Providers.With(new SystemDeflateCompressionProvider());
         }
 
-        var options = new ReaderOptions { LeaveStreamOpen = leaveStreamOpen };
         var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
-        using (
-            var reader = ReaderFactory.OpenReader(
-                new ForwardOnlyStream(new MemoryStream(bytes)),
-                options
-            )
-        )
+        using var input = new ForwardOnlyStream(new MemoryStream(bytes));
+        using (var reader = ReaderFactory.OpenReader(input, options))
         {
             Assert.True(reader.MoveToNextEntry());
-            if (corrupt)
-            {
-                Assert.Throws<InvalidFormatException>(() => reader.WriteEntryToFile(destination));
-            }
-            else
+            Assert.Equal(0, reader.Entry.Size);
+            Assert.Equal(0, reader.Entry.Crc);
+            if (expectedError is null)
             {
                 reader.WriteEntryToFile(destination);
                 Assert.Equal(source, File.ReadAllBytes(destination));
             }
+            else
+            {
+                var error = Assert.Throws<InvalidFormatException>(() =>
+                    reader.WriteEntryToFile(destination)
+                );
+                Assert.Contains(expectedError, error.Message);
+            }
         }
+        Assert.Equal(leaveOpen, input.CanRead);
 
         var asyncDestination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
-        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
-            new ForwardOnlyStream(new MemoryStream(bytes)),
-            options,
-            CancellationToken.None
-        );
-        Assert.True(await asyncReader.MoveToNextEntryAsync(CancellationToken.None));
-        if (corrupt)
+        using var asyncInput = new ForwardOnlyStream(new MemoryStream(bytes));
+        var token = CancellationToken.None;
+        await using (var reader = await ReaderFactory.OpenAsyncReader(asyncInput, options, token))
         {
-            await Assert.ThrowsAsync<InvalidFormatException>(async () =>
-                await asyncReader.WriteEntryToFileAsync(
-                    asyncDestination,
-                    cancellationToken: CancellationToken.None
-                )
-            );
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            Assert.Equal(0, reader.Entry.Size);
+            Assert.Equal(0, reader.Entry.Crc);
+            if (expectedError is null)
+            {
+                await reader.WriteEntryToFileAsync(asyncDestination, cancellationToken: token);
+                Assert.Equal(source, File.ReadAllBytes(asyncDestination));
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+                    await reader.WriteEntryToFileAsync(asyncDestination, cancellationToken: token)
+                );
+                Assert.Contains(expectedError, error.Message);
+            }
         }
-        else
-        {
-            await asyncReader.WriteEntryToFileAsync(
-                asyncDestination,
-                cancellationToken: CancellationToken.None
-            );
-            Assert.Equal(source, File.ReadAllBytes(asyncDestination));
-        }
+        Assert.Equal(leaveOpen, asyncInput.CanRead);
     }
 
     [Theory]
