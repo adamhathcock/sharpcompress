@@ -105,11 +105,15 @@ internal class SevenZipFilePart : FilePart
     private const uint K_LZMA2 = 0x21;
     private const uint K_LZMA = 0x030101;
     private const uint K_PPMD = 0x030401;
+    private const uint K_DEFLATE = 0x040108;
+    private const uint K_DEFLATE64 = 0x040109;
     private const uint K_B_ZIP2 = 0x040202;
+    private const uint K_ZSTD = 0x4F71101;
 
     private CompressionType GetCompression()
     {
-        if (Header.IsDir)
+        // Directories and empty files have no coder.
+        if (!Header.HasStream)
         {
             return CompressionType.None;
         }
@@ -130,8 +134,11 @@ internal class SevenZipFilePart : FilePart
                 K_COPY => CompressionType.None,
                 K_LZMA or K_LZMA2 => CompressionType.LZMA,
                 K_PPMD => CompressionType.PPMd,
+                K_DEFLATE => CompressionType.Deflate,
+                K_DEFLATE64 => CompressionType.Deflate64,
                 K_B_ZIP2 => CompressionType.BZip2,
-                _ => throw new InvalidFormatException(),
+                K_ZSTD => CompressionType.ZStandard,
+                _ => CompressionType.Unknown,
             };
         }
         throw new InvalidFormatException();

@@ -151,6 +151,43 @@ public class SevenZipArchiveTests : ArchiveTests
         }
     }
 
+    [Theory]
+    [InlineData("7Zip.EmptyStream.7z", CompressionType.None)]
+    [InlineData("7Zip.solid.Deflate.7z", CompressionType.Deflate)]
+    [InlineData("7Zip.ZSTD.7z", CompressionType.ZStandard)]
+    public void SevenZipArchive_ReportsCompressionType(string testArchive, CompressionType expected)
+    {
+        using var stream = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, testArchive));
+        using var archive = SevenZipArchive.OpenArchive(stream);
+        var files = archive.Entries.Where(entry => !entry.IsDirectory).ToList();
+        Assert.NotEmpty(files);
+        Assert.All(files, entry => Assert.Equal(expected, entry.CompressionType));
+    }
+
+    [Theory]
+    // 7za a -m0=Deflate64
+    [InlineData(
+        CompressionType.Deflate64,
+        "N3q8ryccAASTFtYwDgAAAAAAAABIAAAAAAAAAMaMIXEBCQD2/zd6IGVudHJ5CgEEBgABCQ4ABwsBAAEDBAEJ"
+            + "DAkACAoB4PpPjQAABQEZDAAAAAAAAAAAAAAAABEXAHQAaQBuAHkALwBhAC4AdAB4AHQAAAAAAA=="
+    )]
+    // Brotli, written by py7zr
+    [InlineData(
+        CompressionType.Unknown,
+        "N3q8ryccAAQC9RBvDAAAAAAAAABxAAAAAAAAAALw8AQLBIA3eiBlbnRyeQoBBAYAAQkMAAcLAQABJAT3EQID"
+            + "AQALDAkACA0CCQkKAeD6T40AAAAAAAAFAhEhAGEALgB0AHgAdAAAAGUAbQBwAHQAeQAuAHQAeAB0AAAA"
+            + "FBIBAEDllA2ik90BsP6UDaKT3QEVCgEAIICAgSCAgIEAAA=="
+    )]
+    public void SevenZipArchive_Other_Codecs_ReportCompressionType(
+        CompressionType expected,
+        string archiveData
+    )
+    {
+        using var stream = new MemoryStream(Convert.FromBase64String(archiveData));
+        using var archive = SevenZipArchive.OpenArchive(stream);
+        Assert.Equal(expected, archive.Entries.First().CompressionType);
+    }
+
     [Fact]
     public void SevenZipArchive_LZMA2AES_StreamRead() =>
         ArchiveStreamRead(
