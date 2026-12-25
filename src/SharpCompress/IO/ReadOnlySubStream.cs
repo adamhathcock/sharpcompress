@@ -31,6 +31,8 @@ internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStrea
 
     private long BytesLeftToRead { get; set; }
 
+    internal bool IsFullyRead => BytesLeftToRead <= 0;
+
     public override bool CanRead => true;
 
     public override bool CanSeek => false;

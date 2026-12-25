@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Compressors.LZMA.Utilities;
+using SharpCompress.IO;
 
 namespace SharpCompress.Common.SevenZip;
 
@@ -37,7 +38,7 @@ internal sealed partial class ArchiveDatabase
     /// Async counterpart of the caching <c>GetFolderStream</c> overload. Reuses a cached decoder
     /// stream for the folder when possible instead of recreating and re-decoding from the start.
     /// </summary>
-    internal async ValueTask<Stream> GetFolderStreamAsync(
+    internal async ValueTask<ReadOnlySubStream> GetFolderStreamAsync(
         Stream stream,
         CFolder folder,
         IPasswordProvider pw,
@@ -49,17 +50,17 @@ internal sealed partial class ArchiveDatabase
         if (
             _cachedFolder == folder
             && _cachedFolderStream is { } cached
+            && _cachedEntryStream is { IsFullyRead: true }
             && skipSize >= _cachedFolderStreamPosition
         )
         {
+            _cachedEntryStream = null; // SkipAsync can fail or be canceled
             var delta = skipSize - _cachedFolderStreamPosition;
             if (delta > 0)
             {
                 await cached.SkipAsync(delta, cancellationToken).ConfigureAwait(false);
             }
-            // Assume the caller will fully consume this entry before opening another one.
-            _cachedFolderStreamPosition = skipSize + entrySize;
-            return cached;
+            return CacheEntryStream(cached, skipSize, entrySize);
         }
 
         // A different folder or a backwards read needs a new decoder stream.
@@ -80,8 +81,7 @@ internal sealed partial class ArchiveDatabase
 
         _cachedFolder = folder;
         _cachedFolderStream = newStream;
-        _cachedFolderStreamPosition = skipSize + entrySize;
-        return newStream;
+        return CacheEntryStream(newStream, skipSize, entrySize);
     }
 
     internal async ValueTask DisposeCachedFolderStreamAsync()
@@ -90,6 +90,7 @@ internal sealed partial class ArchiveDatabase
         _cachedFolderStream = null;
         _cachedFolder = null;
         _cachedFolderStreamPosition = 0;
+        _cachedEntryStream = null;
         if (stream is IAsyncDisposable asyncDisposable)
         {
             await asyncDisposable.DisposeAsync().ConfigureAwait(false);

@@ -53,7 +53,7 @@ internal class SevenZipFilePart : FilePart
             skipSize += _database._files[firstFileIndex + i].Size;
         }
 
-        var folderStream = _database.GetFolderStream(
+        return _database.GetFolderStream(
             _stream,
             Folder!,
             _database.PasswordProvider,
@@ -61,7 +61,6 @@ internal class SevenZipFilePart : FilePart
             Header.Size,
             _enableParallelism
         );
-        return new ReadOnlySubStream(folderStream, Header.Size, leaveOpen: true);
     }
 
     internal override async ValueTask<Stream?> GetCompressedStreamAsync(
@@ -81,7 +80,7 @@ internal class SevenZipFilePart : FilePart
             skipSize += _database._files[firstFileIndex + i].Size;
         }
 
-        var folderStream = await _database
+        return await _database
             .GetFolderStreamAsync(
                 _stream,
                 Folder!,
@@ -91,7 +90,6 @@ internal class SevenZipFilePart : FilePart
                 cancellationToken
             )
             .ConfigureAwait(false);
-        return new ReadOnlySubStream(folderStream, Header.Size, leaveOpen: true);
     }
 
     public CompressionType CompressionType

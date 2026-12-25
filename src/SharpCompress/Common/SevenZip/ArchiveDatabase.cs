@@ -332,13 +332,15 @@ internal partial class ArchiveDatabase
     private CFolder? _cachedFolder;
     private Stream? _cachedFolderStream;
     private long _cachedFolderStreamPosition;
+    private ReadOnlySubStream? _cachedEntryStream;
 
     /// <summary>
-    /// Returns a stream positioned at <paramref name="skipSize"/> bytes into the decompressed
-    /// contents of <paramref name="folder"/>. Reuses a cached decoder stream for the folder when
-    /// possible instead of recreating and re-decoding from the start.
+    /// Returns a stream over the <paramref name="entrySize"/> bytes at <paramref name="skipSize"/>
+    /// in the decompressed contents of <paramref name="folder"/>. Reuses a cached decoder stream for
+    /// the folder when possible instead of recreating and re-decoding from the start. That needs the
+    /// previous entry to be read to its end, otherwise the position of the decoder is not known.
     /// </summary>
-    internal Stream GetFolderStream(
+    internal ReadOnlySubStream GetFolderStream(
         Stream stream,
         CFolder folder,
         IPasswordProvider pw,
@@ -350,17 +352,17 @@ internal partial class ArchiveDatabase
         if (
             _cachedFolder == folder
             && _cachedFolderStream is { } cached
+            && _cachedEntryStream is { IsFullyRead: true }
             && skipSize >= _cachedFolderStreamPosition
         )
         {
+            _cachedEntryStream = null; // Skip can fail
             var delta = skipSize - _cachedFolderStreamPosition;
             if (delta > 0)
             {
                 cached.Skip(delta);
             }
-            // Assume the caller will fully consume this entry before opening another one.
-            _cachedFolderStreamPosition = skipSize + entrySize;
-            return cached;
+            return CacheEntryStream(cached, skipSize, entrySize);
         }
 
         // A different folder or a backwards read needs a new decoder stream.
@@ -380,8 +382,15 @@ internal partial class ArchiveDatabase
 
         _cachedFolder = folder;
         _cachedFolderStream = newStream;
+        return CacheEntryStream(newStream, skipSize, entrySize);
+    }
+
+    private ReadOnlySubStream CacheEntryStream(Stream folderStream, long skipSize, long entrySize)
+    {
         _cachedFolderStreamPosition = skipSize + entrySize;
-        return newStream;
+        var entryStream = new ReadOnlySubStream(folderStream, entrySize, leaveOpen: true);
+        _cachedEntryStream = entryStream;
+        return entryStream;
     }
 
     internal void DisposeCachedFolderStream()
@@ -390,5 +399,6 @@ internal partial class ArchiveDatabase
         _cachedFolderStream = null;
         _cachedFolder = null;
         _cachedFolderStreamPosition = 0;
+        _cachedEntryStream = null;
     }
 }
