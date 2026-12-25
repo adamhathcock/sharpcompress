@@ -6,6 +6,7 @@ using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.IO;
 using SharpCompress.Providers;
+using SharpCompress.Providers.System;
 
 namespace SharpCompress.Common.GZip;
 
@@ -14,6 +15,7 @@ internal sealed partial class GZipFilePart : FilePart
     private string? _name;
     private readonly Stream _stream;
     private readonly CompressionProviderRegistry _compressionProviders;
+    private readonly bool _canSeekToTrailer;
     private Stream? _decompressor;
 
     private GZipFilePart(
@@ -24,7 +26,20 @@ internal sealed partial class GZipFilePart : FilePart
         : base(archiveEncoding)
     {
         _stream = SharpCompressStream.Create(stream);
-        _compressionProviders = compressionProviders;
+        // A rolling buffer can seek within the probe, but its Length isn't the file length.
+        while (stream is SharpCompressStream wrapper)
+        {
+            stream = wrapper.BaseStream();
+        }
+        _canSeekToTrailer = stream.CanSeek;
+        // System.IO.Compression doesn't expose bytes read past the end of DEFLATE.
+        // Forward-only validation needs those bytes to recover the GZip trailer.
+        _compressionProviders =
+            !_canSeekToTrailer
+            && compressionProviders.GetProvider(CompressionType.Deflate)
+                is SystemDeflateCompressionProvider
+                ? CompressionProviderRegistry.Default
+                : compressionProviders;
     }
 
     internal long EntryStartPosition { get; private set; }

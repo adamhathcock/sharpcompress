@@ -142,66 +142,67 @@ internal sealed partial class GZipChecksumValidationStream : Stream
         Validate();
     }
 
-    private void Validate()
-    {
-        if (_validated)
-        {
-            return;
-        }
-
-        var expectedCrc = _expectedCrc;
-        var expectedSize = _expectedSize;
-        if (!expectedCrc.HasValue || !expectedSize.HasValue)
-        {
-            Span<byte> trailer = stackalloc byte[8];
-            var bufferedCount = ReadBufferedTrailer(trailer);
-            if (!_rawStream.ReadFully(trailer.Slice(bufferedCount)))
-            {
-                throw new IncompleteArchiveException("Unexpected end of GZIP trailer.");
-            }
-            expectedCrc = BinaryPrimitives.ReadUInt32LittleEndian(trailer);
-            expectedSize = BinaryPrimitives.ReadUInt32LittleEndian(trailer[4..]);
-        }
-
-        ValidateValues(expectedCrc.Value, expectedSize.Value);
-    }
-
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask ValidateAsync(CancellationToken cancellationToken)
     {
         if (_validated)
         {
             return;
         }
-        var expectedCrc = _expectedCrc;
-        var expectedSize = _expectedSize;
-        if (!expectedCrc.HasValue || !expectedSize.HasValue)
+        if (_expectedCrc.HasValue && _expectedSize.HasValue)
         {
-            var trailer = new byte[8];
-            var bufferedCount = ReadBufferedTrailer(trailer);
-            if (
-                !await _rawStream
-                    .ReadFullyAsync(
-                        trailer,
-                        bufferedCount,
-                        trailer.Length - bufferedCount,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
-            )
-            {
-                throw new IncompleteArchiveException("Unexpected end of GZIP trailer.");
-            }
-            expectedCrc = BinaryPrimitives.ReadUInt32LittleEndian(trailer);
-            expectedSize = BinaryPrimitives.ReadUInt32LittleEndian(trailer.AsSpan(4));
+            ValidateValues(_expectedCrc.Value, _expectedSize.Value);
+            _validated = true;
+            return;
         }
-        ValidateValues(expectedCrc.Value, expectedSize.Value);
-    }
 
-    private int ReadBufferedTrailer(Span<byte> trailer)
-    {
         // The inflater may have read ahead beyond the final compressed bit.
         using var buffered = _bufferedInput?.Invoke();
-        return buffered?.Read(trailer) ?? 0;
+#if SYNC_ONLY
+        Span<byte> trailer = stackalloc byte[8];
+#else
+        var trailer = new byte[8];
+#endif
+        if (
+            !await ReadTrailerBytesAsync(buffered, trailer, 8, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            throw new IncompleteArchiveException("Unexpected end of GZIP trailer.");
+        }
+        ValidateValues(
+            BinaryPrimitives.ReadUInt32LittleEndian(trailer),
+            BinaryPrimitives.ReadUInt32LittleEndian(((ReadOnlySpan<byte>)trailer)[4..])
+        );
+
+        // GZipReader yields one entry. Don't report a successful partial extraction.
+        var hasSignature = await ReadTrailerBytesAsync(buffered, trailer, 2, cancellationToken)
+            .ConfigureAwait(false);
+        if (hasSignature && trailer[0] == 0x1f && trailer[1] == 0x8b)
+        {
+            throw new InvalidFormatException("Concatenated GZIP members are not supported.");
+        }
+        _validated = true;
+    }
+
+    private bool ReadTrailerBytes(Stream? buffered, Span<byte> buffer, int length)
+    {
+        var count = buffered?.Read(buffer[..length]) ?? 0;
+        return count == length || _rawStream.ReadFully(buffer[count..length]);
+    }
+
+    private async ValueTask<bool> ReadTrailerBytesAsync(
+        Stream? buffered,
+        byte[] buffer,
+        int length,
+        CancellationToken cancellationToken
+    )
+    {
+        var count = buffered?.Read(buffer, 0, length) ?? 0;
+        return count == length
+            || await _rawStream
+                .ReadFullyAsync(buffer, count, length - count, cancellationToken)
+                .ConfigureAwait(false);
     }
 
     private void ValidateValues(uint expectedCrc, uint expectedSize)
@@ -220,6 +221,5 @@ internal sealed partial class GZipChecksumValidationStream : Stream
                 $"Size mismatch for entry '{_entryName}'. Expected {expectedSize}, actual {_size}."
             );
         }
-        _validated = true;
     }
 }

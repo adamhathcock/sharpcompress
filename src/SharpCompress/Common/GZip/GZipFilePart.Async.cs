@@ -27,7 +27,7 @@ internal sealed partial class GZipFilePart
         {
             part._name = DeriveFileName(stream);
         }
-        if (stream.CanSeek)
+        if (part._canSeekToTrailer)
         {
             var position = stream.Position;
             stream.Position = stream.Length - 8;
