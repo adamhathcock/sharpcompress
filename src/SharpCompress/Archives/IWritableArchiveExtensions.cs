@@ -9,6 +9,11 @@ public static class IWritableArchiveExtensions
 {
     extension(IWritableArchive writableArchive)
     {
+        /// <summary>
+        /// Adds every matching file below <paramref name="directoryPath"/>, plus an entry for each
+        /// matching directory that is empty on disk. GZip archives cannot hold directories, so
+        /// empty directories are skipped for them.
+        /// </summary>
         public void AddAllFromDirectory(
             string directoryPath,
             string searchPattern = "*.*",

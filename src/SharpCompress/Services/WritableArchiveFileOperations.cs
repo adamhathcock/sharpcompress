@@ -35,6 +35,27 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
                     LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc)
                 );
             }
+
+            foreach (
+                var emptyDirectory in EmptyDirectories.Enumerate(
+                    writableArchive.Type,
+                    directoryPath,
+                    searchPattern,
+                    searchOption
+                )
+            )
+            {
+                var key = emptyDirectory.Substring(directoryPath.Length);
+                // Merging trees that share an empty directory must not fail as a duplicate.
+                if (writableArchive is IArchiveKeyLookup lookup && lookup.ContainsKey(key))
+                {
+                    continue;
+                }
+                writableArchive.AddDirectoryEntry(
+                    key,
+                    LibraryDefaults.Time.ToLocalTime(Directory.GetLastWriteTimeUtc(emptyDirectory))
+                );
+            }
         }
     }
 
@@ -61,6 +82,34 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
                         true,
                         stream.Length,
                         LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+
+            foreach (
+                var emptyDirectory in EmptyDirectories.Enumerate(
+                    writableArchive.Type,
+                    directoryPath,
+                    searchPattern,
+                    searchOption
+                )
+            )
+            {
+                var key = emptyDirectory.Substring(directoryPath.Length);
+                if (
+                    writableArchive is IArchiveKeyLookup lookup
+                    && await lookup.ContainsKeyAsync(key, cancellationToken).ConfigureAwait(false)
+                )
+                {
+                    continue;
+                }
+                await writableArchive
+                    .AddDirectoryEntryAsync(
+                        key,
+                        LibraryDefaults.Time.ToLocalTime(
+                            Directory.GetLastWriteTimeUtc(emptyDirectory)
+                        ),
                         cancellationToken
                     )
                     .ConfigureAwait(false);

@@ -11,6 +11,11 @@ public static class IWritableAsyncArchiveExtensions
 {
     extension(IWritableAsyncArchive writableArchive)
     {
+        /// <summary>
+        /// Adds every matching file below <paramref name="directoryPath"/>, plus an entry for each
+        /// matching directory that is empty on disk. GZip archives cannot hold directories, so
+        /// empty directories are skipped for them.
+        /// </summary>
         public ValueTask AddAllFromDirectoryAsync(
             string directoryPath,
             string searchPattern = "*.*",
