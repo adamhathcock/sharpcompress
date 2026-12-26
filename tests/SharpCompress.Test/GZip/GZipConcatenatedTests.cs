@@ -11,6 +11,7 @@ using SharpCompress.Archives.GZip;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.Providers;
+using SharpCompress.Providers.System;
 using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using Xunit;
@@ -116,6 +117,13 @@ public class GZipConcatenatedTests : TestBase
             Assert.Equal([1, 2, 3, 4, 5], ReadAll(gzip));
             Assert.Equal("first.txt", gzip.FileName);
             Assert.Equal("comment", gzip.Comment);
+            // The final trailer is consumed on disposal.
+            Assert.Equal(file.Length - 8L, gzip.Position);
+        }
+        await using (var gzip = new GZipStream(Open(file, seekable), CompressionMode.Decompress))
+        {
+            Assert.Equal([1, 2, 3, 4, 5], await ReadAllAsync(gzip));
+            Assert.Equal(file.Length - 8L, gzip.Position);
         }
 
         await using var reader = await ReaderFactory.OpenAsyncReader(
@@ -175,6 +183,37 @@ public class GZipConcatenatedTests : TestBase
         saved.Position = 0;
         using var gzip = new GZipStream(saved, CompressionMode.Decompress);
         Assert.Equal(parts.SelectMany(x => x).ToArray(), ReadAll(gzip));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task System_Deflate_Provider_Reads_Identical_Members(bool seekable)
+    {
+        var options = new ReaderOptions();
+        options.Providers = options.Providers.With(new SystemDeflateCompressionProvider());
+        // Matching trailers would let a check against just the final CRC and size pass.
+        var member = Compress([1, 2, 3]);
+        var file = Join([member, member]);
+        var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
+        using (var reader = ReaderFactory.OpenReader(Open(file, seekable), options))
+        {
+            Assert.True(reader.MoveToNextEntry());
+            reader.WriteEntryToFile(destination);
+            Assert.Equal([1, 2, 3, 1, 2, 3], File.ReadAllBytes(destination));
+        }
+
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+            Open(file, seekable),
+            options,
+            CancellationToken.None
+        );
+        Assert.True(await asyncReader.MoveToNextEntryAsync(CancellationToken.None));
+        await asyncReader.WriteEntryToFileAsync(
+            destination,
+            cancellationToken: CancellationToken.None
+        );
+        Assert.Equal([1, 2, 3, 1, 2, 3], File.ReadAllBytes(destination));
     }
 
     // Such a decoder doesn't tell where its data ends, so only the first member can be read.
