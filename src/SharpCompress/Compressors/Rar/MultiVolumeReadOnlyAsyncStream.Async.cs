@@ -18,6 +18,7 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
         var stream = new MultiVolumeReadOnlyAsyncStream(parts);
         await stream.filePartEnumerator.MoveNextAsync().ConfigureAwait(false);
         stream.InitializeNextFilePart();
+        stream.Decryptor = stream.filePartEnumerator.Current.CreateDecryptor();
         return stream;
     }
 
@@ -107,13 +108,6 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
                 && filePartEnumerator.Current.FileHeader.IsSplitAfter
             )
             {
-                if (filePartEnumerator.Current.FileHeader.R4Salt != null)
-                {
-                    throw new InvalidFormatException(
-                        "Sharpcompress currently does not support multi-volume decryption."
-                    );
-                }
-
                 var fileName = filePartEnumerator.Current.FileHeader.FileName;
                 if (!await filePartEnumerator.MoveNextAsync().ConfigureAwait(false))
                 {
@@ -170,12 +164,6 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
                 && filePartEnumerator.Current.FileHeader.IsSplitAfter
             )
             {
-                if (filePartEnumerator.Current.FileHeader.R4Salt != null)
-                {
-                    throw new InvalidFormatException(
-                        "Sharpcompress currently does not support multi-volume decryption."
-                    );
-                }
                 var fileName = filePartEnumerator.Current.FileHeader.FileName;
                 if (!await filePartEnumerator.MoveNextAsync().ConfigureAwait(false))
                 {

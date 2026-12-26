@@ -64,28 +64,37 @@ public class RarReaderTests : ReaderTests
             "Rar.EncryptedParts.part06.rar",
         ]);
 
-    private void DoRar_Multi_Reader_Encrypted(string[] archives) =>
-        Assert.Throws<InvalidFormatException>(() =>
-        {
-            using (
-                var reader = RarReader.OpenReader(
-                    archives
-                        .Select(s => Path.Combine(TEST_ARCHIVES_PATH, s))
-                        .Select(p => File.OpenRead(p)),
-                    ReaderOptions.ForExternalStream with
-                    {
-                        Password = "test",
-                    }
-                )
-            )
-            {
-                while (reader.MoveToNextEntry())
+    [Fact]
+    public void Rar5_Multi_Reader_Encrypted() =>
+        DoRar_Multi_Reader_Encrypted([
+            "Rar5.EncryptedParts.part01.rar",
+            "Rar5.EncryptedParts.part02.rar",
+            "Rar5.EncryptedParts.part03.rar",
+            "Rar5.EncryptedParts.part04.rar",
+            "Rar5.EncryptedParts.part05.rar",
+        ]);
+
+    private void DoRar_Multi_Reader_Encrypted(string[] archives)
+    {
+        using (
+            var reader = RarReader.OpenReader(
+                archives
+                    .Select(s => Path.Combine(TEST_ARCHIVES_PATH, s))
+                    .Select(p => File.OpenRead(p)),
+                ReaderOptions.ForExternalStream with
                 {
-                    reader.WriteEntryToDirectory(SCRATCH_FILES_PATH);
+                    Password = "test",
                 }
+            )
+        )
+        {
+            while (reader.MoveToNextEntry())
+            {
+                reader.WriteEntryToDirectory(SCRATCH_FILES_PATH);
             }
-            VerifyFiles();
-        });
+        }
+        VerifyFiles();
+    }
 
     [Fact]
     public void Rar_Multi_Reader_Delete_Files() =>

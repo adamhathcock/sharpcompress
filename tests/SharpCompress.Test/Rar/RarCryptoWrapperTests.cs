@@ -8,12 +8,14 @@ using SharpCompress.Common;
 using SharpCompress.Common.Rar;
 using SharpCompress.Crypto;
 using SharpCompress.IO;
+using SharpCompress.Readers;
+using SharpCompress.Readers.Rar;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Rar;
 
-public class RarCryptoWrapperTests
+public class RarCryptoWrapperTests : TestBase
 {
     [Theory]
     [InlineData(false, 1)]
@@ -244,6 +246,42 @@ public class RarCryptoWrapperTests
         await Assert.ThrowsAsync<InvalidFormatException>(async () =>
             await asyncCrypto.ReadAsync(new byte[32], 0, 32, CancellationToken.None)
         );
+    }
+
+    [Theory]
+    [InlineData("Rar.EncryptedParts", 6, false)]
+    [InlineData("Rar.EncryptedParts", 6, true)]
+    [InlineData("Rar5.EncryptedParts", 5, false)]
+    [InlineData("Rar5.EncryptedParts", 5, true)]
+    public async Task Rar_Multi_Crypto_Rejects_Truncated_Last_Volume(
+        string archiveName,
+        int volumes,
+        bool useAsync
+    )
+    {
+        // The cut leaves whole AES blocks of the split jpg in the last volume.
+        var streams = Enumerable
+            .Range(1, volumes)
+            .Select(i =>
+                File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, $"{archiveName}.part{i:00}.rar"))
+            )
+            .Select((data, i) => new MemoryStream(data, 0, i == volumes - 1 ? 4096 : data.Length));
+        using var reader = RarReader.OpenReader(
+            streams,
+            ReaderOptions.ForExternalStream.WithPassword("test")
+        );
+
+        await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+        {
+            if (useAsync)
+            {
+                while (await ((IAsyncReader)reader).MoveToNextEntryAsync()) { }
+            }
+            else
+            {
+                while (reader.MoveToNextEntry()) { }
+            }
+        });
     }
 
     [Fact]

@@ -11,6 +11,8 @@ internal sealed partial class MultiVolumeReadOnlyStream : MultiVolumeReadOnlyStr
     private long currentPosition;
     private long maxPosition;
     internal override bool PartConsumed => currentPosition == maxPosition;
+    internal override bool AllPartsConsumed =>
+        PartConsumed && !filePartEnumerator.Current.FileHeader.IsSplitAfter;
 
     private IEnumerator<RarFilePart> filePartEnumerator;
     private Stream? currentStream;
@@ -20,6 +22,7 @@ internal sealed partial class MultiVolumeReadOnlyStream : MultiVolumeReadOnlyStr
         filePartEnumerator = parts.GetEnumerator();
         filePartEnumerator.MoveNext();
         InitializeNextFilePart();
+        Decryptor = filePartEnumerator.Current.CreateDecryptor();
     }
 
     protected override void Dispose(bool disposing)
@@ -70,13 +73,6 @@ internal sealed partial class MultiVolumeReadOnlyStream : MultiVolumeReadOnlyStr
                 && filePartEnumerator.Current.FileHeader.IsSplitAfter
             )
             {
-                if (filePartEnumerator.Current.FileHeader.R4Salt != null)
-                {
-                    throw new InvalidFormatException(
-                        "Sharpcompress currently does not support multi-volume decryption."
-                    );
-                }
-
                 var fileName = filePartEnumerator.Current.FileHeader.FileName;
                 if (!filePartEnumerator.MoveNext())
                 {

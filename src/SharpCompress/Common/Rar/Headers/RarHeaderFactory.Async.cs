@@ -206,27 +206,10 @@ public partial class RarHeaderFactory
                         break;
                     case StreamingMode.Streaming:
                         {
-                            var ms = new ReadOnlySubStream(reader.BaseStream, fh.CompressedSize);
-                            if (fh.R4Salt is null && fh.Rar5CryptoInfo is null)
-                            {
-                                fh.PackedStream = ms;
-                            }
-                            else
-                            {
-                                fh.PackedStream = new RarCryptoWrapper(
-                                    ms,
-                                    fh.R4Salt is null
-                                        ? fh.Rar5CryptoInfo.NotNull().Salt
-                                        : fh.R4Salt,
-                                    fh.R4Salt is null
-                                        ? new CryptKey5(
-                                            Options.Password,
-                                            fh.Rar5CryptoInfo.NotNull(),
-                                            KeyCache
-                                        )
-                                        : new CryptKey3(Options.Password)
-                                );
-                            }
+                            fh.PackedStream = new ReadOnlySubStream(
+                                reader.BaseStream,
+                                fh.CompressedSize
+                            );
                         }
                         break;
                     default:

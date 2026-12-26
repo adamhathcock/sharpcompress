@@ -4,6 +4,7 @@ using System;
 using System.Buffers;
 using System.IO;
 using SharpCompress.Common;
+using SharpCompress.Common.Rar;
 using SharpCompress.Common.Rar.Headers;
 using SharpCompress.IO;
 
@@ -17,15 +18,16 @@ internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEnt
     protected InvalidFormatException ChecksumMismatch(string message)
     {
         IsFaulted = true;
-        AtEntryBoundary =
-            _position == Length
-            && readStream is MultiVolumeReadOnlyStreamBase { PartConsumed: true };
+        AtEntryBoundary = _position == Length && readStream.PartConsumed;
         return new InvalidFormatException(message);
     }
 
     private readonly IRarUnpack unpack;
     private readonly FileHeader fileHeader;
-    private readonly Stream readStream;
+    private readonly MultiVolumeReadOnlyStreamBase readStream;
+
+    // What the unpacker reads: readStream, or the decrypted data of readStream.
+    private readonly Stream packedStream;
 
     private bool fetch;
 
@@ -41,11 +43,18 @@ internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEnt
     private bool isDisposed;
     private long _position;
 
-    public RarStream(IRarUnpack unpack, FileHeader fileHeader, Stream readStream)
+    public RarStream(
+        IRarUnpack unpack,
+        FileHeader fileHeader,
+        MultiVolumeReadOnlyStreamBase readStream
+    )
     {
         this.unpack = unpack;
         this.fileHeader = fileHeader;
         this.readStream = readStream;
+        packedStream = readStream.Decryptor is { } decryptor
+            ? new RarCryptoWrapper(readStream, decryptor)
+            : readStream;
     }
 
     public void Initialize()
@@ -56,7 +65,7 @@ internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEnt
         }
 
         fetch = true;
-        unpack.DoUnpack(fileHeader, readStream, this);
+        unpack.DoUnpack(fileHeader, packedStream, this);
         fetch = false;
         initialized = true;
         _position = 0;
@@ -77,6 +86,10 @@ internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEnt
         isDisposed = true;
         ArrayPool<byte>.Shared.Return(tmpBuffer);
         tmpBuffer = null;
+        if (packedStream != readStream)
+        {
+            packedStream.Dispose();
+        }
     }
 
     public override bool CanRead => true;

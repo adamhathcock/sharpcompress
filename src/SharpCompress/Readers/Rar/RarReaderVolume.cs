@@ -14,7 +14,13 @@ public class RarReaderVolume : RarVolume
         : base(StreamingMode.Streaming, stream, options, index) { }
 
     internal override RarFilePart CreateFilePart(MarkHeader markHeader, FileHeader fileHeader) =>
-        new NonSeekableStreamFilePart(markHeader, fileHeader, Index);
+        new NonSeekableStreamFilePart(
+            markHeader,
+            fileHeader,
+            Index,
+            ReaderOptions.Password,
+            KeyCache
+        );
 
     internal override IEnumerable<RarFilePart> ReadFileParts() => GetVolumeFileParts();
 
