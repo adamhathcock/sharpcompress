@@ -2,6 +2,12 @@
 
 This guide explains the internal architecture and design patterns of SharpCompress for contributors.
 
+Before changing shared streams or decoders, check the
+[stabilization roadmap](../tests/SharpCompress.Performance/roadmap.md) for
+open ownership and truncation questions. The
+[entry failure contract](../tests/SharpCompress.Performance/entry-failure-audit.md#phase-2-failure-and-disposal-contract)
+describes when a reader can resume and which error cleanup must preserve.
+
 ## Overview
 
 SharpCompress is organized into three main layers:

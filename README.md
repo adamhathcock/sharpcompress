@@ -40,7 +40,10 @@ Please do not email me directly to ask for help. If you think there is a real is
 
 ## Want to contribute?
 
-I'm always looking for help or ideas. Please submit code or email with ideas. Unfortunately, just letting me know you'd like to help is not enough because I really have no overall plan of what needs to be done. I'll definitely accept code submissions and add you as a member of the project!
+The [0.51 stabilization roadmap](tests/SharpCompress.Performance/roadmap.md)
+lists open questions, existing tests and what to verify. If your idea spans
+formats or affects shared streams, please share the proposed behavior and
+how you'll test it before starting implementation.
 
 ## Notes
 
