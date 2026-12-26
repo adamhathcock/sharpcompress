@@ -13,8 +13,9 @@
 | ------------------ | ------------------------------------------------------------------- | ------------------- | --------------- | ---------- | --------------- |
 | Ace                | None                                                                | Decompress          | N/A             | AceReader  | N/A             |
 | Arc                | None, Packed, Squeezed, Crunched                                    | Decompress          | N/A             | ArcReader  | N/A             |
-| Arj                | None                                                                | Decompress          | N/A             | ArjReader  | N/A             |
-| Rar                | Rar                                                                 | Decompress          | RarArchive      | RarReader  | N/A             |
+| Arj                | None, ARJ methods 1–4                                                | Decompress          | N/A             | ArjReader  | N/A             |
+| LZW (.Z)           | LZW                                                                 | Decompress          | N/A             | LzwReader  | N/A             |
+| Rar (1)            | Rar                                                                 | Decompress          | RarArchive      | RarReader  | N/A             |
 | Zip (2)            | None, Shrink, Reduce, Implode, DEFLATE, Deflate64, BZip2, LZMA, PPMd, ZStandard, XZ | Both                | ZipArchive      | ZipReader  | ZipWriter       |
 | Tar                | None                                                                | Both                | TarArchive      | TarReader  | TarWriter (3)   |
 | Tar.GZip           | DEFLATE                                                             | Both                | N/A             | TarReader  | TarWriter (3)   |
@@ -26,16 +27,16 @@
 | GZip (single file) | DEFLATE                                                             | Both                | GZipArchive     | GZipReader | GZipWriter      |
 | 7Zip (4)           | LZMA, LZMA2, BZip2, PPMd, BCJ, BCJ2, Deflate                        | Both                | SevenZipArchive | N/A        | SevenZipWriter  |
 
-1. SOLID Rars are only supported in the RarReader API.
+1. For solid RAR, use `RarReader` or open a `RarArchive` and call `ExtractAllEntries()` to read in order.
 2. Zip format supports pkware and WinzipAES encryption. However, encrypted LZMA is not supported. Zip64 reading and writing are supported, including writing to non-seekable output streams using 64-bit data descriptors. Set `ZipWriterOptions.UseZip64 = true` (or `ZipWriterEntryOptions.EnableZip64 = true` for individual entries) before writing entries whose compressed or uncompressed sizes may reach 4 GiB. Deflate64, Shrink, Reduce, Implode, and XZ are only supported for reading. ZStandard is supported for reading and writing. See [Zip Format Notes](#zip-format-notes) for details on multi-volume archives and streaming behavior.
-3. The Tar format requires a file size in the header. If no size is specified to the TarWriter and the stream is not seekable, then an exception will be thrown.
+3. TAR requires the size before writing file data. Supply the byte count for non-seekable inputs. See [TAR source sizes](TAR_SPEC.md#file-writing).
 4. The 7Zip format doesn't allow for reading as a forward-only stream, so 7Zip read support is only through the Archive API. Writing is supported through SevenZipWriter for non-solid archives with LZMA/LZMA2 and requires a seekable output stream. See [7Zip Format Notes](#7zip-format-notes) for details on async extraction behavior.
-5. LZip has no support for extra data like the file name or timestamp. There is a default filename used when looking at the entry Key on the archive.
 
 `SharpCompress.Detection.ArchiveDetector.DetectArchive(...)` reports which APIs in this table are available through `SharpCompress.Detection.ArchiveDetection.SupportedApis`. Reader-only formats include Ace, Arc, Arj, and standalone LZW. Compressed TAR wrappers are detected as a TAR container with an outer compression type and support the Reader API, not the Archive API. Use `SharpCompress.Detection.ArchiveInspector.InspectArchive(...)` when complete archive metadata is required.
 
 ### Zip Format Notes
 
+- For a ZIP appended to another file, use `ZipArchive` or `ArchiveFactory.OpenArchive` with seekable input. Single-volume ZIP and ZIP64 readers on the Archive API use the recorded directory offset if valid and can compensate for a prefix when offsets still refer to the original ZIP. This works without `LookForHeader`. For forward-only `ZipReader`, supply input starting at the ZIP data.
 - Multi-volume/split ZIP archives require ZipArchive (seekable streams) as ZipReader cannot seek across volume files.
 - ZIP/ZIPX companion volumes are discovered with a case-insensitive filename fallback, including on case-sensitive filesystems. An exact generated filename takes precedence; ambiguous fallback matches throw `InvalidFormatException`.
 - ZIP writing supports WinZip AES-256 (default with a password), AES-128 and traditional PKWARE encryption (ZipCrypto) with stored, Deflate, BZip2, PPMd and ZStandard entries. WinZip AES writes AE-2 with a zero CRC and an authentication tag. File names and the central directory are not encrypted.
@@ -55,15 +56,12 @@
 
 ### 7Zip Format Notes
 
-- **Async Extraction Performance**: When using async extraction methods (e.g., `ExtractAllEntries()` with `MoveToNextEntryAsync()`), each file creates its own decompression stream to avoid state corruption in the LZMA decoder. This is less efficient than synchronous extraction, which can reuse a single decompression stream for multiple files in the same folder.
-  
-  **Performance Impact**: For archives with many small files in the same compression folder, async extraction will be slower than synchronous extraction because it must:
-  1. Create a new LZMA decoder for each file
-  2. Skip through the decompressed data to reach each file's starting position
-  
-  **Recommendation**: For best performance with 7Zip archives, use synchronous extraction methods (`MoveToNextEntry()` and `WriteEntryToDirectory()`) when possible. Use async methods only when you need to avoid blocking the thread (e.g., in UI applications or async-only contexts).
-
-  **Technical Details**: 7Zip archives group files into "folders" (compression units), where all files in a folder share one continuous LZMA-compressed stream. The LZMA decoder maintains internal state (dictionary window, decoder positions) that assumes sequential, non-interruptible processing. Async operations can yield control during awaits, which would corrupt this shared state. To avoid this, async extraction creates a fresh decoder stream for each file.
+A 7z folder is a compression unit that can contain data for several files.
+The sequential readers returned by `ExtractAllEntries()` and
+`ExtractAllEntriesAsync()` both reuse the decoder stream across files in
+the same folder. Finish each entry before advancing. Moving to a different
+folder or disposing the reader releases that stream. See
+[7z decoder lifetime](API.md#7z-decoder-lifetime).
 
 ### XZ Format Notes
 
@@ -72,11 +70,20 @@
 - An XZ file can hold several concatenated streams with Stream Padding between them. `XZStream` reads all of them. Other data after the last stream is ignored.
 - Raw LZMA/LZMA2 decoding does not provide the same container-level CRC validation; it only validates what the decoder format itself can detect, such as malformed compressed data or invalid end markers.
 
+## Compressed TAR streams
+
+`ReaderFactory` can read one TAR archive split across concatenated GZip members,
+BZip2 streams (including `pbzip2` output) or XZ streams. A boundary may occur
+inside a TAR header or file. TAR end markers still end the archive.
+On forward-only input the GZip bytes needed to recognize the TAR header must
+fit in the detection buffer. If a `.tar.gz` opens as standalone GZip, try a
+larger `ReaderOptions.RewindableBufferSize`. See [TAR detection](TAR_SPEC.md).
+
 ## GZip Members
 
 A GZip file can consist of several members, one after another, for example when files are joined with `cat` or written by `bgzip`. `GZipStream` and the reader and archive APIs read all members as one stream, and a flat `.gz` file still has a single entry. Data after the last member, such as padding, is ignored unless it starts with the GZip magic bytes `1F 8B`.
 
-- For a seekable flat `.gz` file, `Entry.Size` and `Entry.Crc` come from the last 8 bytes of the file, so they describe only the last member. They are 0 if the source can't seek.
+- On seekable input, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. When the file ends at a member trailer, these give that member's size modulo 2³² and CRC. Trailing padding can make both values misleading. They are zero on non-seekable input.
 - `GZipStream` checks each member's CRC and size. Read to the end and dispose the stream to check the final trailer. For flat `.gz` files, file extraction with `ExtractionOptions.CheckCrc` enabled (the default) checks each member. `WriteEntryTo(Stream)` and `WriteEntryToAsync(Stream, ...)` skip these checks.
 - For flat `.gz` files, SharpCompress uses its built-in DEFLATE decoder even when `SystemDeflateCompressionProvider` is configured. This lets it find each member's trailer on both seekable and forward-only streams.
 - Other custom DEFLATE decoders may return only the first member. Even checked extraction can silently return partial data if the first and last members have the same CRC and size. Use the built-in decoder for concatenated files.

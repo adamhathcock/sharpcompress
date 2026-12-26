@@ -2,8 +2,17 @@
 
 ## Unreleased
 
-See the [0.50 to 0.51 migration guide](API_CHANGES_0.50_TO_0.51.md) for public API
-changes and replacements.
+See the [0.50 to 0.51 migration guide](API_CHANGES_0.50_TO_0.51.md) for API
+replacements and target framework changes. Check these behaviors before upgrading:
+
+- [Entry timestamps](API_CHANGES_0.50_TO_0.51.md#entry-timestamps) now use local
+  time. Pass UTC explicitly when writing a known instant.
+- [TAR saves](API_CHANGES_0.50_TO_0.51.md#tar-metadata) preserve links. Review
+  [source positions and sizes](API_CHANGES_0.50_TO_0.51.md#tar-source-streams)
+  and handle [truncation during reads or disposal](API_CHANGES_0.50_TO_0.51.md#truncated-tar-entries-and-reader-failures).
+- [Concatenated streams](API_CHANGES_0.50_TO_0.51.md#concatenated-streams) can
+  produce more output than before. Check standalone GZip provider selection,
+  trailer metadata and [fallback entry names](USAGE.md#gzip-entry-names-and-trailers).
 
 LZMA2 now checks the same 64 MiB default against retained decoder history, not
 the declared dictionary size. Small 7z and XZ streams can declare a larger

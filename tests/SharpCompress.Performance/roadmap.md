@@ -79,16 +79,6 @@ or link the release decision and remaining risk if deferred.
 
 ## Maintenance
 
-- [ ] **Upgrade guidance.** Link [timestamp migration](../../docs/TIMESTAMPS.md#writing-and-upgrading)
-  from the [0.51 guide](../../docs/API_CHANGES_0.50_TO_0.51.md). Reconcile the
-  README and usage examples with the standalone GZip provider fallback.
-  Document seekable ZIP leading data, TAR link and source-size behavior,
-  concatenated streams and empty directories where callers need to act.
-  Cross-check release notes, XML docs and examples against the public APIs.
-- [ ] **Stream contracts.** Update [architecture](../../docs/ARCHITECTURE.md)
-  and [performance guidance](../../docs/PERFORMANCE.md) with ownership, pooling,
-  cache lifetime, cancellation and error precedence. Verify the reader examples
-  compile and distinguish retained metadata from buffered payloads.
 - [ ] **Test reflection.** #1525 added ten direct `GetField` calls across
   `LzmaScratchTests`, `Lzma2EncoderBufferTests` and `Lzma2AsyncBufferingTests`.
   Start with the private writes in `OversizedPoisonedRentUsesOnlyDeclaredPayloadBytes`.
@@ -187,6 +177,11 @@ Use fresh profiles before committing to any of these changes. The
 | Simplifications | Independently test BZip2 span moves on small alphabets, ordinary `await` for RLE90 literals and repeats, buffered versus forwarded `WriteByte` on array-only and optimized streams, and shared ring replay helpers. Check byte-identical external decoding, virtual dispatch and wraparound. Earlier helper sharing slowed array reads. |
 
 ## Completed studies
+
+The [0.51 migration guide](../../docs/API_CHANGES_0.50_TO_0.51.md) summarizes
+caller-visible changes. See [stream ownership and failures](../../docs/ARCHITECTURE.md#stream-ownership-and-failure-handling)
+and [performance guidance](../../docs/PERFORMANCE.md) for the contracts to
+preserve when addressing open risks.
 
 | Area | Implementation and evidence |
 | --- | --- |

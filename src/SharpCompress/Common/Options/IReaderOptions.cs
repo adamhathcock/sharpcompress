@@ -10,7 +10,8 @@ public interface IReaderOptions
         IParallelismOptions
 {
     /// <summary>
-    /// Look for RarArchive (Check for self-extracting archives or cases where RarArchive isn't at the start of the file)
+    /// Search for an embedded RAR or 7z signature. Seeking is required for a 7z prefix.
+    /// The seekable ZIP archive reader handles leading data independently of this option.
     /// </summary>
     bool LookForHeader { get; set; }
 

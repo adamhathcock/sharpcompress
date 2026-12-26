@@ -118,7 +118,7 @@ public sealed record WriterOptions : IWriterOptions
         new(compressionType);
 
     /// <summary>
-    /// Creates a new ZipWriterOptions for writing ZIP archives.
+    /// Creates general writer options for ZIP. Use ZipWriterOptions for ZIP-specific settings.
     /// </summary>
     /// <param name="compressionType">The compression type for the archive. Defaults to Deflate.</param>
     public static WriterOptions ForZip(CompressionType compressionType = CompressionType.Deflate) =>

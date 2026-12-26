@@ -15,10 +15,14 @@ GitHub Actions Build -
 Post Issues on Github!
 
 Check the [Supported Formats](docs/FORMATS.md), [API Reference](docs/API.md), and [Basic Usage](docs/USAGE.md).
+Upgrading from 0.50? See the [0.51 migration guide](docs/API_CHANGES_0.50_TO_0.51.md).
 
 ## Custom Compression Providers
 
-If you need to swap out SharpCompress’s built-in codecs, the `Providers` property (and `WithProviders(...)` extensions) on `ReaderOptions` and `WriterOptions` lets you supply a `CompressionProviderRegistry`. The selected registry is used by Reader/Writer APIs, Archive APIs, and async extraction paths, so the same provider choice is applied consistently across open/read/write flows. The default registry is already wired up, so customization is only necessary when you want to plug in alternatives such as `SystemGZipCompressionProvider` or a third-party `CompressionProvider`. See [docs/USAGE.md#custom-compression-providers](docs/USAGE.md#custom-compression-providers) for guided examples.
+Use `ReaderOptions.Providers` or `WriterOptions.Providers` to [replace individual codecs](docs/USAGE.md#custom-compression-providers).
+When reading standalone `.gz` files, SharpCompress uses its built-in DEFLATE
+decoder in place of `SystemDeflateCompressionProvider` so it can read
+[all GZip members](docs/FORMATS.md#gzip-members).
 
 ## Recommended Formats
 

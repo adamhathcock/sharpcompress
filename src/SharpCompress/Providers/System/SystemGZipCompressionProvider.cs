@@ -8,8 +8,8 @@ namespace SharpCompress.Providers.System;
 /// Provides GZip compression using System.IO.Compression.GZipStream.
 /// </summary>
 /// <remarks>
-/// On modern .NET (5+), System.IO.Compression uses hardware-accelerated zlib
-/// and is significantly faster than SharpCompress's pure C# implementation.
+/// This provider handles GZip compression streams, including the wrapper on a TAR file.
+/// Standalone GZip readers and archives parse member headers and request DEFLATE directly.
 /// </remarks>
 public sealed class SystemGZipCompressionProvider : CompressionProviderBase
 {

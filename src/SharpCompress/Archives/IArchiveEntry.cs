@@ -9,13 +9,15 @@ public interface IArchiveEntry : IEntry
 {
     /// <summary>
     /// Opens the current entry as a stream that will decompress as it is read.
-    /// Read the entire stream or use SkipEntry on EntryStream.
+    /// Dispose the returned stream before opening another entry. For sequential
+    /// extraction of solid archives, use <see cref="IArchive.ExtractAllEntries"/>.
     /// </summary>
     Stream OpenEntryStream();
 
     /// <summary>
     /// Opens the current entry as a stream that will decompress as it is read asynchronously.
-    /// Read the entire stream or use SkipEntry on EntryStream.
+    /// Dispose the returned stream before opening another entry. For sequential
+    /// extraction of solid archives, use <see cref="IAsyncArchive.ExtractAllEntriesAsync"/>.
     /// </summary>
     ValueTask<Stream> OpenEntryStreamAsync(CancellationToken cancellationToken = default);
 

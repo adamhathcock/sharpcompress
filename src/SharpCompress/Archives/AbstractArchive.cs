@@ -54,12 +54,13 @@ public abstract partial class AbstractArchive<TEntry, TVolume> : IArchive, IAsyn
     public ArchiveType Type { get; }
 
     /// <summary>
-    /// Returns an ReadOnlyCollection of all the RarArchiveEntries across the one or many parts of the RarArchive.
+    /// Gets the entries across the archive's volumes. Enumeration can cache entry metadata
+    /// without decompressing every file.
     /// </summary>
     public virtual ICollection<TEntry> Entries => _lazyEntries;
 
     /// <summary>
-    /// Returns an ReadOnlyCollection of all the RarArchiveVolumes across the one or many parts of the RarArchive.
+    /// Gets the volumes that make up this archive.
     /// </summary>
     public ICollection<TVolume> Volumes => _lazyVolumes;
 
@@ -105,16 +106,10 @@ public abstract partial class AbstractArchive<TEntry, TVolume> : IArchive, IAsyn
     }
 
     /// <summary>
-    /// Use this method to extract all entries in an archive in order.
-    /// This is primarily for SOLID Rar Archives or 7Zip Archives as they need to be
-    /// extracted sequentially for the best performance.
-    ///
-    /// This method will load all entry information from the archive.
-    ///
-    /// WARNING: this will reuse the underlying stream for the archive.  Errors may
-    /// occur if this is used at the same time as other extraction methods on this instance.
+    /// Loads entry metadata and opens a sequential reader for a solid archive or any 7z archive.
+    /// The reader uses the archive's stream. Keep the archive open and avoid concurrent extraction.
     /// </summary>
-    /// <returns></returns>
+    /// <returns>A reader to consume and dispose before closing the archive.</returns>
     public IReader ExtractAllEntries()
     {
         if (!IsSolid && Type != ArchiveType.SevenZip)

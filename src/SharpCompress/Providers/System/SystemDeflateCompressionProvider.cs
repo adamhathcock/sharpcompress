@@ -8,8 +8,8 @@ namespace SharpCompress.Providers.System;
 /// Provides Deflate compression using System.IO.Compression.DeflateStream.
 /// </summary>
 /// <remarks>
-/// On modern .NET (5+), System.IO.Compression uses hardware-accelerated zlib
-/// and is significantly faster than SharpCompress's pure C# implementation.
+/// Standalone GZip readers and archives substitute the built-in DEFLATE decoder
+/// for this provider so they can locate each trailer in a multi-member file.
 /// </remarks>
 public sealed class SystemDeflateCompressionProvider : CompressionProviderBase
 {
