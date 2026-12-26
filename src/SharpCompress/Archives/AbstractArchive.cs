@@ -53,6 +53,12 @@ public abstract partial class AbstractArchive<TEntry, TVolume> : IArchive, IAsyn
 
     public ArchiveType Type { get; }
 
+    /// <inheritdoc cref="IArchive.BaseName"/>
+    public string? BaseName =>
+        _sourceStream?.Files.FirstOrDefault() is { } file
+            ? ArchiveVolumeFactory.GetBaseName(file.Name, Type)
+            : null;
+
     /// <summary>
     /// Returns an ReadOnlyCollection of all the RarArchiveEntries across the one or many parts of the RarArchive.
     /// </summary>

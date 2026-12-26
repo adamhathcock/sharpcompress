@@ -64,6 +64,15 @@ implementations must provide:
 public bool EnableParallelism { get; set; }
 ```
 
+### Custom archive implementations
+
+`IArchive` and `IAsyncArchive` now include the archive's base name. Custom
+implementations must provide:
+
+```csharp
+public string? BaseName { get; }
+```
+
 ### Stream stack API
 
 `SharpCompress.IO.StreamStackExtensions.GetRootStream()` has been removed.
@@ -93,6 +102,13 @@ properties limiting output per entry and per extraction call. They apply to
 archive and reader extraction methods that accept `ExtractionOptions`. Both
 default to `null` (unlimited). Exceeding a limit throws `ExtractionException`
 and can leave partial output.
+
+### Archive base name
+
+`IArchive.BaseName` and `IAsyncArchive.BaseName` return the archive's file name
+without its extension and volume number, for example `some_file` for
+`some_file.part1.rar`. The value is `null` when the archive was not opened from
+a file.
 
 ### ZIP encryption
 

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
+using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
 using SharpCompress.Detection;
 using SharpCompress.Factories;
@@ -129,6 +130,69 @@ public class ArchiveFactoryTests : TestBase
         var volume = Assert.Single(archive.Volumes);
         Assert.Equal(archivePath, volume.FileName);
     }
+
+    [Theory]
+    [InlineData("Zip.deflate.zip", "Zip.deflate")]
+    [InlineData("Tar.noEmptyDirs.tar", "Tar.noEmptyDirs")]
+    [InlineData("Rar.rar", "Rar")]
+    [InlineData("Rar.multi.part01.rar", "Rar.multi")]
+    [InlineData("Rar2.multi.rar", "Rar2.multi")]
+    [InlineData("Rar4.split.001", "Rar4.split")]
+    [InlineData("7Zip.nonsolid.7z", "7Zip.nonsolid")]
+    [InlineData("Original.7z.001", "Original")]
+    [InlineData("WinZip26.nocomp.multi.zipx", "WinZip26.nocomp.multi")]
+    public async ValueTask OpenArchive_BaseName(string archiveName, string expectedBaseName)
+    {
+        var archivePath = GetTestArchivePath(archiveName);
+
+        using (var archive = ArchiveFactory.OpenArchive(archivePath))
+        {
+            Assert.Equal(expectedBaseName, archive.BaseName);
+        }
+
+        await using (var archive = await ArchiveFactory.OpenAsyncArchive(archivePath))
+        {
+            Assert.Equal(expectedBaseName, archive.BaseName);
+        }
+    }
+
+    [Fact]
+    public void OpenArchive_Stream_BaseName()
+    {
+        var archivePath = GetTestArchivePath("Zip.deflate.zip");
+        using var fileStream = File.OpenRead(archivePath);
+        using var memoryStream = new MemoryStream(File.ReadAllBytes(archivePath));
+
+        using var fileArchive = ArchiveFactory.OpenArchive(fileStream);
+        using var memoryArchive = ArchiveFactory.OpenArchive(memoryStream);
+
+        Assert.Equal("Zip.deflate", fileArchive.BaseName);
+        Assert.Null(memoryArchive.BaseName);
+    }
+
+    [Fact]
+    public void CreateArchive_BaseName_IsNull()
+    {
+        using var archive = ZipArchive.CreateArchive();
+
+        Assert.Null(archive.BaseName);
+    }
+
+    [Theory]
+    [InlineData("some_file.part1.rar", ArchiveType.Rar, "some_file")]
+    [InlineData("some_file.PART001.RAR", ArchiveType.Rar, "some_file")]
+    [InlineData("some_file.part1.exe", ArchiveType.Rar, "some_file")]
+    [InlineData("some_file.r00", ArchiveType.Rar, "some_file")]
+    [InlineData("a.rar", ArchiveType.Rar, "a")]
+    [InlineData("a.part1.zip", ArchiveType.Zip, "a.part1")]
+    [InlineData("a.z01", ArchiveType.Zip, "a")]
+    [InlineData("a.zip.001", ArchiveType.Zip, "a")]
+    [InlineData("a.v1.5.001", ArchiveType.Zip, "a.v1.5")]
+    [InlineData("a.tar.001", ArchiveType.Tar, "a")]
+    [InlineData("a.tar.gz", ArchiveType.GZip, "a.tar")]
+    [InlineData("a", ArchiveType.Zip, "a")]
+    public void GetBaseName(string fileName, ArchiveType type, string expected) =>
+        Assert.Equal(expected, ArchiveVolumeFactory.GetBaseName(fileName, type));
 
     [Theory]
     [InlineData("Zip.deflate.zip", ArchiveType.Zip)]
