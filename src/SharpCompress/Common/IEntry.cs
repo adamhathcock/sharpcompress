@@ -6,9 +6,13 @@ namespace SharpCompress.Common;
 public interface IEntry
 {
     CompressionType CompressionType { get; }
+
+    /// <summary>Local archive time, or null when unavailable.</summary>
     DateTime? ArchivedTime { get; }
     long CompressedSize { get; }
     long Crc { get; }
+
+    /// <summary>Local creation time, or null when unavailable.</summary>
     DateTime? CreatedTime { get; }
     string? Key { get; }
     string? LinkTarget { get; }
@@ -18,7 +22,11 @@ public interface IEntry
     bool IsSolid { get; }
     int VolumeIndexFirst { get; }
     int VolumeIndexLast { get; }
+
+    /// <summary>Local last access time, or null when unavailable.</summary>
     DateTime? LastAccessedTime { get; }
+
+    /// <summary>Local last modification time, or null when unavailable.</summary>
     DateTime? LastModifiedTime { get; }
     long Size { get; }
     int? Attrib { get; }

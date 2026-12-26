@@ -203,7 +203,18 @@ If `LeaveStreamOpen` is `true`, `TarWriter` wraps the destination in a non-dispo
 
 `TarWriter.Write` and `WriteAsync` write a tar header followed by file contents, then pad the payload to the next 512-byte boundary.
 
-If the source stream is non-seekable and the caller does not supply `size`, the writer throws `ArgumentException` because tar requires the file size in the header.
+Direct writes start at the current source position. A `null` or omitted `size`
+uses `source.Length`, including any bytes already read. Rewind to write the
+whole stream or supply the exact byte count to copy. Zero writes an empty file.
+A non-seekable source requires an explicit size or the writer throws
+`ArgumentException`. If the source ends early, `ArchiveOperationException`
+can leave a header and partial file in the output. Discard the incomplete
+archive; disposing the writer cannot repair the entry.
+
+`TarArchive.AddEntry` and `AddEntryAsync` require a readable, seekable stream.
+An omitted or zero size captures `source.Length` when the entry is added.
+Keep the stream available until saving finishes. Saving rewinds the source
+and copies the entry's recorded byte count.
 
 ### Directory Writing
 
@@ -426,7 +437,7 @@ This section documents current implementation limits, not desired future behavio
 - No write support for `tar.xz`
 - No write support for `tar.zst`
 - No write support for `tar.Z`
-- No public API for writing symbolic links or hard links
+- No public API for creating new symbolic or hard links; saving an existing archive can [preserve links](#metadata-surface).
 - No PAX write support
 - No sparse file write support
 - No device or FIFO write support

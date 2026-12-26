@@ -14,15 +14,13 @@ public interface IAsyncArchive : IAsyncDisposable
     ArchiveType Type { get; }
 
     /// <summary>
-    /// Use this method to extract all entries in an archive in order.
-    /// This is primarily for SOLID Rar Archives or 7Zip Archives as they need to be
-    /// extracted sequentially for the best performance.
+    /// Opens a sequential reader for a solid archive or any 7z archive.
+    /// Avoid concurrent extraction and dispose the reader before closing the archive.
     /// </summary>
     ValueTask<IAsyncReader> ExtractAllEntriesAsync();
 
     /// <summary>
-    /// Archive is SOLID (this means the Archive saved bytes by reusing information which helps for archives containing many small files).
-    /// Rar Archives can be SOLID while all 7Zip archives are considered SOLID.
+    /// Whether entries share compression history. A 7z archive can be solid or non-solid.
     /// </summary>
     ValueTask<bool> IsSolidAsync();
 

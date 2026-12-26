@@ -202,18 +202,9 @@ private package reference in `src/SharpCompress/SharpCompress.csproj`).
 - Encrypted LZMA is not supported
 
 ### Performance Considerations
-- For sequential access, stream entries through Reader/Writer APIs where supported. Both seekable and non-seekable streams can avoid loading entire files into memory.
-- **Eliminate unnecessary work first.** Look for repeated decoding, redundant passes and intermediate copies before introducing pooling.
-- **Avoid allocations in hot loops.** Prefer slicing an existing buffer or reusing scratch space owned by the stream or codec. Never size `stackalloc` from archive input.
-- **Use `ArrayPool<T>.Shared` for temporary buffers** when repeated allocation is costly and existing storage cannot be reused. A rental may be oversized and contain stale data. Track the requested length and process only initialized elements.
-  - Return each rental to the same pool exactly once, in `finally` or on owner disposal, including on failure, cancellation, and early disposal. Wait for all async I/O using the buffer to finish first. Clear sensitive data and references before returning it.
-  - For new pooling, measure cold and warm use, peak and retained memory, and concurrent streams. Lower allocated bytes can hide higher retention.
-- **Use pooled async builders where profiling shows allocations from frequent suspension.** Keep existing `Task` and `ValueTask` contracts. Apply the attribute to the individual async method:
-  - `async ValueTask`: `[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]`
-  - `async ValueTask<T>`: `[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]`
-  - Consume each pooled `ValueTask` once. If the method has `[CreateSyncVersion]`, inspect the generated sync method too.
-- Verify output, entry order, metadata and stream position outside timed runs. Test cancellation, failures and stream ownership.
-- Compare Release allocations and throughput before and after each isolated change. For async I/O, measure both synchronous completion and actual suspension. Aim for 10% fewer allocated bytes, 5% higher throughput, or a demonstrated scaling or peak-memory improvement. Investigate repeatable control slowdowns above 3%. See the [performance guidelines](tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change).
+- Use [sharpcompress-performance](.agents/skills/sharpcompress-performance/SKILL.md) for optimization work, pooling or decoder reuse, profiling, benchmarks and regression analysis.
+- Remove redundant work first. Preserve stream ownership, error handling and cancellation. Never size `stackalloc` from archive input.
+- Verify correctness outside timed runs and compare each isolated change against a Release baseline.
 
 ## Testing
 

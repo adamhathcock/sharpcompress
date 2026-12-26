@@ -2,9 +2,10 @@
 
 This project contains performance benchmarks for SharpCompress using [BenchmarkDotNet](https://benchmarkdotnet.org/).
 
-See the [roadmap](roadmap.md) for open work and the
-[performance guidelines](allocation-guidelines.md#decision-rules-for-each-change)
-for comparing memory, throughput and stream behavior.
+See the [roadmap](../../docs/roadmap.md) for open work. Follow the
+[performance workflow and decision rules](../../.agents/skills/sharpcompress-performance/SKILL.md)
+when evaluating a change. The workflow is also available to agents as
+`sharpcompress-performance`.
 
 ## Measurement reports
 

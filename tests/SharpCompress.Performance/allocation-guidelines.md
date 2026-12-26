@@ -1,7 +1,7 @@
-# Allocation and throughput guidelines
+# Allocation and throughput studies
 
-Use the [decision rules](#decision-rules-for-each-change) for new changes.
-The [roadmap](roadmap.md) tracks open work. The numbered studies below
+Use the [performance workflow](../../.agents/skills/sharpcompress-performance/SKILL.md) for new changes.
+The [roadmap](../../docs/roadmap.md) tracks open work. The numbered studies below
 describe the original baselines, experiment designs and acceptance criteria.
 For measured outcomes see
 [steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),
@@ -367,56 +367,12 @@ to improve one warm benchmark. Keep the I1 experiment isolated from H/H7Z.
 
 ## Decision rules for each change
 
-For byte, character and integer scans, see the [span search guide](span-searches.md)
-for examples, open candidates and dense-input controls.
-
-- **Use a stable baseline.** Run Release builds in fresh processes in both
-  orders. Record the SDK, runtime, architecture, tiering, fixtures and job.
-  Separate cold and warm runs, and report variance. Trace CPU and allocation
-  stacks separately from timing. Verify interoperability independently.
-- **Measure the entire stream lifetime.** For [partial reads](partial-read-results.md#acceptance-checks),
-  count input from before open through the requested prefix. Measure any
-  disposal drain and the next entry separately. For [decoder reuse](image-optimization-results.md#step-4-results),
-  report cumulative allocations, peak live bytes, idle retention and bytes
-  retained after close. Compare sequential, mixed-size and concurrent use.
-- **Check boundaries and dispatch.** Count decoder starts and source reads
-  outside timed runs. Preserve short reads, replay positions and following
-  headers. Exercise array-only and derived streams alongside span and memory
-  overloads. On failure, verify that [cleanup](entry-failure-audit.md#error-precedence-and-lifecycle)
-  preserves the first exception and releases owned resources exactly once.
-- **Prefer deletion of work to pooling.** Try a single pass, a direct slice,
-  or owner-local scratch first. Use `ArrayPool<T>` only with an explicit
-  return path on success, exception, cancellation and early disposal. Use
-  logical lengths, clear sensitive data and references, and finish async I/O
-  before returning storage. Never size `stackalloc` from archive input.
-- **Use the existing async model.** Keep `Task`/`ValueTask` contracts, measure
-  inline and genuinely suspended paths, and use existing pooled builders
-  only at measured suspension sites. Inspect generated sync methods when
-  changing attributed methods. No span survives an `await`.
-- **Control complexity.** Native slabs and pinned buffers solve GPU lifetimes
-  that these workloads do not have. Custom schedulers, generic pooled
-  collections, global filename caches, unsafe dispatch and bit tricks need
-  independent evidence. For a bit-loop experiment, inspect generated code on
-  ARM64 and x64 and require exact results with a portable fallback.
-- **Verify behavior first.** Compare entry order, names, metadata, per-entry
-  lengths and hashes against known-good outputs outside timed runs. Test
-  cancellation, errors, `LeaveStreamOpen`, nonzero starts, sliced and
-  non-array memory, and reads ending at the next entry. Use the targeted
-  tests above, then the full net10.0 suite and all library targets; run
-  net48 tests on Windows.
-- **Merge one measured effect at a time.** For each change record commit IDs,
-  inputs, setup, before/after results and retention cost. Aim for at least
-  10% less allocation or 5% more throughput on a representative affected
-  case, or a demonstrated scaling/peak-memory improvement. Investigate any
-  repeatable slowdown over 3% on controls. Rerun noisy comparisons; if the
-  effect cannot be distinguished from noise, prefer the simpler code.
-
-Start with the existing controls from the repository root:
+The [decision rules](../../.agents/skills/sharpcompress-performance/SKILL.md#decision-rules)
+apply to new comparisons. To reproduce the controls for these studies, run
+the relevant commands from the repository root:
 
 ```sh
 dotnet run -c Release --project tests/SharpCompress.Performance -- --list flat
 dotnet run -c Release --project tests/SharpCompress.Performance -- --filter '*ZipBenchmarks.ZipExtractArchiveApi*' '*AsyncFileBenchmarks*'
 dotnet test tests/SharpCompress.Test -c Release -f net10.0 --filter 'FullyQualifiedName~ArchiveDuplicateTests|FullyQualifiedName~WritableArchiveIdentityTests|FullyQualifiedName~SourceStreamLengthTests'
 ```
-
-Keep historical results separate from new comparisons.

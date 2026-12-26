@@ -74,6 +74,10 @@ public partial class TarWriter : AbstractWriter
         };
     }
 
+    /// <summary>
+    /// Writes a seekable source using its full length. Rewind it first or use the
+    /// overload with an explicit byte count to write from a nonzero position.
+    /// </summary>
     public override void Write(string filename, Stream source, DateTime? modificationTime) =>
         Write(filename, source, modificationTime, null);
 
@@ -115,6 +119,13 @@ public partial class TarWriter : AbstractWriter
         header.Write(OutputStream.NotNull(), HeaderBuffer);
     }
 
+    /// <summary>
+    /// Writes <paramref name="size"/> bytes starting at the current source position.
+    /// A null size uses the full stream length and requires a seekable source.
+    /// </summary>
+    /// <exception cref="ArchiveOperationException">
+    /// The source ended early. Discard the output because the header has already been written.
+    /// </exception>
     public void Write(string filename, Stream source, DateTime? modificationTime, long? size) =>
         Write(filename, source, modificationTime, size, null);
 

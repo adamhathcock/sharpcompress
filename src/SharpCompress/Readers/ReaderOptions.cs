@@ -64,6 +64,7 @@ public sealed record ReaderOptions : IReaderOptions
     /// <summary>
     /// Search for embedded or self-extracting archives within 4 MiB for RAR and 8 MiB for 7z.
     /// Searching beyond the start of a 7z stream requires a seekable stream.
+    /// The seekable ZIP archive reader handles leading data independently of this option.
     /// </summary>
     public bool LookForHeader { get; set; }
 
@@ -119,6 +120,7 @@ public sealed record ReaderOptions : IReaderOptions
     /// <item>Using a custom buffer size for embedded RAR archives; it must hold the prefix and signature.</item>
     /// <item>Format detection fails with "recording anchor" errors</item>
     /// <item>Using custom formats with large headers</item>
+    /// <item>Recognizing a TAR header split across GZip members with large optional headers.</item>
     /// </list>
     /// </para>
     /// <para>
@@ -142,6 +144,8 @@ public sealed record ReaderOptions : IReaderOptions
     /// Registry of compression providers.
     /// Defaults to <see cref="CompressionProviderRegistry.Default" /> but can be replaced with custom implementations, such as
     /// System.IO.Compression for Deflate/GZip on modern .NET.
+    /// Standalone GZip reads use the built-in DEFLATE decoder in place of
+    /// SystemDeflateCompressionProvider to read concatenated members.
     /// </summary>
     public CompressionProviderRegistry Providers { get; set; } =
         CompressionProviderRegistry.Default;

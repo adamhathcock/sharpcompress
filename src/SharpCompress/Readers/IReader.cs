@@ -27,7 +27,8 @@ public interface IReader : IDisposable
 
     /// <summary>
     /// Opens the current entry as a stream that will decompress as it is read.
-    /// Read the entire stream or use SkipEntry on EntryStream.
+    /// Dispose the stream before advancing. Disposal normally skips unread data and
+    /// can report an error. If <see cref="Cancelled"/> is true, stop reading.
     /// </summary>
     EntryStream OpenEntryStream();
 }
