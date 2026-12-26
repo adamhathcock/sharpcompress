@@ -17,7 +17,7 @@ the supporting tests, measurements or release decision.
 | 5. [Resolve correctness risks](#release-risks) | Next | Each confirmed problem has a regression and a fix or a documented release decision. |
 | 3. [Review reflection](#reflection-policy) | Open | Private access has a documented reason and the tests still cover ownership and reuse. |
 | 4. [Audit optimization complexity](#optimization-review) | Open | Each optimization has a decision backed by reproducible evidence. |
-| 6. [Improve contribution guidance](#planning-guidance) | Open | Contributors have a short planning checklist and a worked example. |
+| 6. [Improve contribution guidance](#planning-guidance) | In progress | Contributors have a short planning checklist and a worked example. |
 
 Run [release validation](#release-validation) on the candidate. Keep
 [conditional experiments](#conditional-performance-experiments) and
@@ -124,7 +124,7 @@ regions. Document why any remaining private lookup or mutation is necessary.
 For each area, record the problem, measured benefit, added complexity, retained
 memory and ownership guarantees. Decide whether to retain, simplify, revert or
 investigate further. Compare one change at a time using the
-[decision rules](../tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change).
+[performance workflow](../.agents/skills/sharpcompress-performance/SKILL.md).
 Verify that simplifications preserve stream behavior and measured performance.
 
 - [ ] LZMA and LZMA2 scratch buffer ownership and lazy initialization.
@@ -137,6 +137,9 @@ Verify that simplifications preserve stream behavior and measured performance.
 
 ## Planning guidance
 
+- [x] Consolidate the [performance workflow](../.agents/skills/sharpcompress-performance/SKILL.md)
+  for contributors and agents. Keep commands, fixtures and measurements in the
+  [performance project](../tests/SharpCompress.Performance/README.md).
 - [ ] Add a short checklist and example to the contribution and pull request
   guidance. Use it before substantial changes involving multiple formats,
   shared streams, pooling, caching, public APIs, dependencies or performance.
@@ -196,24 +199,15 @@ to validate the following tooling.
   revision and cold/warm runs separate.
 - [ ] Publish a non-blocking comparison report. Test the report with known
   equal, regressed and missing cases. Repeat outliers in reverse order and
-  apply the [decision rules](../tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change)
+  apply the [decision rules](../.agents/skills/sharpcompress-performance/SKILL.md#decision-rules)
   to confirmed changes. Different APIs can have different fixed costs.
 
 ### Investigate unexplained differences in generated code
 
-- [ ] Attribute allocations and sample CPU independently. For a hot method
-  and its control, run a warmed Release loop with `DOTNET_JitDisasm` set to
-  the method pattern, `DOTNET_JitDisasmOnlyOptimized=1` and a separate
-  `DOTNET_JitStdOutFile` per run. Confirm Tier 1 and inspect async `MoveNext`
-  and indirect callees explicitly. Check boxing, dispatch, repeated bounds
-  checks, stack clearing, inlining and cold exception paths.
-- [ ] For suspected store-forwarding stalls, isolate narrow stores followed
-  by a wider overlapping load. Compare cycles, instructions and a supported
-  CPU-specific event on physical hardware with a matched control. Record
-  unavailable counters as a limitation. Assembly alone cannot prove a stall.
-- [ ] Change one cause at a time. Recheck the listing and adjacent benchmarks,
-  then repeat untraced end-to-end runs on ARM64 and x64 where available.
-  Record before/after results, rejected explanations and platform limits.
+- [ ] For repeatable outliers, follow the [profiling checks](../.agents/skills/sharpcompress-performance/references/diagnostics.md#profiling)
+  to isolate allocation, CPU and generated code differences. Record the
+  evidence for suspected store-forwarding stalls, rejected explanations,
+  platform limits and untraced before/after results.
 
 ## Deferred experiments
 

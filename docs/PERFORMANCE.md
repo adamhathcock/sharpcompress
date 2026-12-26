@@ -124,5 +124,5 @@ memory and the reader's limits when choosing writer settings.
    concurrent streams if pooling or caching changed.
 
 See the [benchmark commands and reports](../tests/SharpCompress.Performance/README.md),
-[decision rules](../tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change)
+[decision rules](../.agents/skills/sharpcompress-performance/SKILL.md#decision-rules)
 and [open experiments](roadmap.md#conditional-performance-experiments).

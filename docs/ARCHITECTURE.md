@@ -176,4 +176,4 @@ properties on `FileInfo` so the host does not apply a second time zone conversio
    ownership settings and detection fallback to other formats.
 5. Update [formats](FORMATS.md), [API](API.md) and [usage](USAGE.md). For
    performance-sensitive changes, record the baseline and follow the
-   [measurement guidelines](../tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change).
+   [performance workflow](../.agents/skills/sharpcompress-performance/SKILL.md).
