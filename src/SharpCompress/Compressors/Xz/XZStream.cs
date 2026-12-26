@@ -11,8 +11,16 @@ namespace SharpCompress.Compressors.Xz;
 [CLSCompliant(false)]
 public sealed partial class XZStream : XZReadOnlyStream
 {
+    private readonly bool _decompressConcatenated;
+
+    /// <summary>
+    /// Creates a stream that decompresses all concatenated XZ streams of <paramref name="baseStream"/>.
+    /// </summary>
     public XZStream(Stream baseStream)
-        : base(baseStream) { }
+        : this(baseStream, true) { }
+
+    internal XZStream(Stream baseStream, bool decompressConcatenated)
+        : base(baseStream) => _decompressConcatenated = decompressConcatenated;
 
     protected override void Dispose(bool disposing)
     {
@@ -84,14 +92,21 @@ public sealed partial class XZStream : XZReadOnlyStream
             ReadHeader();
         }
 
-        bytesRead = ReadBlocks(buffer, offset, count);
-        if (bytesRead < count)
+        while (true)
         {
-            _endOfStream = true;
+            bytesRead += ReadBlocks(buffer, offset + bytesRead, count - bytesRead);
+            if (bytesRead == count)
+            {
+                return bytesRead;
+            }
+
             ReadIndex();
             ReadFooter();
+            if (!StartNextStream(ReadNextHeader()))
+            {
+                return bytesRead;
+            }
         }
-        return bytesRead;
     }
 
     private void ReadHeader()
@@ -99,6 +114,23 @@ public sealed partial class XZStream : XZReadOnlyStream
         Header = XZHeader.FromStream(BaseStream);
         AssertBlockCheckTypeIsSupported();
         HeaderIsRead = true;
+    }
+
+    private XZHeader ReadNextHeader() =>
+        _decompressConcatenated ? XZHeader.FromConcatenatedStream(BaseStream) : null;
+
+    private bool StartNextStream(XZHeader header)
+    {
+        if (header is null)
+        {
+            _endOfStream = true;
+            return false;
+        }
+        Header = header;
+        AssertBlockCheckTypeIsSupported();
+        _currentBlock?.Dispose();
+        _currentBlock = null;
+        return true;
     }
 
     private void ReadIndex() => Index = XZIndex.FromStream(BaseStream, true);

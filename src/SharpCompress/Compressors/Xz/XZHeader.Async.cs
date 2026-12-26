@@ -20,6 +20,31 @@ public partial class XZHeader
         return header;
     }
 
+    internal static async ValueTask<XZHeader?> FromConcatenatedStreamAsync(
+        Stream stream,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var start = new byte[4];
+        do
+        {
+            if (!await stream.ReadFullyAsync(start, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+        } while (IsStreamPadding(start));
+
+        var header = new XZHeader(new BinaryReader(stream, Encoding.UTF8, true));
+        if (!header.IsMagicStart(start))
+        {
+            return null;
+        }
+        var rest = await header._reader.ReadBytesAsync(2, cancellationToken).ConfigureAwait(false);
+        header.CheckMagicBytes([.. start, .. rest]);
+        await header.ProcessStreamFlagsAsync(cancellationToken).ConfigureAwait(false);
+        return header;
+    }
+
     public async ValueTask ProcessAsync(CancellationToken cancellationToken = default)
     {
         CheckMagicBytes(await _reader.ReadBytesAsync(6, cancellationToken).ConfigureAwait(false));

@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -24,6 +25,36 @@ public partial class XZHeader
         header.Process();
         return header;
     }
+
+    /// <summary>
+    /// Reads the header of a further stream after the footer of another one. Zero bytes in groups
+    /// of four can lie in between (Stream Padding). Returns null when the input ends or other data follows.
+    /// </summary>
+    internal static XZHeader? FromConcatenatedStream(Stream stream)
+    {
+        var start = new byte[4];
+        do
+        {
+            if (!stream.ReadFully(start))
+            {
+                return null;
+            }
+        } while (IsStreamPadding(start));
+
+        var header = new XZHeader(new BinaryReader(stream, Encoding.UTF8, true));
+        if (!header.IsMagicStart(start))
+        {
+            return null;
+        }
+        header.CheckMagicBytes([.. start, .. header._reader.ReadBytes(2)]);
+        header.ProcessStreamFlags();
+        return header;
+    }
+
+    private static bool IsStreamPadding(byte[] bytes) => bytes.All(b => b == 0);
+
+    private bool IsMagicStart(byte[] bytes) =>
+        bytes.AsSpan().SequenceEqual(MagicHeader.AsSpan(0, bytes.Length));
 
     public void Process()
     {
