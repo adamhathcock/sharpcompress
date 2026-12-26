@@ -1,157 +1,44 @@
 # SharpCompress Architecture Guide
 
-This guide explains the internal architecture and design patterns of SharpCompress for contributors.
+Before changing shared streams or decoders, check the
+[stabilization roadmap](../tests/SharpCompress.Performance/roadmap.md) for
+open ownership and truncation questions. The
+[entry failure contract](../tests/SharpCompress.Performance/entry-failure-audit.md#phase-2-failure-and-disposal-contract)
+describes when a reader can resume and which error cleanup must preserve.
 
-## Overview
+## From a public API to a decoder
 
-SharpCompress is organized into three main layers:
+| Caller needs | Entry point | Where to follow the implementation |
+| --- | --- | --- |
+| Identify a format or inspect its metadata | [Detection](../src/SharpCompress/Detection) | `ArchiveDetector` selects a factory. `ArchiveInspector` can scan entries for details. |
+| Select entries on seekable input | [ArchiveFactory](../src/SharpCompress/Archives/ArchiveFactory.cs) | `AbstractArchive<TEntry, TVolume>` caches entries and volumes as they are enumerated. `IArchiveEntry` opens a stream for the payload. |
+| Read entries in order | [ReaderFactory](../src/SharpCompress/Readers/ReaderFactory.cs) | `ReaderService` probes the input. The format reader advances to each header and exposes the current `IEntry`. |
+| Write entries in order | [WriterFactory](../src/SharpCompress/Writers/WriterFactory.cs) | `WriterService` selects a writer for the requested archive type. The writer writes headers, encodes data and finalizes the output. |
+| Modify an archive | [AbstractWritableArchive](../src/SharpCompress/Archives/AbstractWritableArchive.cs) | Tracks additions, removals and normalized keys. Saving rewinds the supplied entry streams and writes the active entries. |
 
-```
-┌─────────────────────────────────────────┐
-│     User-Facing APIs (Top Layer)        │
-│  Archive, Reader, Writer Factories      │
-├─────────────────────────────────────────┤
-│     Format-Specific Implementations     │
-│  ZipArchive, TarReader, GZipWriter,     │
-│  RarArchive, SevenZipArchive, etc.      │
-├─────────────────────────────────────────┤
-│     Compression & Crypto (Bottom Layer) │
-│  Deflate, LZMA, BZip2, AES, CRC32       │
-└─────────────────────────────────────────┘
-```
-
----
-
-## Directory Structure
-
-### `src/SharpCompress/`
-
-#### `Archives/` - Archive Implementations
-Contains `IArchive` implementations for seekable, random-access APIs.
-
-**Key Files:**
-- `AbstractArchive.cs` - Base class for all archives
-- `IArchive.cs` - Archive interface definition
-- `ArchiveFactory.cs` - Factory for opening archives
-- Format-specific: `ZipArchive.cs`, `TarArchive.cs`, `RarArchive.cs`, `SevenZipArchive.cs`, `GZipArchive.cs`
-
-**Use Archive API when:**
-- Stream is seekable (file, memory)
-- Need random access to entries
-- Archive fits in memory
-- Simplicity is important
-
-#### `Readers/` - Reader Implementations
-Contains `IReader` implementations for forward-only, non-seekable APIs.
-
-**Key Files:**
-- `AbstractReader.cs` - Base reader class
-- `IReader.cs` - Reader interface
-- `ReaderFactory.cs` - Auto-detection factory
-- `ReaderOptions.cs` - Configuration for readers
-- Format-specific: `ZipReader.cs`, `TarReader.cs`, `GZipReader.cs`, `RarReader.cs`, etc.
-
-**Use Reader API when:**
-- Stream is non-seekable (network, pipe, compressed)
-- Processing large files
-- Memory is limited
-- Forward-only processing is acceptable
-
-#### `Writers/` - Writer Implementations
-Contains `IWriter` implementations for forward-only writing.
-
-**Key Files:**
-- `AbstractWriter.cs` - Base writer class
-- `IWriter.cs` - Writer interface
-- `WriterFactory.cs` - Factory for creating writers
-- `WriterOptions.cs` - Configuration for writers
-- Format-specific: `ZipWriter.cs`, `TarWriter.cs`, `GZipWriter.cs`
-
-#### `Factories/` - Format Detection
-Factory classes for auto-detecting archive format and creating appropriate readers/writers.
-
-**Key Files:**
-- `Factory.cs` - Base factory class
-- `IFactory.cs` - Factory interface
-- Format-specific: `ZipFactory.cs`, `TarFactory.cs`, `RarFactory.cs`, etc.
-
-**How It Works:**
-1. `ReaderFactory.OpenReader(stream)` probes stream signatures
-2. Identifies format by magic bytes
-3. Creates appropriate reader instance
-4. Returns generic `IReader` interface
-
-#### `Common/` - Shared Types
-Common types, options, and enumerations used across formats.
-
-**Key Files:**
-- `IEntry.cs` - Entry interface (file within archive)
-- `Entry.cs` - Entry implementation
-- `ArchiveType.cs` - Enum for archive formats
-- `CompressionType.cs` - Enum for compression methods
-- `ArchiveEncoding.cs` - Character encoding configuration
-- `IExtractionOptions.cs` - Interface for extraction configuration
-- `ExtractionOptions.cs` - Extraction behavior options for file extraction APIs
-- Format-specific headers: `Zip/Headers/`, `Tar/Headers/`, `Rar/Headers/`, etc.
-
-#### `Compressors/` - Compression Algorithms
-Low-level compression streams implementing specific algorithms.
-
-**Algorithms:**
-- `Deflate/` - DEFLATE compression (Zip default)
-- `BZip2/` - BZip2 compression
-- `LZMA/` - LZMA compression (7Zip, XZ, LZip)
-- `PPMd/` - Prediction by Partial Matching (Zip, 7Zip)
-- `ZStandard/` - ZStandard compression (decompression only)
-- `Xz/` - XZ format (decompression only)
-- `Rar/` - RAR-specific unpacking
-- `Arj/`, `Arc/`, `Ace/` - Legacy format decompression
-- `Filters/` - BCJ/BCJ2 filters for executable compression
-
-**Each Compressor:**
-- Implements a `Stream` subclass
-- Provides both compression and decompression
-- Some are read-only (decompression only)
-
-#### `Crypto/` - Encryption & Hashing
-Cryptographic functions and stream wrappers.
-
-**Key Files:**
-- `Crc32Stream.cs` - CRC32 calculation wrapper
-- `BlockTransformer.cs` - Block cipher transformations
-- AES, PKWare, WinZip encryption implementations
-
-#### `IO/` - Stream Utilities
-Stream wrappers and utilities.
-
-**Key Classes:**
-- `SharpCompressStream` - Base stream class
-- `ProgressReportingStream` - Progress tracking wrapper
-- `MarkingBinaryReader` - Binary reader with position marks
-- `BufferedSubStream` - Buffered read-only substream
-- `ReadOnlySubStream` - Read-only view of parent stream
-- `NonDisposingStream` - Prevents wrapped stream disposal
-
----
-
-## Design Patterns
+The archive format determines which APIs are available. For example, a
+compressed TAR is read through a reader. For 7z, open an archive first;
+`ExtractAllEntries()` returns a sequential reader over that archive.
+See [supported formats](FORMATS.md#supported-format-table).
 
 ### Internal Service Composition
 
-The public static factories delegate to internal instance services assembled by Pure.DI in
-`src/SharpCompress/Services/ServiceComposition.cs` in the `SharpCompress.Services` namespace.
-Pure.DI is a private build-time dependency; consumers
-do not need a container or a new client API. The default graph reuses workflow services, not
-opened archives, readers, writers, or streams, which retain their existing ownership rules.
-Services are exposed directly as typed composition roots, each a singleton within its composition.
-Public façades access the default roots through typed properties such as `LibraryDefaults.Readers`;
-the underlying composition is private to `LibraryDefaults`.
-Roots and constructor dependencies use internal interfaces generated by Pure.DI's
-`[GenerateInterface(asInternal: true)]`. `Services/ServiceContracts.cs` declares their identities
-for composition binding and supplements the sync signatures produced by Zomp, since source
-generators cannot inspect one another's generated members.
-Public extension classes remain beside their public abstractions. Simple overloads supply defaults
-locally; workflows delegate directly to the appropriate typed root:
+The public static factories delegate to internal services assembled by
+[Pure.DI](../src/SharpCompress/Services/ServiceComposition.cs), a private
+build-time dependency. Public façades access typed roots such as
+`LibraryDefaults.Readers`. Each service is a singleton within its composition.
+Keep streams, opened archives, readers, writers and inspection accumulators
+local to the operation.
+
+Pure.DI generates internal interfaces with `[GenerateInterface(asInternal: true)]`.
+[ServiceContracts.cs](../src/SharpCompress/Services/ServiceContracts.cs) declares
+their identities for composition binding and supplies signatures for sync methods
+generated by Zomp. Source generators cannot inspect one another's generated
+members. See [sync method generation](SYNC_METHOD_GENERATION.md) before changing
+one side of a sync/async pair.
+
+Public extension classes live beside their public abstractions. Simple overloads
+supply defaults locally; workflows delegate directly to the appropriate root:
 
 | Services | Responsibility |
 | --- | --- |
@@ -161,16 +48,93 @@ locally; workflows delegate directly to the appropriate typed root:
 | `WriterFileOperations`, `WritableArchiveFileOperations` | Writer filesystem operations and writable-archive entry ownership/saving respectively |
 | `ReaderService`, `WriterService` | Open forward-only readers and writers |
 
-The inspector depends on detection and opening, not the other way around. Archive extraction
-depends on the reader and entry extractors. Shared stream decoration lives in the dependency-free
-`ExtractionStreamHelper`; inspection accumulators remain fresh per-operation objects, never
-singleton services. There is no aggregate service routing layer.
+The inspector depends on detection and opening. Archive extraction depends on
+the reader and entry extractors. `ExtractionStreamHelper` supplies shared
+stream decoration without depending on the services.
 
-An injected `FactoryCatalog` supplies factories and TAR wrappers. The default catalog reads
-through to `Factory.Factories` and the existing `TarWrapper.Wrappers` array rather than freezing
-them at composition time, so late `Factory.RegisterFactory` calls continue to work. Tests can
-compose independent graphs with their own catalogs without changing global registrations.
-Compression providers still come from each operation's existing reader/writer options.
+### Format detection and providers
+
+[FactoryCatalog](../src/SharpCompress/Services/FactoryCatalog.cs) reads
+`Factory.Factories` and `TarWrapper.Wrappers` on demand so late registrations
+remain visible. Tests can inject an independent catalog. A factory recognizes a
+container. A [compression provider](API.md#compression-providers) supplies a
+codec for a requested `CompressionType` within that workflow.
+
+For example, follow a call to `ReaderFactory.OpenReader` with a `.tar.gz`:
+
+1. [ReaderService](../src/SharpCompress/Services/ReaderService.cs) wraps the
+   input for replay. A matching `ExtensionHint` gives a factory the first
+   attempt. A failed probe must leave the next probe able to start over.
+2. [TarFactory](../src/SharpCompress/Factories/TarFactory.cs) checks the outer
+   compression and probes a decompressed TAR header. A single header can span
+   GZip members. On forward-only input, the compressed bytes needed for
+   detection must fit in the [rewind buffer](TAR_SPEC.md). Seekable input
+   can rewind by seeking.
+3. On success the TAR reader exposes the inner entries. Some BZip2, LZW and
+   Zstandard probes transfer a live decoder and replay the first decompressed
+   block. Rewinding the underlying source again would invalidate buffered input.
+4. A standalone `.gz` takes a different path:
+   [GZipFilePart](../src/SharpCompress/Common/GZip/GZipFilePart.cs) parses the
+   header and requests DEFLATE. The built-in decoder substitutes for the system
+   DEFLATE provider to locate the [member boundaries](FORMATS.md#gzip-members).
+
+## Stream ownership and failure handling
+
+`LeaveStreamOpen` determines ownership of the supplied stream. Internal wrappers,
+decoders and rentals still need cleanup. The reader service protects an external
+stream with `SharpCompressStream.CreateNonDisposing` and lets the reader own the
+wrappers above it. `SharpCompressStream.Create` adds recording and rewind support
+when needed. See [the two creation paths](../src/SharpCompress/IO/SharpCompressStream.Create.cs).
+
+```csharp
+using var input = File.OpenRead("archive.zip");
+using (var reader = ReaderFactory.OpenReader(input, ReaderOptions.ForExternalStream))
+{
+    while (reader.MoveToNextEntry())
+    {
+        if (reader.Entry.IsDirectory) continue;
+        using var entry = reader.OpenEntryStream();
+        entry.CopyTo(Stream.Null);
+    }
+}
+input.Position = 0;
+```
+
+The reader owns advancement. Use one extraction method per entry and dispose
+an opened entry before advancing. [EntryStream](../src/SharpCompress/Common/EntryStream.cs)
+and its [async implementation](../src/SharpCompress/Common/EntryStream.Async.cs)
+distinguish these cases:
+
+| State | Cleanup and next entry |
+| --- | --- |
+| Healthy partial read | Normally drain the remainder and realign the input. A short positive read or zero-length request does not establish EOF. |
+| Explicit reader cancellation | Skip draining. A cancelled reader cannot advance. |
+| Decoder reports an unrecoverable fault | Skip further decoding, release owned resources and preserve the original failure. Cancel unless a non-solid entry reached a confirmed independent boundary. |
+| First error during drain or rewind | Propagate it after cleanup. Reader-owned copy and skip operations mark an earlier failure so a cleanup error cannot replace it. |
+
+`IFaultableStream` reports state without I/O. Transparent wrappers forward it;
+the decoder decides whether it can resume. Cancellation before work begins can
+leave the stream usable. Cancellation after consuming bytes requires enough
+state to resume safely. `IEntryBoundary` allows a non-solid RAR reader to
+continue after a checksum failure at a known boundary. The failed output must
+still be discarded. Direct archive entry streams can bypass `EntryStream`;
+test both paths. See the [regression cases](../tests/SharpCompress.Performance/entry-failure-audit.md#phase-5-regression-coverage).
+
+### Buffers and decoder caches
+
+- Track the initialized length separately from a pooled array's capacity. Wait
+  for pending I/O before returning a rental to its pool. Release it once on
+  failure, cancellation or disposal, clearing sensitive data and references.
+- A 7z archive can invalidate a previous entry stream when it advances to
+  another folder. An LZMA2 window becomes eligible for reuse after its
+  decoder is disposed. See [7z decoder lifetime](API.md#7z-decoder-lifetime).
+- [ZipVolume](../src/SharpCompress/Common/Zip/ZipVolume.cs) scopes the built-in
+  PPMd I1 cache to the operation. Split ZIP entries share the first volume's
+  cache. Encrypted entries and custom providers bypass this optimization.
+  The [cache](../src/SharpCompress/Compressors/PPMd/I1/DecoderArenaCache.cs)
+  accepts one cleared idle dictionary up to 16 MiB plus allocator metadata.
+  Reuse requires an exact size match. Closing the cache drops the idle array
+  and prevents later returns from repopulating it.
 
 ### Archive timestamps
 
@@ -193,523 +157,23 @@ and `LibraryDefaults.Time.ToUniversalTime(value)` for format conversions; callin
 on `DateTime` directly uses the host instead. Read and write file system metadata via the UTC
 properties on `FileInfo` so the host does not apply a second time zone conversion.
 
-### 1. Factory Pattern
-
-**Purpose:** Auto-detect format and create appropriate reader/writer.
-
-**Example:**
-```csharp
-// User calls factory
-using (var reader = ReaderFactory.OpenReader(stream))  // Returns IReader
-{
-    while (reader.MoveToNextEntry())
-    {
-        // Process entry
-    }
-}
-
-// Behind the scenes:
-// 1. Factory.Open() probes stream signatures
-// 2. Detects format (Zip, Tar, Rar, etc.)
-// 3. Creates appropriate reader (ZipReader, TarReader, etc.)
-// 4. Returns as generic IReader interface
-```
-
-**Files:**
-- `src/SharpCompress/Factories/ReaderFactory.cs`
-- `src/SharpCompress/Factories/WriterFactory.cs`
-- `src/SharpCompress/Factories/ArchiveFactory.cs`
-
-### 2. Strategy Pattern
-
-**Purpose:** Encapsulate compression algorithms as swappable strategies.
-
-**Example:**
-```csharp
-// Different compression strategies
-CompressionType.Deflate     // DEFLATE
-CompressionType.BZip2       // BZip2
-CompressionType.LZMA        // LZMA
-CompressionType.PPMd        // PPMd
-
-// Writer uses strategy pattern
-var archive = ZipArchive.CreateArchive();
-archive.SaveTo("output.zip", CompressionType.Deflate);   // Use Deflate
-archive.SaveTo("output.bz2", CompressionType.BZip2);    // Use BZip2
-```
-
-**Files:**
-- `src/SharpCompress/Compressors/` - Strategy implementations
-
-### 3. Decorator Pattern
-
-**Purpose:** Wrap streams with additional functionality.
-
-**Example:**
-```csharp
-// Progress reporting decorator
-var progressStream = new ProgressReportingStream(baseStream, progressReporter);
-progressStream.Read(buffer, 0, buffer.Length);  // Reports progress
-
-// Non-disposing decorator
-var nonDisposingStream = new NonDisposingStream(baseStream);
-using (var compressor = new DeflateStream(nonDisposingStream))
-{
-    // baseStream won't be disposed when compressor is disposed
-}
-```
-
-**Files:**
-- `src/SharpCompress/IO/ProgressReportingStream.cs`
-- `src/SharpCompress/IO/NonDisposingStream.cs`
-
-### 4. Template Method Pattern
-
-**Purpose:** Define algorithm skeleton in base class, let subclasses fill details.
-
-**Example:**
-```csharp
-// AbstractArchive defines common archive operations
-public abstract class AbstractArchive : IArchive
-{
-    // Template methods
-    public virtual void WriteToDirectory(string destinationDirectory)
-    {
-        // Common extraction logic
-        foreach (var entry in Entries)
-        {
-            // Call subclass method
-            entry.WriteToFile(destinationPath);
-        }
-    }
-    
-    // Subclasses override format-specific details
-    protected abstract Entry CreateEntry(EntryData data);
-}
-```
-
-**Files:**
-- `src/SharpCompress/Archives/AbstractArchive.cs`
-- `src/SharpCompress/Readers/AbstractReader.cs`
-
-### 5. Iterator Pattern
-
-**Purpose:** Provide sequential access to entries.
-
-**Example:**
-```csharp
-// Archive API - provides collection
-IEnumerable<IEntry> entries = archive.Entries;
-foreach (var entry in entries)
-{
-    // Random access - entries already in memory
-}
-
-// Reader API - provides iterator
-IReader reader = ReaderFactory.OpenReader(stream);
-while (reader.MoveToNextEntry())
-{
-    // Forward-only iteration - one entry at a time
-    var entry = reader.Entry;
-}
-```
-
----
-
-## Key Interfaces
-
-### IArchive - Random Access API
-
-```csharp
-public interface IArchive : IDisposable
-{
-    IEnumerable<IEntry> Entries { get; }
-    
-    void WriteToDirectory(string destinationDirectory);
-    
-    IEntry FirstOrDefault(Func<IEntry, bool> predicate);
-    
-    // ... format-specific methods
-}
-```
-
-**Implementations:** `ZipArchive`, `TarArchive`, `RarArchive`, `SevenZipArchive`, `GZipArchive`
-
-### IReader - Forward-Only API
-
-```csharp
-public interface IReader : IDisposable
-{
-    IEntry Entry { get; }
-    
-    bool MoveToNextEntry();
-    
-    void WriteEntryToDirectory(string destinationDirectory);
-    
-    Stream OpenEntryStream();
-    
-    // ... async variants
-}
-```
-
-**Implementations:** `ZipReader`, `TarReader`, `RarReader`, `GZipReader`, etc.
-
-### IWriter - Writing API
-
-```csharp
-public interface IWriter : IDisposable
-{
-    void Write(string entryPath, Stream source, 
-              DateTime? modificationTime = null);
-    
-    void WriteAll(string sourceDirectory, string searchPattern,
-                 SearchOption searchOption);
-    
-    // ... async variants
-}
-```
-
-**Implementations:** `ZipWriter`, `TarWriter`, `GZipWriter`
-
-### IEntry - Archive Entry
-
-```csharp
-public interface IEntry
-{
-    string Key { get; }
-    uint Size { get; }
-    uint CompressedSize { get; }
-    bool IsDirectory { get; }
-    DateTime? LastModifiedTime { get; }
-    CompressionType CompressionType { get; }
-    
-    void WriteToFile(string fullPath);
-    void WriteToStream(Stream destinationStream);
-    Stream OpenEntryStream();
-    
-    // ... async variants
-}
-```
-
----
-
-## Adding Support for a New Format
-
-### Step 1: Understand the Format
-- Research format specification
-- Understand compression/encryption used
-- Study existing similar formats in codebase
-
-### Step 2: Create Format Structure Classes
-
-**Create:** `src/SharpCompress/Common/NewFormat/`
-
-```csharp
-// Headers and data structures
-public class NewFormatHeader
-{
-    public uint Magic { get; set; }
-    public ushort Version { get; set; }
-    // ... other fields
-    
-    public static NewFormatHeader Read(BinaryReader reader)
-    {
-        // Deserialize from binary
-    }
-}
-
-public class NewFormatEntry
-{
-    public string FileName { get; set; }
-    public uint CompressedSize { get; set; }
-    public uint UncompressedSize { get; set; }
-    // ... other fields
-}
-```
-
-### Step 3: Create Archive Implementation
-
-**Create:** `src/SharpCompress/Archives/NewFormat/NewFormatArchive.cs`
-
-```csharp
-public class NewFormatArchive : AbstractArchive
-{
-    private NewFormatHeader _header;
-    private List<NewFormatEntry> _entries;
-    
-    public static NewFormatArchive OpenArchive(Stream stream)
-    {
-        var archive = new NewFormatArchive();
-        archive._header = NewFormatHeader.Read(stream);
-        archive.LoadEntries(stream);
-        return archive;
-    }
-    
-    public override IEnumerable<IEntry> Entries => _entries.Select(e => new Entry(e));
-    
-    protected override Stream OpenEntryStream(Entry entry)
-    {
-        // Return decompressed stream for entry
-    }
-    
-    // ... other abstract method implementations
-}
-```
-
-### Step 4: Create Reader Implementation
-
-**Create:** `src/SharpCompress/Readers/NewFormat/NewFormatReader.cs`
-
-```csharp
-public class NewFormatReader : AbstractReader
-{
-    private NewFormatHeader _header;
-    private BinaryReader _reader;
-    
-    public NewFormatReader(Stream stream)
-    {
-        _reader = new BinaryReader(stream);
-        _header = NewFormatHeader.Read(_reader);
-    }
-    
-    public override bool MoveToNextEntry()
-    {
-        // Read next entry header
-        if (!_reader.BaseStream.CanRead) return false;
-        
-        var entryData = NewFormatEntry.Read(_reader);
-        // ... set this.Entry
-        return entryData != null;
-    }
-    
-    // ... other abstract method implementations
-}
-```
-
-### Step 5: Create Factory
-
-**Create:** `src/SharpCompress/Factories/NewFormatFactory.cs`
-
-```csharp
-public class NewFormatFactory : Factory, IArchiveFactory, IReaderFactory
-{
-    // Archive format magic bytes (signature)
-    private static readonly byte[] NewFormatSignature = new byte[] { 0x4E, 0x46 };  // "NF"
-    
-    public static NewFormatFactory Instance { get; } = new();
-    
-    public IArchive CreateArchive(Stream stream)
-        => NewFormatArchive.OpenArchive(stream);
-    
-    public IReader CreateReader(Stream stream, ReaderOptions options)
-        => new NewFormatReader(stream) { Options = options };
-    
-    public bool Matches(Stream stream, ReadOnlySpan<byte> signature) 
-        => signature.StartsWith(NewFormatSignature);
-}
-```
-
-### Step 6: Register Factory
-
-**Update:** `src/SharpCompress/Factories/ArchiveFactory.cs`
-
-```csharp
-private static readonly IFactory[] Factories = 
-{
-    ZipFactory.Instance,
-    TarFactory.Instance,
-    RarFactory.Instance,
-    SevenZipFactory.Instance,
-    GZipFactory.Instance,
-    NewFormatFactory.Instance,  // Add here
-    // ... other factories
-};
-```
-
-### Step 7: Add Tests
-
-**Create:** `tests/SharpCompress.Test/NewFormat/NewFormatTests.cs`
-
-```csharp
-public class NewFormatTests : TestBase
-{
-    [Fact]
-    public void NewFormat_Extracts_Successfully()
-    {
-        var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "archive.newformat");
-        using (var archive = NewFormatArchive.OpenArchive(archivePath))
-        {
-            archive.WriteToDirectory(SCRATCH_FILES_PATH);
-            // Assert extraction
-        }
-    }
-    
-    [Fact]
-    public void NewFormat_Reader_Works()
-    {
-        var archivePath = Path.Combine(TEST_ARCHIVES_PATH, "archive.newformat");
-        using (var stream = File.OpenRead(archivePath))
-        using (var reader = new NewFormatReader(stream))
-        {
-            Assert.True(reader.MoveToNextEntry());
-            Assert.NotNull(reader.Entry);
-        }
-    }
-}
-```
-
-### Step 8: Add Test Archives
-
-Place test files in `tests/TestArchives/Archives/NewFormat/` directory.
-
-### Step 9: Document
-
-Update `docs/FORMATS.md` with format support information.
-
----
-
-## Compression Algorithm Implementation
-
-### Creating a New Compression Stream
-
-**Example:** Creating `CustomStream` for a custom compression algorithm
-
-```csharp
-public class CustomStream : Stream
-{
-    private readonly Stream _baseStream;
-    private readonly bool _leaveOpen;
-    
-    public CustomStream(Stream baseStream, bool leaveOpen = false)
-    {
-        _baseStream = baseStream;
-        _leaveOpen = leaveOpen;
-    }
-    
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        // Decompress data from _baseStream into buffer
-        // Return number of decompressed bytes
-    }
-    
-    public override void Write(byte[] buffer, int offset, int count)
-    {
-        // Compress data from buffer into _baseStream
-    }
-    
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing && !_leaveOpen)
-        {
-            _baseStream?.Dispose();
-        }
-        base.Dispose(disposing);
-    }
-}
-```
-
----
-
-## Stream Handling Best Practices
-
-### Disposal Pattern
-
-```csharp
-// Correct: Nested using blocks
-using (var fileStream = File.OpenRead("archive.zip"))
-using (var archive = ZipArchive.OpenArchive(fileStream))
-{
-    archive.WriteToDirectory(@"C:\output");
-}
-// Both archive and fileStream properly disposed
-
-// Correct: Using with options
-var options = new ReaderOptions { LeaveStreamOpen = true };
-var stream = File.OpenRead("archive.zip");
-using (var archive = ZipArchive.OpenArchive(stream, options))
-{
-    archive.WriteToDirectory(@"C:\output");
-}
-stream.Dispose();  // Manually dispose if LeaveStreamOpen = true
-```
-
-### NonDisposingStream Wrapper
-
-```csharp
-// Prevent unwanted stream closure
-var baseStream = File.OpenRead("data.bin");
-var nonDisposing = new NonDisposingStream(baseStream);
-
-using (var compressor = new DeflateStream(nonDisposing))
-{
-    // Compressor won't close baseStream when disposed
-}
-
-// baseStream still usable
-baseStream.Position = 0;  // Works
-baseStream.Dispose();  // Manual disposal
-```
-
----
-
-## Performance Considerations
-
-### Memory Efficiency
-
-1. **Avoid loading entire archive in memory** - Use Reader API for large files
-2. **Process entries sequentially** - Especially for solid archives
-3. **Use appropriate buffer sizes** - Larger buffers for network I/O
-4. **Dispose streams promptly** - Free resources when done
-
-### Algorithm Selection
-
-1. **Archive API** - Fast for small archives with random access
-2. **Reader API** - Efficient for large files or streaming
-3. **Solid archives** - Sequential extraction much faster
-4. **Compression levels** - Trade-off between speed and size
-
----
-
-## Testing Guidelines
-
-### Test Coverage
-
-1. **Happy path** - Normal extraction works
-2. **Edge cases** - Empty archives, single file, many files
-3. **Corrupted data** - Handle gracefully
-4. **Error cases** - Missing passwords, unsupported compression
-5. **Async operations** - Both sync and async code paths
-
-### Test Archives
-
-- Use `tests/TestArchives/` for test data
-- Create format-specific subdirectories
-- Include encrypted, corrupted, and edge case archives
-- Don't recreate existing archives
-
-### Test Patterns
-
-```csharp
-[Fact]
-public void Archive_Extraction_Works()
-{
-    // Arrange
-    var testArchive = Path.Combine(TEST_ARCHIVES_PATH, "test.zip");
-    
-    // Act
-    using (var archive = ZipArchive.OpenArchive(testArchive))
-    {
-        archive.WriteToDirectory(SCRATCH_FILES_PATH);
-    }
-    
-    // Assert
-    Assert.True(File.Exists(Path.Combine(SCRATCH_FILES_PATH, "file.txt")));
-}
-```
-
----
-
-## Related Documentation
-
-- [AGENTS.md](../AGENTS.md) - Development guidelines
-- [FORMATS.md](FORMATS.md) - Supported formats
+## Adding support for a new format
+
+1. Specify the container, codecs, detection rules, stream requirements and
+   supported operations. Choose a similar implementation in
+   [Factories](../src/SharpCompress/Factories).
+2. Put headers and entry metadata in [Common](../src/SharpCompress/Common).
+   Validate lengths before allocating. Keep codec state in
+   [Compressors](../src/SharpCompress/Compressors) and connect it through
+   [Providers](../src/SharpCompress/Providers) where appropriate.
+3. Implement only the applicable archive, reader and writer interfaces. Check
+   sync and async paths, including cancellation, input position after probing,
+   failed opens and finalization. Register built-in factories in
+   [Factory.cs](../src/SharpCompress/Factories/Factory.cs).
+4. Add tests under [SharpCompress.Test](../tests/SharpCompress.Test), using
+   [existing fixtures](../tests/TestArchives/Archives) when possible. Verify
+   output bytes, metadata, short reads, truncated input, disposal, both
+   ownership settings and detection fallback to other formats.
+5. Update [formats](FORMATS.md), [API](API.md) and [usage](USAGE.md). For
+   performance-sensitive changes, record the baseline and follow the
+   [measurement guidelines](../tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change).

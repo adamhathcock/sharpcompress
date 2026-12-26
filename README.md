@@ -15,10 +15,14 @@ GitHub Actions Build -
 Post Issues on Github!
 
 Check the [Supported Formats](docs/FORMATS.md), [API Reference](docs/API.md), and [Basic Usage](docs/USAGE.md).
+Upgrading from 0.50? See the [0.51 migration guide](docs/API_CHANGES_0.50_TO_0.51.md).
 
 ## Custom Compression Providers
 
-If you need to swap out SharpCompress’s built-in codecs, the `Providers` property (and `WithProviders(...)` extensions) on `ReaderOptions` and `WriterOptions` lets you supply a `CompressionProviderRegistry`. The selected registry is used by Reader/Writer APIs, Archive APIs, and async extraction paths, so the same provider choice is applied consistently across open/read/write flows. The default registry is already wired up, so customization is only necessary when you want to plug in alternatives such as `SystemGZipCompressionProvider` or a third-party `CompressionProvider`. See [docs/USAGE.md#custom-compression-providers](docs/USAGE.md#custom-compression-providers) for guided examples.
+Use `ReaderOptions.Providers` or `WriterOptions.Providers` to [replace individual codecs](docs/USAGE.md#custom-compression-providers).
+When reading standalone `.gz` files, SharpCompress uses its built-in DEFLATE
+decoder in place of `SystemDeflateCompressionProvider` so it can read
+[all GZip members](docs/FORMATS.md#gzip-members).
 
 ## Recommended Formats
 
@@ -40,7 +44,10 @@ Please do not email me directly to ask for help. If you think there is a real is
 
 ## Want to contribute?
 
-I'm always looking for help or ideas. Please submit code or email with ideas. Unfortunately, just letting me know you'd like to help is not enough because I really have no overall plan of what needs to be done. I'll definitely accept code submissions and add you as a member of the project!
+The [0.51 stabilization roadmap](tests/SharpCompress.Performance/roadmap.md)
+lists open questions, existing tests and what to verify. If your idea spans
+formats or affects shared streams, please share the proposed behavior and
+how you'll test it before starting implementation.
 
 ## Notes
 

@@ -81,7 +81,8 @@ public partial class TarWriter
     }
 
     /// <summary>
-    /// Asynchronously writes a file entry to the TAR archive.
+    /// Writes a seekable source using its full length. Rewind it first or use the
+    /// overload with an explicit byte count to write from a nonzero position.
     /// </summary>
     public override async ValueTask WriteAsync(
         string filename,
@@ -93,8 +94,12 @@ public partial class TarWriter
             .ConfigureAwait(false);
 
     /// <summary>
-    /// Asynchronously writes a file entry with optional size specification.
+    /// Writes <paramref name="size"/> bytes starting at the current source position.
+    /// A null size uses the full stream length and requires a seekable source.
     /// </summary>
+    /// <exception cref="ArchiveOperationException">
+    /// The source ended early. Discard the output because the header has already been written.
+    /// </exception>
     public ValueTask WriteAsync(
         string filename,
         Stream source,

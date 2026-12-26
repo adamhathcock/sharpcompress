@@ -13,25 +13,11 @@ using (var reader = ReaderFactory.OpenReader(stream))
     // Works with Zip, Tar, GZip, Rar, etc. Reading 7Zip needs the Archive API
 }
 
-// Specific format - Archive API
-using (var archive = ZipArchive.OpenArchive("file.zip"))
-using (var archive = TarArchive.OpenArchive("file.tar"))
-using (var archive = RarArchive.OpenArchive("file.rar"))
-using (var archive = SevenZipArchive.OpenArchive("file.7z"))
-using (var archive = GZipArchive.OpenArchive("file.gz"))
-
-// With fluent options (preferred)
+// Known format, with a password and fallback filename encoding
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var options = ReaderOptions.ForEncryptedArchive("password")
     .WithArchiveEncoding(new ArchiveEncoding { Default = Encoding.GetEncoding(932) });
-using (var archive = ZipArchive.OpenArchive("encrypted.zip", options))
-
-// Alternative: object initializer
-var options2 = new ReaderOptions
-{
-    Password = "password",
-    LeaveStreamOpen = true,
-    ArchiveEncoding = new ArchiveEncoding { Default = Encoding.GetEncoding(932) }
-};
+using var archive = ZipArchive.OpenArchive("encrypted.zip", options);
 ```
 
 ```csharp
@@ -142,39 +128,20 @@ foreach (var volume in archive.Volumes.OfType<SharpCompress.Common.Rar.RarVolume
 ### Creating Archives
 
 ```csharp
-// Writer Factory
-using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Zip, CompressionType.Deflate))
-{
-    // Write entries
-}
-
-// Specific writer
-using (var archive = ZipArchive.CreateArchive())
-using (var archive = TarArchive.CreateArchive())
-using (var archive = GZipArchive.CreateArchive())
-
-// With fluent options (preferred)
+// Stream files directly to a ZIP writer.
 var options = WriterOptions.ForZip()
     .WithCompressionLevel(9)
-    .WithLeaveStreamOpen(false)
-    .WithBufferSize(131072);
-using (var archive = ZipArchive.CreateArchive())
+    .WithLeaveStreamOpen(true);
+using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Zip, options))
 {
-    archive.SaveTo("output.zip", options);
+    writer.WriteAll(@"D:\source", "*", SearchOption.AllDirectories);
 }
-
-// Alternative: constructor with object initializer
-var options2 = new WriterOptions(CompressionType.Deflate)
-{
-    CompressionLevel = 9,
-    LeaveStreamOpen = false,
-    BufferSize = 131072
-};
 ```
 
 `WriterOptions.BufferSize` controls stream copy buffers used while writing archive entries. If it is not set, SharpCompress falls back to `Constants.BufferSize`.
 
-`TarArchive.SaveTo` and `SaveToAsync` preserve existing file/directory permission bits
+`TarArchive.SaveTo` and `SaveToAsync` preserve existing symbolic and hard links
+when possible, along with file/directory permission bits
 (including zero permissions and special bits) and numeric owner/group IDs. Newly added
 entries and public `TarWriter` writes default to mode `0777` and owner/group `0/0`.
 USTAR output rejects owner/group IDs outside `0`–`2097151`; use GNU output for larger IDs.
@@ -198,37 +165,12 @@ values explicitly, for example `long userId = entry.UserId ?? 0;`.
 ```csharp
 using (var archive = ZipArchive.OpenArchive("file.zip"))
 {
-    // Get all entries
-    IEnumerable<IArchiveEntry> entries = archive.Entries;
-
-    // Find specific entry
-    var entry = archive.Entries.FirstOrDefault(e => e.Key == "file.txt");
-
-    // Extract all
-    archive.WriteToDirectory(@"C:\output");
-
-    // Extract single entry
-    var firstEntry = archive.Entries.First();
-    firstEntry.WriteToFile(@"C:\output\file.txt");
-
-    // Extract single entry to a stream with extraction options
-    using (var outputStream = File.Create(@"C:\output\file.txt"))
-    {
-        firstEntry.WriteTo(
-            outputStream,
-            new ExtractionOptions { CheckCrc = false }
-        );
-    }
-
-    // Get entry stream
-    using (var stream = entry.OpenEntryStream())
-    {
-        stream.CopyTo(outputStream);
-    }
+    var entry = archive.Entries.FirstOrDefault(e => !e.IsDirectory && e.Key == "file.txt");
+    entry?.WriteToFile("file.txt");
 }
 
 // Async extraction (requires IAsyncArchive)
-await using (var asyncArchive = await ZipArchive.OpenAsyncArchive("file.zip"))
+await using (var asyncArchive = await ZipArchive.OpenAsyncArchive("file.zip", cancellationToken: cancellationToken))
 {
     // Extract all entries asynchronously
     await asyncArchive.WriteToDirectoryAsync(
@@ -238,22 +180,15 @@ await using (var asyncArchive = await ZipArchive.OpenAsyncArchive("file.zip"))
 }
 
 // Open a specific entry stream asynchronously
-await using (var asyncArchive = await ZipArchive.OpenAsyncArchive("file.zip"))
+await using (var asyncArchive = await ZipArchive.OpenAsyncArchive("file.zip", cancellationToken: cancellationToken))
 {
-    await foreach (var entry in asyncArchive.EntriesAsync)
+    await foreach (var entry in asyncArchive.EntriesAsync.WithCancellation(cancellationToken))
     {
-        await using (var outputStream = File.Create(@"C:\output\" + entry.Key))
+        if (!entry.IsDirectory && entry.Key == "report.csv")
         {
-            await entry.WriteToAsync(
-                outputStream,
-                new ExtractionOptions { CheckCrc = false },
-                cancellationToken: cancellationToken
-            );
-        }
-
-        using (var stream = await entry.OpenEntryStreamAsync(cancellationToken))
-        {
-            // ...
+            await using var content = await entry.OpenEntryStreamAsync(cancellationToken);
+            await content.CopyToAsync(outputStream, 81920, cancellationToken);
+            break;
         }
     }
 }
@@ -264,7 +199,7 @@ await using (var asyncArchive = await ZipArchive.OpenAsyncArchive("file.zip"))
 ```csharp
 foreach (var entry in archive.Entries)
 {
-    string name = entry.Key;              // Entry name/path
+    string? name = entry.Key;             // Entry name/path, if available
     long size = entry.Size;               // Uncompressed size
     long compressedSize = entry.CompressedSize;
     bool isDir = entry.IsDirectory;
@@ -284,18 +219,10 @@ changes to `DateTimeKind`.
 ```csharp
 using (var archive = ZipArchive.CreateArchive())
 {
-    // Add file
-    archive.AddEntry("file.txt", @"C:\source\file.txt");
-
-    // Add multiple files and any empty directories
+    // Use a search pattern such as "*.txt" as the second argument to filter.
     archive.AddAllFromDirectory(@"C:\source");
-    archive.AddAllFromDirectory(@"C:\source", "*.txt");  // Pattern
 
-    // Save to file
-    archive.SaveTo("output.zip", CompressionType.Deflate);
-
-    // Save to stream
-    archive.SaveTo(outputStream, new WriterOptions(CompressionType.Deflate)
+    archive.SaveTo(outputStream, new ZipWriterOptions(CompressionType.Deflate)
     {
         CompressionLevel = 9,
         LeaveStreamOpen = true
@@ -327,29 +254,29 @@ using (var reader = ReaderFactory.OpenReader(stream))
 {
     while (reader.MoveToNextEntry())
     {
-        IEntry entry = reader.Entry;
-
-        if (!entry.IsDirectory)
+        if (!reader.Entry.IsDirectory && reader.Entry.Key == "report.csv")
         {
-            // Alternatively, call WriteEntryToDirectory or WriteEntryToFile.
-            using (var entryStream = reader.OpenEntryStream())
-            {
-                entryStream.CopyTo(outputStream);
-            }
+            using var entryStream = reader.OpenEntryStream();
+            entryStream.CopyTo(outputStream);
+            break;
         }
     }
 }
 
-// Async variants (use OpenAsyncReader to get IAsyncReader)
+```
+
+```csharp
+// Async equivalent
 using (var stream = File.OpenRead("file.zip"))
-await using (var reader = await ReaderFactory.OpenAsyncReader(stream))
+await using (var reader = await ReaderFactory.OpenAsyncReader(stream, cancellationToken: cancellationToken))
 {
     while (await reader.MoveToNextEntryAsync(cancellationToken))
     {
-        if (!reader.Entry.IsDirectory)
+        if (!reader.Entry.IsDirectory && reader.Entry.Key == "report.csv")
         {
             await using var entryStream = await reader.OpenEntryStreamAsync(cancellationToken);
             await entryStream.CopyToAsync(outputStream, 81920, cancellationToken);
+            break;
         }
     }
 }
@@ -363,7 +290,7 @@ await using (var reader = await ReaderFactory.OpenAsyncReader(stream))
 
 ```csharp
 using (var stream = File.Create("output.zip"))
-using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Zip, CompressionType.Deflate))
+using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Zip, WriterOptions.ForZip()))
 {
     // Write single file
     using (var fileStream = File.OpenRead("source.txt"))
@@ -373,9 +300,10 @@ using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Zip, Compressio
     
     // Write directory
     writer.WriteAll("C:\\source", "*", SearchOption.AllDirectories);
-    writer.WriteAll("C:\\source", "*.txt", SearchOption.TopDirectoryOnly);
 }
+```
 
+```csharp
 // Async variants: use OpenAsyncWriter to get IAsyncWriter
 await using var stream = File.Create("output.zip");
 await using var writer = await WriterFactory.OpenAsyncWriter(stream, ArchiveType.Zip, new WriterOptions(CompressionType.Deflate), cancellationToken);
@@ -387,6 +315,15 @@ using (var fileStream = File.OpenRead("source.txt"))
 
 await writer.WriteAllAsync("C:\\source", "*", SearchOption.AllDirectories, cancellationToken);
 ```
+
+### TAR source size
+
+`TarWriter.Write` and `WriteAsync` copy from the current position. By default
+the header uses `source.Length`. Pass an explicit `size` for a non-seekable
+stream or to copy a slice. A short source throws `ArchiveOperationException`;
+discard the incomplete output. `TarArchive.AddEntry` and
+`AddEntryAsync` require seekable input and saving starts at offset zero.
+See [TAR file writing](TAR_SPEC.md#file-writing) for zero-size behavior.
 
 ### Empty directories
 
@@ -460,11 +397,12 @@ Use preset properties and fluent helpers for common configurations:
 
 ```csharp
 // External stream with password and custom encoding
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var options = ReaderOptions.ForExternalStream
     .WithPassword("password")
     .WithArchiveEncoding(new ArchiveEncoding { Default = Encoding.GetEncoding(932) });
 
-using (var archive = ZipArchive.OpenArchive("file.zip", options))
+using (var archive = ZipArchive.OpenArchive(stream, options))
 {
     // ...
 }
@@ -500,7 +438,7 @@ var extractionOptions = new ExtractionOptions
     CheckCrc = true, // Default: validate entry checksums when archive metadata provides one
 };
 
-// Factory defaults:
+// ReaderFactory.OpenReader and ArchiveFactory.OpenArchive without options:
 // - file path / FileInfo overloads use LeaveStreamOpen = false
 // - stream overloads use LeaveStreamOpen = true
 ```
@@ -509,7 +447,8 @@ var extractionOptions = new ExtractionOptions
 position and 7z signatures up to 8 MiB on seekable streams. For non-seekable reader
 auto-detection with `LookForHeader` enabled, leave `RewindableBufferSize` unset to
 use the larger default. If you set it explicitly, it must cover the RAR prefix
-and signature.
+and signature. The [seekable ZIP prefix handling](FORMATS.md#zip-format-notes)
+is independent of `LookForHeader`.
 
 Alternative: traditional object initializer:
 
@@ -518,9 +457,8 @@ var options = new ReaderOptions
 {
     Password = "password",
     LeaveStreamOpen = true,
-    ArchiveEncoding = new ArchiveEncoding { Default = Encoding.GetEncoding(932) },
+    ArchiveEncoding = new ArchiveEncoding { Default = Encoding.UTF8 },
     ExtensionHint = "zip",
-    LookForHeader = true,
     DisableCheckIncomplete = false,
     BufferSize = 81920,
     RewindableBufferSize = 1_048_576,
@@ -551,7 +489,7 @@ var tarOptions = WriterOptions.ForTar(CompressionType.GZip)       // TAR with GZ
 var gzipOptions = WriterOptions.ForGZip()                         // GZip file
     .WithCompressionLevel(6);
 
-archive.SaveTo("output.zip", zipOptions);
+using var writer = WriterFactory.OpenWriter(outputStream, ArchiveType.Zip, zipOptions);
 ```
 
 Use typed writer options when a format exposes extra settings:
@@ -622,7 +560,7 @@ var options = new WriterOptions(CompressionType.Deflate)
     CompressionLevel = 9,
     LeaveStreamOpen = true,
 };
-archive.SaveTo("output.zip", options);
+using var writer = WriterFactory.OpenWriter(outputStream, ArchiveType.Zip, options);
 ```
 
 `WriterOptions.EnableParallelism` (also available on `ZipWriterOptions`, `TarWriterOptions`, `GZipWriterOptions`, and `SevenZipWriterOptions`) opts in to a format's optional parallel encode. No writer currently implements parallel encoding, so this is a no-op today; it is reserved for future use and mirrors `ReaderOptions.EnableParallelism`.
@@ -671,23 +609,23 @@ ZipWriterEntryOptions: per-entry ZIP overrides (compression, level, timestamps, 
 
 ### Compression Providers
 
-`ReaderOptions` and `WriterOptions` expose a `Providers` registry that controls which `ICompressionProvider` implementations are used for each `CompressionType`. The registry defaults to `CompressionProviderRegistry.Default`, so you only need to set it if you want to swap in a custom provider (for example the `SystemGZipCompressionProvider` or `SystemDeflateCompressionProvider`). The selected registry is honored by Reader/Writer APIs, Archive APIs, and async entry-stream extraction paths.
+`ReaderOptions.Providers` and `WriterOptions.Providers` default to
+`CompressionProviderRegistry.Default`. Configure a registry per operation
+to replace individual codecs. For example, to write a `.tar.gz` using the
+system GZip provider:
 
 ```csharp
-var registry = CompressionProviderRegistry.Default
-    .With(new SystemGZipCompressionProvider())
-    .With(new SystemDeflateCompressionProvider());
-var readerOptions = ReaderOptions.ForFilePath.WithProviders(registry);
-var writerOptions = new WriterOptions(CompressionType.GZip)
-{
-    CompressionLevel = 6,
-}.WithProviders(registry);
-
-using var reader = ReaderFactory.OpenReader(input, readerOptions);
-using var writer = WriterFactory.OpenWriter(output, ArchiveType.GZip, writerOptions);
+var registry = CompressionProviderRegistry.Default.With(new SystemGZipCompressionProvider());
+var writerOptions = WriterOptions.ForTar(CompressionType.GZip).WithProviders(registry);
+using var output = File.Create("files.tar.gz");
+using var writer = WriterFactory.OpenWriter(output, ArchiveType.Tar, writerOptions);
+writer.WriteAll(@"D:\source", "*", SearchOption.AllDirectories);
 ```
 
-When reading standalone `.gz` files, SharpCompress substitutes its built-in DEFLATE decoder for `SystemDeflateCompressionProvider` to support [concatenated GZip members](FORMATS.md#gzip-members) on both seekable and forward-only streams.
+The Archive and Reader APIs request DEFLATE for standalone `.gz` files.
+SharpCompress substitutes its built-in decoder for `SystemDeflateCompressionProvider`
+to read [concatenated GZip members](FORMATS.md#gzip-members) on both seekable
+and forward-only streams. Other custom DEFLATE providers may stop at the first member.
 
 Registry API summary:
 
@@ -706,6 +644,9 @@ GetCompressingProvider(type): returns ICompressionProviderHooks when available
 `ICompressionProvider` implementations declare their `CompressionType`, whether they support compression/decompression, and create sync/async streams. For simple providers, derive from `CompressionProviderBase`; it supplies default async implementations that delegate to the synchronous methods. For read-only codecs, derive from `DecompressionOnlyProviderBase`.
 
 ```csharp
+using GZipStream = System.IO.Compression.GZipStream;
+using CompressionMode = System.IO.Compression.CompressionMode;
+
 public sealed class CustomGZipProvider : CompressionProviderBase
 {
     public override CompressionType CompressionType => CompressionType.GZip;
@@ -730,8 +671,10 @@ When a format needs additional initialization/finalization data (LZMA, PPMd, etc
 
 ### Available Compressions
 
-```csharp
-// For creating archives
+See the [support matrix](FORMATS.md#supported-format-table) for each format's
+read and write methods. The enum also includes read-only codecs and filters.
+
+```text
 CompressionType.None       // No compression (store)
 CompressionType.GZip       // GZip wrapper/combined tar compression
 CompressionType.Deflate    // DEFLATE (default for ZIP/GZip)
@@ -762,16 +705,11 @@ CompressionType.ZStandard  // ZStandard
 CompressionType.ArjLZ77    // ARJ compression (read-only)
 CompressionType.AceLZ77    // ACE compression (read-only)
 CompressionType.Unknown
-
-// For Tar archives with compression
-// Use WriterFactory to create compressed tar archives
-using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Tar, CompressionType.GZip))  // Tar.GZip
-using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Tar, CompressionType.BZip2)) // Tar.BZip2
 ```
 
 ### Archive Types
 
-```csharp
+```text
 ArchiveType.Zip
 ArchiveType.Tar
 ArchiveType.GZip
@@ -832,12 +770,12 @@ using (var archive = ZipArchive.OpenArchive("archive.zip", options))
 Async archive and reader/writer operations dispose SharpCompress resources asynchronously on every target, including .NET Framework 4.8 and .NET Standard 2.0. `SharpCompressStream.DisposeAsync()` and `ZlibStream.DisposeAsync()` are available on every target; stream wrappers forward disposal to runtime `IAsyncDisposable` implementations where available, falling back to synchronous disposal only for streams that do not support it.
 
 ```csharp
-var cts = new CancellationTokenSource();
+using var cts = new CancellationTokenSource();
 cts.CancelAfter(TimeSpan.FromMinutes(5));
 
 try
 {
-    await using (var archive = await ZipArchive.OpenAsyncArchive("archive.zip"))
+    await using (var archive = await ZipArchive.OpenAsyncArchive("archive.zip", cancellationToken: cts.Token))
     {
         await archive.WriteToDirectoryAsync(
             @"C:\output",
@@ -859,16 +797,16 @@ using (var archive = ZipArchive.CreateArchive())
     archive.AddAllFromDirectory(@"D:\source");
     
     // Fastest
-    archive.SaveTo("fast.zip", new WriterOptions(CompressionType.Deflate)
+    archive.SaveTo("fast.zip", new ZipWriterOptions(CompressionType.Deflate)
     {
         CompressionLevel = 1
     });
     
     // Balanced (default)
-    archive.SaveTo("normal.zip", CompressionType.Deflate);
+    archive.SaveTo("normal.zip", new ZipWriterOptions(CompressionType.Deflate));
     
     // Best compression
-    archive.SaveTo("best.zip", new WriterOptions(CompressionType.Deflate)
+    archive.SaveTo("best.zip", new ZipWriterOptions(CompressionType.Deflate)
     {
         CompressionLevel = 9
     });
@@ -881,14 +819,10 @@ using (var archive = ZipArchive.CreateArchive())
 using (var outputStream = new MemoryStream())
 using (var archive = ZipArchive.CreateArchive())
 {
-    // Add content from memory
-    using (var contentStream = new MemoryStream(Encoding.UTF8.GetBytes("Hello")))
-    {
-        archive.AddEntry("file.txt", contentStream);
-    }
-    
-    // Save to memory
-    archive.SaveTo(outputStream, CompressionType.Deflate);
+    // Saving rewinds the source, so keep it open until SaveTo returns.
+    using var contentStream = new MemoryStream(Encoding.UTF8.GetBytes("Hello"));
+    archive.AddEntry("file.txt", contentStream);
+    archive.SaveTo(outputStream, new ZipWriterOptions(CompressionType.Deflate));
     
     // Get bytes
     byte[] archiveBytes = outputStream.ToArray();
@@ -903,28 +837,14 @@ open when the wrapper is disposed.
 
 ### Buffered Forward-Only Streams
 
-`SharpCompressStream` can wrap streams with buffering for forward-only scenarios:
+`ReaderFactory` handles replay during detection. For a caller-owned
+non-seekable stream, use `RewindableBufferSize` if a probe needs more space:
 
 ```csharp
-// Wrap a non-seekable stream with buffering
-using (var bufferedStream = new SharpCompressStream(rawStream))
-{
-    // Provides ring buffer functionality for reading ahead
-    // and seeking within buffered data
-    using (var reader = ReaderFactory.OpenReader(bufferedStream))
-    {
-        while (reader.MoveToNextEntry())
-        {
-            reader.WriteEntryToDirectory(@"C:\output");
-        }
-    }
-}
+var options = ReaderOptions.ForExternalStream.WithRewindableBufferSize(2 * 1024 * 1024);
+using var reader = ReaderFactory.OpenReader(rawStream, options);
+reader.WriteAllToDirectory(@"C:\output");
 ```
-
-Useful for:
-- Non-seekable streams (network streams, pipes)
-- Forward-only reading with limited look-ahead
-- Buffering unbuffered streams for better performance
 
 ### Extract Specific Files
 
@@ -979,21 +899,11 @@ using (var archive = ZipArchive.OpenArchive(stream))
 // Both properly disposed
 ```
 
-### ✗ Wrong - Mixing API styles
+### Avoid unnecessary entry lists
 
-```csharp
-// Loading entire archive then iterating
-using (var archive = ZipArchive.OpenArchive("large.zip"))
-{
-    var entries = archive.Entries.ToList();  // Loads all in memory
-    foreach (var e in entries)
-    {
-        e.WriteToFile(...);  // Then extracts each
-    }
-}
-```
-
-### ✓ Correct - Use Reader for large files
+`archive.Entries.ToList()` materializes entry references. Payloads are
+decoded when read. For a single sequential pass over a supported format,
+use a reader to avoid retaining an entry list.
 
 ```csharp
 // Streaming iteration
@@ -1066,9 +976,10 @@ decoders are released after parsing or validation failure. Decoder cleanup
 returns pooled input and dictionary buffers without closing a borrowed archive
 source; the archive's `LeaveStreamOpen` setting still controls source ownership.
 
-For solid archives, prefer `ExtractAllEntries()` / `ExtractAllEntriesAsync()` to
-reuse the folder decoder across entries. A reader borrowed from an archive can
-be disposed without closing that archive's source.
+Opening another entry can invalidate the previous entry stream. Dispose it
+before advancing. For any 7z archive, use `ExtractAllEntries()` or
+`ExtractAllEntriesAsync()` to open a sequential reader. Keep the archive open
+while consuming the reader. Disposing the 7z reader leaves the archive's source open.
 
 ## 7z Encrypted Decoding Errors
 

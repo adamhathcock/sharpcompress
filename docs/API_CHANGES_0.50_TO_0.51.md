@@ -31,12 +31,57 @@ Use the types in `SharpCompress.Detection` instead:
   `InspectArchive`, get the `ArchiveDetection` from the returned
   `ArchiveInformation.Detection` property.
 
+### Entry timestamps
+
+Entry timestamps now use `DateTimeKind.Local` across formats. GZip, RAR5 Unix
+and ZIP access/creation times previously returned UTC. ACE and DOS-based ARJ
+times previously had `Kind` set to `Unspecified`. Check for `null` on missing
+or invalid dates. ZIP NTFS and 7z creation/access times may now be available.
+
+For timestamps that represent an instant, use `ToUniversalTime()` when comparing
+values across time zones. DOS fields store only a wall clock. When writing,
+GZip and ZIP now interpret `Unspecified` as local time. If an unspecified value
+already contains UTC clock readings, use `DateTime.SpecifyKind(value, DateTimeKind.Utc)`
+before writing. See [timestamp precision and migration](TIMESTAMPS.md#writing-and-upgrading).
+
+### Directory imports
+
+`AddAllFromDirectory`, `WriteAll` and their async equivalents include matching
+empty directories. Remove any code that adds the same directory after importing
+it. A `WriteAll` filter must now handle directory paths too. See
+[selection and duplicate handling](API.md#empty-directories).
+
 ### TAR metadata
 
 `TarEntry.UserID` has been renamed to `UserId`. `Mode`, `UserId`, and `GroupId`
 now return `long?` rather than `long`. Handle `null` as unspecified, or use
 `entry.UserId ?? 0` (and the same pattern for the other properties) if your
 application depends on the old zero fallback. A stored zero is an explicit value.
+
+`TarArchive.SaveTo` and `SaveToAsync` now preserve existing symbolic and hard
+links. Check the [TAR save rules](TAR_SPEC.md#metadata-surface) if you remove
+or replace a hard link target or use USTAR with long link names.
+
+### TAR source streams
+
+`TarArchive.AddEntry` and `AddEntryAsync` use the full source length when
+`size` is omitted or zero. To add an empty file, provide an empty stream.
+Direct `TarWriter` calls start at the current position. Rewind first or pass
+the remaining byte count. A short source throws `ArchiveOperationException`
+after the header has been written. Discard that output and start again.
+See [writing part of a stream](USAGE.md#write-a-tar-entry-from-the-current-position).
+
+### Concatenated streams
+
+- Standalone GZip exposes a single entry with the combined output. Avoid
+  allocating based on `Entry.Size`: the final trailer describes only the
+  last member. Reading to the end can wait for the input to close. The
+  built-in DEFLATE decoder replaces `SystemDeflateCompressionProvider` for
+  this path. See [provider and checksum limits](FORMATS.md#gzip-members).
+- `XZStream` reads concatenated XZ streams. If your protocol stores separate
+  messages back to back, bound the input to one message. Compressed TAR
+  readers can follow [GZip, BZip2 and XZ boundaries](FORMATS.md#compressed-tar-streams)
+  within a single TAR archive.
 
 ### Truncated TAR entries and reader failures
 
@@ -131,7 +176,9 @@ available. The writer setting currently has no effect.
 - `ZipWriterOptions.UseZip64` and `ZipWriterEntryOptions.EnableZip64` now
   support non-seekable output using 64-bit data descriptors.
 - Saving a `TarArchive` now preserves existing permissions and numeric
-  owner/group IDs.
+  owner/group IDs. See [TAR metadata](#tar-metadata) for link handling.
+- Seekable [ZIP and ZIP64 archives with leading data](FORMATS.md#zip-format-notes)
+  can open without `LookForHeader`.
 - `ReaderOptions.LookForHeader` can search for embedded or self-extracting
   archives up to 4 MiB for RAR and 8 MiB for 7z. Searching beyond the start of a
   7z stream requires a seekable stream.
