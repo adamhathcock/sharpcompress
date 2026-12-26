@@ -2,7 +2,7 @@
 
 This project contains performance benchmarks for SharpCompress using [BenchmarkDotNet](https://benchmarkdotnet.org/).
 
-See the [roadmap](roadmap.md) for open work and the
+See the [roadmap](../../docs/roadmap.md) for open work and the
 [performance guidelines](allocation-guidelines.md#decision-rules-for-each-change)
 for comparing memory, throughput and stream behavior.
 

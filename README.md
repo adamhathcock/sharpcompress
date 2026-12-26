@@ -44,7 +44,7 @@ Please do not email me directly to ask for help. If you think there is a real is
 
 ## Want to contribute?
 
-The [0.51 stabilization roadmap](tests/SharpCompress.Performance/roadmap.md)
+The [0.51 stabilization roadmap](docs/roadmap.md)
 lists open questions, existing tests and what to verify. If your idea spans
 formats or affects shared streams, please share the proposed behavior and
 how you'll test it before starting implementation.

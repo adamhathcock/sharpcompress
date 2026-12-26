@@ -1,7 +1,7 @@
 # Allocation and throughput guidelines
 
 Use the [decision rules](#decision-rules-for-each-change) for new changes.
-The [roadmap](roadmap.md) tracks open work. The numbered studies below
+The [roadmap](../../docs/roadmap.md) tracks open work. The numbered studies below
 describe the original baselines, experiment designs and acceptance criteria.
 For measured outcomes see
 [steps 0–2](allocation-results.md), [steps 3–4](allocation-results-3-4.md),

@@ -125,4 +125,4 @@ memory and the reader's limits when choosing writer settings.
 
 See the [benchmark commands and reports](../tests/SharpCompress.Performance/README.md),
 [decision rules](../tests/SharpCompress.Performance/allocation-guidelines.md#decision-rules-for-each-change)
-and [open experiments](../tests/SharpCompress.Performance/roadmap.md#conditional-performance-experiments).
+and [open experiments](roadmap.md#conditional-performance-experiments).

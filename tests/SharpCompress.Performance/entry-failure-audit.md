@@ -5,7 +5,7 @@ reproduced a second exception during disposal in 11 sync/async cases.
 Phases 1 and 2 record the original behavior and design; Phases 3–5 describe
 the implementation and verification.
 
-The [roadmap](roadmap.md) tracks short reads that the original probe did
+The [roadmap](../../docs/roadmap.md#release-risks) tracks short reads that the original probe did
 not detect as faults.
 
 ## Phase 1: where cleanup can fail
