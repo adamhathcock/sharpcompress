@@ -7,6 +7,8 @@ namespace SharpCompress.Compressors.Xz.Filters;
 
 public abstract partial class BlockFilter : ReadOnlyStream
 {
+    private const ulong MaxBlockHeaderSize = 1024;
+
     private Stream? _ownedStream;
 
     internal void SetOwnedStream(Stream stream)
@@ -70,7 +72,9 @@ public abstract partial class BlockFilter : ReadOnlyStream
         var filter = createFilter();
 
         var sizeOfProperties = reader.ReadXZInteger();
-        if (sizeOfProperties > int.MaxValue)
+        // Filter Properties live inside the Block Header, which is at most 1024 bytes long.
+        // Check the size before BinaryReader.ReadBytes allocates an array of that length.
+        if (sizeOfProperties > MaxBlockHeaderSize)
         {
             throw new InvalidFormatException("Block filter information too large");
         }
