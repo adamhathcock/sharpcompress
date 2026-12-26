@@ -179,11 +179,55 @@ public sealed partial class LZipStream
         CancellationToken cancellationToken
     )
     {
-        var read = await _stream
-            .ReadAsync(buffer, offset, count, cancellationToken)
-            .ConfigureAwait(false);
-        UpdateAndValidateAtEof(buffer.AsSpan(offset, read), read);
+        int read;
+        do
+        {
+            read = await _stream
+                .ReadAsync(buffer, offset, count, cancellationToken)
+                .ConfigureAwait(false);
+            UpdateChecksum(buffer.AsSpan(offset, read));
+        } while (
+            read == 0
+            && count != 0
+            && await StartNextMemberAsync(cancellationToken).ConfigureAwait(false)
+        );
         return read;
+    }
+
+    private async ValueTask<bool> StartNextMemberAsync(CancellationToken cancellationToken)
+    {
+        if (!SeekToTrailer())
+        {
+            return false;
+        }
+
+        var stream = _countingReadableSubStream.NotNull();
+        var trailer = new byte[TrailerSize];
+        var hasTrailer = await stream
+            .ReadFullyAsync(trailer, cancellationToken)
+            .ConfigureAwait(false);
+        ValidateTrailer(trailer);
+        if (!hasTrailer || _expectedMemberSize.HasValue)
+        {
+            return false;
+        }
+
+        var header = new byte[HeaderSize];
+        if (
+            !await stream.ReadFullyAsync(header, cancellationToken).ConfigureAwait(false)
+            || !IsNextMember(header, out var dictionarySize)
+        )
+        {
+            return false;
+        }
+
+        _compressedDataStartPosition = stream.CanSeek ? stream.Position : 0;
+        SetNextMember(
+            await LzmaStream
+                .CreateAsync(GetProperties(dictionarySize), stream, -1, -1, leaveOpen: true)
+                .ConfigureAwait(false)
+        );
+        return true;
     }
 
 #if !LEGACY_DOTNET
@@ -192,8 +236,16 @@ public sealed partial class LZipStream
         CancellationToken cancellationToken
     )
     {
-        var read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        UpdateAndValidateAtEof(buffer.Span[..read], read);
+        int read;
+        do
+        {
+            read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            UpdateChecksum(buffer.Span[..read]);
+        } while (
+            read == 0
+            && !buffer.IsEmpty
+            && await StartNextMemberAsync(cancellationToken).ConfigureAwait(false)
+        );
         return read;
     }
 #endif
