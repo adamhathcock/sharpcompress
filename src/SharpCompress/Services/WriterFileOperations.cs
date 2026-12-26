@@ -65,6 +65,17 @@ internal sealed class WriterFileOperations : IWriterFileOperations
         {
             Write(writer, file.Substring(directory.Length), new FileInfo(file));
         }
+        foreach (
+            var emptyDirectory in EmptyDirectories
+                .Enumerate(writer.Type, directory, searchPattern, option)
+                .Where(fileSearchFunc)
+        )
+        {
+            writer.WriteDirectory(
+                emptyDirectory.Substring(directory.Length),
+                LibraryDefaults.Time.ToLocalTime(Directory.GetLastWriteTimeUtc(emptyDirectory))
+            );
+        }
     }
 
     public async ValueTask WriteAllAsync(
@@ -91,6 +102,20 @@ internal sealed class WriterFileOperations : IWriterFileOperations
                     writer,
                     file.Substring(directory.Length),
                     new FileInfo(file),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        foreach (
+            var emptyDirectory in EmptyDirectories
+                .Enumerate(writer.Type, directory, searchPattern, option)
+                .Where(fileSearchFunc)
+        )
+        {
+            await writer
+                .WriteDirectoryAsync(
+                    emptyDirectory.Substring(directory.Length),
+                    LibraryDefaults.Time.ToLocalTime(Directory.GetLastWriteTimeUtc(emptyDirectory)),
                     cancellationToken
                 )
                 .ConfigureAwait(false);

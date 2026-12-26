@@ -14,7 +14,8 @@ namespace SharpCompress.Archives;
 public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
     : AbstractArchive<TEntry, TVolume>,
         IWritableArchive<TOptions>,
-        IWritableAsyncArchive<TOptions>
+        IWritableAsyncArchive<TOptions>,
+        IArchiveKeyLookup
     where TEntry : IArchiveEntry
     where TVolume : IVolume
     where TOptions : IWriterOptions
@@ -247,6 +248,8 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         }
         return entry;
     }
+
+    bool IArchiveKeyLookup.ContainsKey(string key) => DoesKeyMatchExisting(NormalizeKey(key));
 
     private bool DoesKeyMatchExisting(string key)
     {

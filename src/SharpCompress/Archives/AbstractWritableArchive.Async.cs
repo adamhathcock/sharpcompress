@@ -125,6 +125,11 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         }
     }
 
+    ValueTask<bool> IArchiveKeyLookup.ContainsKeyAsync(
+        string key,
+        CancellationToken cancellationToken
+    ) => DoesKeyMatchExistingAsync(NormalizeKey(key), cancellationToken);
+
     private async ValueTask<bool> DoesKeyMatchExistingAsync(
         string key,
         CancellationToken cancellationToken

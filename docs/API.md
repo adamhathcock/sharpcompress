@@ -287,7 +287,7 @@ using (var archive = ZipArchive.CreateArchive())
     // Add file
     archive.AddEntry("file.txt", @"C:\source\file.txt");
 
-    // Add multiple files
+    // Add multiple files and any empty directories
     archive.AddAllFromDirectory(@"C:\source");
     archive.AddAllFromDirectory(@"C:\source", "*.txt");  // Pattern
 
@@ -387,6 +387,21 @@ using (var fileStream = File.OpenRead("source.txt"))
 
 await writer.WriteAllAsync("C:\\source", "*", SearchOption.AllDirectories, cancellationToken);
 ```
+
+### Empty directories
+
+`AddAllFromDirectory`, `WriteAll` and their async variants add an entry for each
+matching directory below the source that is empty on disk:
+
+- Directories with content get no entry of their own, even if the search matches
+  none of their files.
+- The search pattern, `SearchOption` and `fileSearchFunc` select empty directories
+  the same way they select files. `"*.txt"` therefore leaves out a directory named
+  `empty`, and `fileSearchFunc` can receive the path of an empty directory.
+- Directories that cannot be read are left out, because they are not known to be empty.
+- `AddAllFromDirectory` skips an empty directory whose key is already in the archive.
+  `WriteAll` does not track keys and writes it again.
+- GZip cannot hold directories, so empty directories are skipped for it.
 
 ---
 

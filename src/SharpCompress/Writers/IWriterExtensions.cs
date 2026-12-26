@@ -18,12 +18,23 @@ public static class IWriterExtensions
         public void Write(string entryPath, string source) =>
             writer.Write(entryPath, new FileInfo(source));
 
+        /// <summary>
+        /// Writes every matching file in <paramref name="directory"/>, plus an entry for each
+        /// matching directory that is empty on disk. GZip cannot hold directories, so empty
+        /// directories are skipped for it.
+        /// </summary>
         public void WriteAll(
             string directory,
             string searchPattern = "*",
             SearchOption option = SearchOption.TopDirectoryOnly
         ) => writer.WriteAll(directory, searchPattern, null, option);
 
+        /// <summary>
+        /// Writes every matching file in <paramref name="directory"/>, plus an entry for each
+        /// matching directory that is empty on disk. GZip cannot hold directories, so empty
+        /// directories are skipped for it. <paramref name="fileSearchFunc"/> selects by path and is
+        /// called for matching files and for matching empty directories.
+        /// </summary>
         public void WriteAll(
             string directory,
             string searchPattern = "*",
@@ -65,6 +76,11 @@ public static class IWriterExtensions
             CancellationToken cancellationToken = default
         ) => writer.WriteAsync(entryPath, new FileInfo(source), cancellationToken);
 
+        /// <summary>
+        /// Writes every matching file in <paramref name="directory"/>, plus an entry for each
+        /// matching directory that is empty on disk. GZip cannot hold directories, so empty
+        /// directories are skipped for it.
+        /// </summary>
         public ValueTask WriteAllAsync(
             string directory,
             string searchPattern = "*",
@@ -72,6 +88,12 @@ public static class IWriterExtensions
             CancellationToken cancellationToken = default
         ) => writer.WriteAllAsync(directory, searchPattern, null, option, cancellationToken);
 
+        /// <summary>
+        /// Writes every matching file in <paramref name="directory"/>, plus an entry for each
+        /// matching directory that is empty on disk. GZip cannot hold directories, so empty
+        /// directories are skipped for it. <paramref name="fileSearchFunc"/> selects by path and is
+        /// called for matching files and for matching empty directories.
+        /// </summary>
         public async ValueTask WriteAllAsync(
             string directory,
             string searchPattern = "*",
