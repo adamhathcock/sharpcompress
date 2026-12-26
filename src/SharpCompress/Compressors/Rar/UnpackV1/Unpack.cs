@@ -139,7 +139,7 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
         DictionarySizeLimits.Validate(PackDef.MAXWINSIZE, DictionarySizeLimits.Rar4, "RAR4");
         if (this.window is null)
         {
-            this.window = ArrayPool<byte>.Shared.Rent(PackDef.MAXWINSIZE);
+            this.window = RarBuffer.RentCleared(PackDef.MAXWINSIZE);
         }
 
         inAddr = 0;

@@ -17,7 +17,7 @@ internal sealed class RarVM : BitInput
     //}
     internal byte[] Mem => _memory.NotNull();
 
-    private byte[]? _memory = ArrayPool<byte>.Shared.Rent(VM_MEMSIZE + 4);
+    private byte[]? _memory = RarBuffer.RentCleared(VM_MEMSIZE + 4);
 
     public const int VM_MEMSIZE = 0x40000;
 

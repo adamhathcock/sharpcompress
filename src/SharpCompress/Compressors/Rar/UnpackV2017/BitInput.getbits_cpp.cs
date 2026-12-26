@@ -17,11 +17,7 @@ internal partial class BitInput
             // read only 1 byte from the last position of buffer and avoid a crash
             // from access to next 3 bytes, which contents we do not need.
             size_t BufSize = MAX_SIZE + 3;
-            InBuf = ArrayPool<byte>.Shared.Rent(checked((int)BufSize));
-
-            // Ensure that we get predictable results when accessing bytes in area
-            // not filled with read data.
-            //memset(InBuf,0,BufSize);
+            InBuf = RarBuffer.RentCleared(checked((int)BufSize));
         }
         else
         {
