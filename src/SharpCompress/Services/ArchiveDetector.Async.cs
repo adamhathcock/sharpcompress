@@ -257,7 +257,7 @@ internal sealed partial class ArchiveDetector
         CancellationToken cancellationToken
     )
     {
-        using var nonDisposingStream = SharpCompressStream.CreateNonDisposing(stream);
+        using var nonDisposingStream = TarFactory.CreateProbeInput(stream, compressionType);
         var testStream =
             compressionType == CompressionType.GZip
                 ? await readerOptions

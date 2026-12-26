@@ -40,7 +40,7 @@ public partial class TarReader
         ReaderOptions options
     )
     {
-        var nonDisposingStream = SharpCompressStream.CreateNonDisposing(stream);
+        var nonDisposingStream = TarFactory.CreateProbeInput(stream, compressionType);
         if (compressionType == CompressionType.None)
         {
             return nonDisposingStream;
@@ -68,7 +68,7 @@ public partial class TarReader
         CancellationToken cancellationToken = default
     )
     {
-        var nonDisposingStream = SharpCompressStream.CreateNonDisposing(stream);
+        var nonDisposingStream = TarFactory.CreateProbeInput(stream, compressionType);
         if (compressionType == CompressionType.None)
         {
             return nonDisposingStream;
