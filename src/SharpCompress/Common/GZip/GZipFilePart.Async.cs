@@ -160,6 +160,7 @@ internal sealed partial class GZipFilePart
         _decompressor = await _compressionProviders
             .CreateDecompressStreamAsync(CompressionType.Deflate, _stream, cancellationToken)
             .ConfigureAwait(false);
+        ContinueAfterHeader(_decompressor);
         return _decompressor;
     }
 }

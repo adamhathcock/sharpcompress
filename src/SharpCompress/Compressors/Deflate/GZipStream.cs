@@ -38,6 +38,15 @@ using SharpCompress.Services;
 
 namespace SharpCompress.Compressors.Deflate;
 
+/// <summary>
+/// Compresses or decompresses data in the GZip format.
+/// </summary>
+/// <remarks>
+/// On decompression, all members of a concatenated GZip stream are read as one stream, and the CRC
+/// and size of each member are checked. Data after the last member is ignored unless it starts
+/// with the GZip magic bytes. <see cref="FileName"/>, <see cref="Comment"/> and
+/// <see cref="LastModified"/> are those of the first member.
+/// </remarks>
 public partial class GZipStream : Stream
 #if LEGACY_DOTNET
         , IAsyncDisposable
@@ -347,6 +356,10 @@ public partial class GZipStream : Stream
         }
     }
 
+    /// <summary>
+    /// The CRC of the uncompressed data, available after the stream is disposed. When decompressing
+    /// a stream with several members, it is the CRC of the last member that was read.
+    /// </summary>
     public int Crc32 { get; private set; }
 
     private byte[] BuildHeader()

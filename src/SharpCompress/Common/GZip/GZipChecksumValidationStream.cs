@@ -19,15 +19,13 @@ internal sealed partial class GZipChecksumValidationStream : Stream
     private uint _seed = Crc32Stream.DEFAULT_SEED;
     private uint _size;
     private bool _validated;
-    private readonly Func<Stream?>? _bufferedInput;
 
     internal GZipChecksumValidationStream(
         Stream source,
         Stream rawStream,
         string? entryName,
         uint? expectedCrc,
-        uint? expectedSize,
-        Func<Stream?>? bufferedInput = null
+        uint? expectedSize
     )
     {
         _source = source;
@@ -35,7 +33,6 @@ internal sealed partial class GZipChecksumValidationStream : Stream
         _entryName = string.IsNullOrEmpty(entryName) ? "Entry" : entryName!;
         _expectedCrc = expectedCrc;
         _expectedSize = expectedSize;
-        _bufferedInput = bufferedInput;
         _crc32Table = Crc32Stream.InitializeTable(Crc32Stream.DEFAULT_POLYNOMIAL);
     }
 
@@ -156,17 +153,12 @@ internal sealed partial class GZipChecksumValidationStream : Stream
             return;
         }
 
-        // The inflater may have read ahead beyond the final compressed bit.
-        using var buffered = _bufferedInput?.Invoke();
 #if SYNC_ONLY
         Span<byte> trailer = stackalloc byte[8];
 #else
         var trailer = new byte[8];
 #endif
-        if (
-            !await ReadTrailerBytesAsync(buffered, trailer, 8, cancellationToken)
-                .ConfigureAwait(false)
-        )
+        if (!await _rawStream.ReadFullyAsync(trailer, cancellationToken).ConfigureAwait(false))
         {
             throw new IncompleteArchiveException("Unexpected end of GZIP trailer.");
         }
@@ -175,34 +167,24 @@ internal sealed partial class GZipChecksumValidationStream : Stream
             BinaryPrimitives.ReadUInt32LittleEndian(((ReadOnlySpan<byte>)trailer)[4..])
         );
 
-        // GZipReader yields one entry. Don't report a successful partial extraction.
-        var hasSignature = await ReadTrailerBytesAsync(buffered, trailer, 2, cancellationToken)
-            .ConfigureAwait(false);
-        if (hasSignature && trailer[0] == 0x1f && trailer[1] == 0x8b)
+        // Only the built-in decoder continues with the next member. Don't report a successful
+        // partial extraction.
+#if SYNC_ONLY
+        Span<byte> signature = stackalloc byte[2];
+#else
+        var signature = new byte[2];
+#endif
+        if (
+            await _rawStream.ReadFullyAsync(signature, cancellationToken).ConfigureAwait(false)
+            && signature[0] == 0x1f
+            && signature[1] == 0x8b
+        )
         {
-            throw new InvalidFormatException("Concatenated GZIP members are not supported.");
+            throw new InvalidFormatException(
+                "Concatenated GZIP members are not supported with a custom DEFLATE provider."
+            );
         }
         _validated = true;
-    }
-
-    private bool ReadTrailerBytes(Stream? buffered, Span<byte> buffer, int length)
-    {
-        var count = buffered?.Read(buffer[..length]) ?? 0;
-        return count == length || _rawStream.ReadFully(buffer[count..length]);
-    }
-
-    private async ValueTask<bool> ReadTrailerBytesAsync(
-        Stream? buffered,
-        byte[] buffer,
-        int length,
-        CancellationToken cancellationToken
-    )
-    {
-        var count = buffered?.Read(buffer, 0, length) ?? 0;
-        return count == length
-            || await _rawStream
-                .ReadFullyAsync(buffer, count, length - count, cancellationToken)
-                .ConfigureAwait(false);
     }
 
     private void ValidateValues(uint expectedCrc, uint expectedSize)

@@ -27,13 +27,14 @@ public class GZipCrcExtractionTests : TestBase
     [InlineData(200_000, false, false, "CRC mismatch")]
     [InlineData(1, true, true, "CRC mismatch")]
     [InlineData(200_000, true, false, "Size mismatch")]
-    [InlineData(1, false, false, "Concatenated")]
-    [InlineData(1, true, true, "Concatenated")]
+    [InlineData(1, false, false, null, 2)]
+    [InlineData(1, true, true, null, 2)]
     public async Task ReaderFactory_NonSeekable_FlatGZip_Validates_Trailer(
         int size,
         bool leaveOpen,
         bool systemProvider,
-        string? expectedError
+        string? expectedError,
+        int members = 1
     )
     {
         // Random data keeps the large entries beyond the format detection buffer.
@@ -53,10 +54,9 @@ public class GZipCrcExtractionTests : TestBase
             case "Size mismatch":
                 bytes[bytes.Length - 4] ^= 1;
                 break;
-            case "Concatenated":
-                bytes = bytes.Concat(bytes).ToArray();
-                break;
         }
+        bytes = Enumerable.Repeat(bytes, members).SelectMany(x => x).ToArray();
+        source = Enumerable.Repeat(source, members).SelectMany(x => x).ToArray();
         var options = new ReaderOptions { LeaveStreamOpen = leaveOpen };
         if (systemProvider)
         {

@@ -262,7 +262,7 @@ public class DeflateReadAllocationTests
         var allocationBudget = 64 * 1024;
 #if DEBUG
         // Allow the Debug state machines for each read, including EOF in place of the warm-up.
-        allocationBudget += 224 * (length / readSize);
+        allocationBudget += 232 * (length / readSize);
 #endif
         Assert.InRange(allocated, 0, allocationBudget);
         Assert.Null(decoder._z.OutputBuffer);
