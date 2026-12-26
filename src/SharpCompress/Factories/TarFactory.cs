@@ -67,6 +67,29 @@ public class TarFactory
 
     #endregion
 
+    // A Tar header can span several GZip members. Limit compressed input, since even
+    // one byte of output can require skipping a large optional header in every member.
+    internal static Stream CreateProbeInput(Stream stream, CompressionType type)
+    {
+        if (type == CompressionType.GZip)
+        {
+            // TarFactory can start a larger recording inside ReaderFactory's recording.
+            // Both must be able to replay the input if the Tar probe fails.
+            var limit = int.MaxValue;
+            var source = stream;
+            while (source is SharpCompressStream wrapper)
+            {
+                limit = Math.Min(limit, wrapper.RecordingBufferCapacity ?? int.MaxValue);
+                source = wrapper.BaseStream();
+            }
+            if (limit != int.MaxValue)
+            {
+                return new ReadOnlySubStream(stream, limit);
+            }
+        }
+        return SharpCompressStream.CreateNonDisposing(stream);
+    }
+
     internal static Stream PrepareProbeStream(Stream stream)
     {
         if (stream is GZipStream gzip)
@@ -83,7 +106,7 @@ public class TarFactory
     )
     {
         var providers = readerOptions?.Providers ?? CompressionProviderRegistry.Default;
-        var nonDisposingStream = SharpCompressStream.CreateNonDisposing(stream);
+        var nonDisposingStream = CreateProbeInput(stream, compressionType);
         if (compressionType == CompressionType.None)
         {
             return nonDisposingStream;
@@ -114,7 +137,7 @@ public class TarFactory
         CancellationToken cancellationToken = default
     )
     {
-        var nonDisposingStream = SharpCompressStream.CreateNonDisposing(stream);
+        var nonDisposingStream = CreateProbeInput(stream, compressionType);
         if (compressionType == CompressionType.None)
         {
             return nonDisposingStream;

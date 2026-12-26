@@ -147,13 +147,12 @@ public class GZipFactory
             using var testStream = SharpCompressStream.CreateNonDisposing(
                 options.Providers.CreateDecompressStream(
                     CompressionType.GZip,
-                    SharpCompressStream.CreateNonDisposing(sharpCompressStream),
+                    TarFactory.CreateProbeInput(sharpCompressStream, CompressionType.GZip),
                     CompressionContext.FromStream(sharpCompressStream).WithReaderOptions(options)
                 )
             );
             var isTarArchive = TarArchive.IsTarFile(testStream);
 
-            // The TAR probe can consume arbitrary compressed input before it rejects a stream.
             sharpCompressStream.Rewind();
             sharpCompressStream.StopRecording();
             if (isTarArchive)
@@ -189,7 +188,7 @@ public class GZipFactory
             await options
                 .Providers.CreateDecompressStreamAsync(
                     CompressionType.GZip,
-                    SharpCompressStream.CreateNonDisposing(sharpCompressStream),
+                    TarFactory.CreateProbeInput(sharpCompressStream, CompressionType.GZip),
                     CompressionContext.FromStream(sharpCompressStream).WithReaderOptions(options),
                     cancellationToken
                 )

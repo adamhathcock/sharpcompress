@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -10,6 +11,7 @@ using SharpCompress.Archives;
 using SharpCompress.Archives.GZip;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Crypto;
 using SharpCompress.Providers;
 using SharpCompress.Providers.System;
 using SharpCompress.Readers;
@@ -169,6 +171,112 @@ public class GZipConcatenatedTests : TestBase
             actual.Add(Describe(reader.Entry, output));
         }
         Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReaderFactory_Rewinds_After_Small_Members_With_Large_Headers(bool useAsync)
+    {
+        // Looking for 512 bytes of Tar data would consume more than the rewind buffer.
+        var small = WithOptionalHeader([1], 40_000);
+        var tail = CreateParts()[1];
+        var file = Join([small, small, small, small, Compress(tail)]);
+        using var input = Open(file, false);
+        using var output = new MemoryStream();
+        if (useAsync)
+        {
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                new AsyncOnlyStream(input),
+                cancellationToken: CancellationToken.None
+            );
+            Assert.True(await reader.MoveToNextEntryAsync(CancellationToken.None));
+            await reader.WriteEntryToAsync(output, CancellationToken.None);
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(input);
+            Assert.True(reader.MoveToNextEntry());
+            reader.WriteEntryTo(output);
+        }
+        Assert.Equal(
+            Join([
+                [1, 1, 1, 1],
+                tail,
+            ]),
+            output.ToArray()
+        );
+    }
+
+    [Theory]
+    [InlineData(81920, ArchiveType.GZip)]
+    [InlineData(262144, ArchiveType.Tar)]
+    public void Split_Tar_Detection_Uses_Configured_Rewind_Capacity(
+        int capacity,
+        ArchiveType expected
+    )
+    {
+        var tar = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar"));
+        var file = Join([
+            WithOptionalHeader(tar.AsSpan(0, 100).ToArray(), 50_000),
+            WithOptionalHeader(tar.AsSpan(100).ToArray(), 50_000),
+        ]);
+        using var reader = ReaderFactory.OpenReader(
+            Open(file, false),
+            new ReaderOptions { RewindableBufferSize = capacity }
+        );
+        Assert.Equal(expected, reader.Type);
+        Assert.True(reader.MoveToNextEntry());
+        if (expected == ArchiveType.GZip)
+        {
+            using var output = new MemoryStream();
+            reader.WriteEntryTo(output);
+            Assert.Equal(tar, output.ToArray());
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Later_Optional_Headers_Are_Fully_Consumed(bool useAsync)
+    {
+        var first = Compress([1]);
+        var next = WithOptionalHeader([2], 300);
+        var file = Join([first, next]);
+        await using (var gzip = new GZipStream(Open(file, false, 1), CompressionMode.Decompress))
+        {
+            Assert.Equal([1, 2], useAsync ? await ReadAllAsync(gzip) : ReadAll(gzip));
+            Assert.Equal(file.Length - 8L, gzip.Position);
+            Assert.Null(gzip.FileName);
+            Assert.Null(gzip.Comment);
+        }
+
+        // Cut the fixed header, extra length, extra data, name, comment and header CRC.
+        foreach (var length in new[] { 3, 9, 11, 200, 315, 325, 331 })
+        {
+            var truncated = Join([first, next.AsSpan(0, length).ToArray()]);
+            await Assert.ThrowsAsync<ZlibException>(async () =>
+            {
+                await using var gzip = new GZipStream(
+                    Open(truncated, false),
+                    CompressionMode.Decompress
+                );
+                _ = useAsync ? await ReadAllAsync(gzip) : ReadAll(gzip);
+            });
+        }
+    }
+
+    private static byte[] WithOptionalHeader(byte[] data, ushort extraLength)
+    {
+        var member = Compress(data);
+        var header = new byte[12 + extraLength + 18];
+        member.AsSpan(0, 10).CopyTo(header);
+        header[3] = 0x1e; // FHCRC, FEXTRA, FNAME, FCOMMENT
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(10), extraLength);
+        "70000.bin\0comment\0"u8.CopyTo(header.AsSpan(12 + extraLength));
+        var crc = new byte[2];
+        BinaryPrimitives.WriteUInt16LittleEndian(crc, (ushort)Crc32Stream.Compute(header));
+        return [.. header, .. crc, .. member.AsSpan(10)];
     }
 
     [Fact]

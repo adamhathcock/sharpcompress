@@ -84,6 +84,7 @@ Implications:
 - Tar detection is content-based, not extension-based.
 - Wrapper detection is not sufficient by itself. The decompressed payload must also parse as tar.
 - Non-seekable wrapper detection is supported through the recording and rewind mechanism on the reader path.
+- GZip detection can read across member boundaries. On forward-only input, the compressed bytes needed to identify Tar must fit in the rewind buffer. If the probe runs out of space, `ReaderFactory` treats the input as standalone GZip. Increase `ReaderOptions.RewindableBufferSize` for Tar files with unusually large GZip headers.
 - `ArchiveFactory`/`TarArchive` do not open compressed tar wrappers and do not fall through to the outer compression wrapper archive; use `ReaderFactory`/`TarReader` for `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.tar.lz`, and `.tar.Z`.
 - The largest rewind requirement currently comes from BZip2, which declares a larger minimum probe buffer in `TarWrapper`.
 
@@ -116,7 +117,7 @@ Reader behavior:
 
 - `None`
 - `BZip2` (all concatenated streams of the file, for example from `pbzip2`)
-- `GZip`
+- `GZip` (all members of the file, for example from `bgzip`)
 - `ZStandard`
 - `LZip`
 - `Xz`
