@@ -672,6 +672,8 @@ using var reader = ReaderFactory.OpenReader(input, readerOptions);
 using var writer = WriterFactory.OpenWriter(output, ArchiveType.GZip, writerOptions);
 ```
 
+When reading standalone `.gz` files, SharpCompress substitutes its built-in DEFLATE decoder for `SystemDeflateCompressionProvider` to support [concatenated GZip members](FORMATS.md#gzip-members) on both seekable and forward-only streams.
+
 Registry API summary:
 
 ```text

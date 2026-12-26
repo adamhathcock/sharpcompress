@@ -37,7 +37,7 @@ public partial class DeflateStream : Stream, IStreamStack
         , IAsyncDisposable
 #endif
 {
-    internal readonly ZlibBaseStream _baseStream;
+    private readonly ZlibBaseStream _baseStream;
     private bool _disposed;
 
     public DeflateStream(
@@ -65,6 +65,10 @@ public partial class DeflateStream : Stream, IStreamStack
             forceEncoding
         );
     }
+
+    internal void ContinueAfterGzipHeader() => _baseStream.ContinueAfterGzipHeader();
+
+    internal void ValidateGzipEntry(string entryName) => _baseStream.ValidateGzipEntry(entryName);
 
     #region Zlib properties
 

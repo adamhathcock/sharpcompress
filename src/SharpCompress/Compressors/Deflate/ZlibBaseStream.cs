@@ -747,7 +747,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
     private bool isDisposed;
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
-    private async ValueTask<string> ReadZeroTerminatedStringAsync(
+    private async ValueTask<(string Value, int BytesRead)> ReadZeroTerminatedStringAsync(
         CancellationToken cancellationToken
     )
     {
@@ -770,7 +770,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
             }
         } while (!done);
         var buffer = list.ToArray();
-        return _encoding.GetString(buffer, 0, buffer.Length);
+        return (_encoding.GetString(buffer, 0, buffer.Length), buffer.Length + 1);
     }
 
     private int _ReadAndValidateGzipHeader()
@@ -823,11 +823,13 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         }
         if ((header[3] & 0x08) == 0x08)
         {
-            _GzipFileName = ReadZeroTerminatedString();
+            (_GzipFileName, var bytesRead) = ReadZeroTerminatedString();
+            totalBytesRead += bytesRead;
         }
         if ((header[3] & 0x10) == 0x010)
         {
-            _GzipComment = ReadZeroTerminatedString();
+            (_GzipComment, var bytesRead) = ReadZeroTerminatedString();
+            totalBytesRead += bytesRead;
         }
         if ((header[3] & 0x02) == 0x02)
         {
@@ -899,13 +901,15 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         }
         if ((header[3] & 0x08) == 0x08)
         {
-            _GzipFileName = await ReadZeroTerminatedStringAsync(cancellationToken)
+            (_GzipFileName, var bytesRead) = await ReadZeroTerminatedStringAsync(cancellationToken)
                 .ConfigureAwait(false);
+            totalBytesRead += bytesRead;
         }
         if ((header[3] & 0x10) == 0x010)
         {
-            _GzipComment = await ReadZeroTerminatedStringAsync(cancellationToken)
+            (_GzipComment, var bytesRead) = await ReadZeroTerminatedStringAsync(cancellationToken)
                 .ConfigureAwait(false);
+            totalBytesRead += bytesRead;
         }
         if ((header[3] & 0x02) == 0x02)
         {

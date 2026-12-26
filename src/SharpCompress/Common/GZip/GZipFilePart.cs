@@ -33,11 +33,10 @@ internal sealed partial class GZipFilePart : FilePart
         }
         _canSeekToTrailer = stream.CanSeek;
         // System.IO.Compression doesn't expose bytes read past the end of DEFLATE.
-        // Forward-only validation needs those bytes to recover the GZip trailer.
+        // Even on seekable streams the final trailer can't identify intermediate members.
         _compressionProviders =
-            !_canSeekToTrailer
-            && compressionProviders.GetProvider(CompressionType.Deflate)
-                is SystemDeflateCompressionProvider
+            compressionProviders.GetProvider(CompressionType.Deflate)
+            is SystemDeflateCompressionProvider
                 ? CompressionProviderRegistry.Default
                 : compressionProviders;
     }
@@ -64,15 +63,13 @@ internal sealed partial class GZipFilePart : FilePart
     // A decoder from another provider doesn't tell where its data ends, so only the first member
     // can be read with it.
     private static void ContinueAfterHeader(Stream decompressor) =>
-        (decompressor as DeflateStream)?._baseStream.ContinueAfterGzipHeader();
+        (decompressor as DeflateStream)?.ContinueAfterGzipHeader();
 
     internal Stream WrapWithChecksumValidation(Stream source, string? entryName)
     {
         if (_decompressor is DeflateStream deflateStream)
         {
-            deflateStream._baseStream.ValidateGzipEntry(
-                string.IsNullOrEmpty(entryName) ? "Entry" : entryName!
-            );
+            deflateStream.ValidateGzipEntry(string.IsNullOrEmpty(entryName) ? "Entry" : entryName!);
             return source;
         }
         return new GZipChecksumValidationStream(source, _stream, entryName, Crc, UncompressedSize);

@@ -73,10 +73,12 @@
 
 ## GZip Members
 
-A GZip file can consist of several members, one after another, for example when files are joined with `cat` or written by `bgzip`. `GZipStream` and the reader and archive APIs read all members as one stream, and a flat `.gz` file still has a single entry. The CRC and size of each member are checked separately. Data after the last member, such as padding, is ignored unless it starts with the GZip magic bytes `1F 8B`.
+A GZip file can consist of several members, one after another, for example when files are joined with `cat` or written by `bgzip`. `GZipStream` and the reader and archive APIs read all members as one stream, and a flat `.gz` file still has a single entry. Data after the last member, such as padding, is ignored unless it starts with the GZip magic bytes `1F 8B`.
 
 - For a seekable flat `.gz` file, `Entry.Size` and `Entry.Crc` come from the last 8 bytes of the file, so they describe only the last member. They are 0 if the source can't seek.
-- If a custom provider is registered for `CompressionType.Deflate`, only the first member of a flat `.gz` file is read, and checked extraction of a file with several members fails. For `SystemDeflateCompressionProvider`, this applies only to seekable sources.
+- `GZipStream` checks each member's CRC and size. Read to the end and dispose the stream to check the final trailer. For flat `.gz` files, file extraction with `ExtractionOptions.CheckCrc` enabled (the default) checks each member. `WriteEntryTo(Stream)` and `WriteEntryToAsync(Stream, ...)` skip these checks.
+- For flat `.gz` files, SharpCompress uses its built-in DEFLATE decoder even when `SystemDeflateCompressionProvider` is configured. This lets it find each member's trailer on both seekable and forward-only streams.
+- Other custom DEFLATE decoders may return only the first member. Even checked extraction can silently return partial data if the first and last members have the same CRC and size. Use the built-in decoder for concatenated files.
 
 ## Compression Streams
 
