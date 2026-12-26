@@ -119,7 +119,11 @@ public class LZipMultimemberTests : TestBase
     {
         var tar = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar"));
         var half = tar.Length / 2;
-        byte[] data = [.. Compress(tar[..half]), .. Compress(tar[half..])];
+        byte[] data =
+        [
+            .. Compress(tar.Take(half).ToArray()),
+            .. Compress(tar.Skip(half).ToArray()),
+        ];
 
         using var plain = ReaderFactory.OpenReader(new MemoryStream(tar));
         using var reader = ReaderFactory.OpenReader(Open(data, seekable));
