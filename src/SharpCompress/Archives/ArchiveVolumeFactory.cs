@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using SharpCompress.Common;
+using SharpCompress.Factories;
 
 namespace SharpCompress.Archives;
 
@@ -29,6 +31,28 @@ internal abstract class ArchiveVolumeFactory
         }
 
         return item is null ? null : ResolveFilePart(item);
+    }
+
+    internal static string GetBaseName(string fileName, ArchiveType type)
+    {
+        var name = Path.GetFileNameWithoutExtension(fileName);
+
+        //split 001, 002 ... the archive extension, if there is one, comes before the number
+        if (
+            Regex.IsMatch(fileName, @"\.[0-9]+$")
+            && Factory
+                .Factories.Where(x => x.KnownArchiveType == type)
+                .SelectMany(x => x.GetSupportedExtensions())
+                .Any(x => name.EndsWith("." + x, StringComparison.OrdinalIgnoreCase))
+        )
+        {
+            name = Path.GetFileNameWithoutExtension(name);
+        }
+
+        //new style rar - .part1 | .part01 | .part001 ....
+        return type == ArchiveType.Rar
+            ? Regex.Replace(name, @"\.part[0-9]+$", string.Empty, RegexOptions.IgnoreCase)
+            : name;
     }
 
     internal static FileInfo? ResolveFilePart(FileInfo item)

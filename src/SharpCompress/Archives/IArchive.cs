@@ -13,6 +13,13 @@ public interface IArchive : IDisposable
     ArchiveType Type { get; }
 
     /// <summary>
+    /// The file name of the archive without its directory, extension and volume number, for example
+    /// <c>some_file</c> for <c>some_file.zip</c>, <c>some_file.part1.rar</c> and <c>some_file.7z.001</c>.
+    /// Null when the archive was not opened from a file, for example for an in-memory stream or a new archive.
+    /// </summary>
+    string? BaseName { get; }
+
+    /// <summary>
     /// The options used when opening this archive.
     /// </summary>
     ReaderOptions ReaderOptions { get; }

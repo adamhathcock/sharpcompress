@@ -14,6 +14,13 @@ public interface IAsyncArchive : IAsyncDisposable
     ArchiveType Type { get; }
 
     /// <summary>
+    /// The file name of the archive without its directory, extension and volume number, for example
+    /// <c>some_file</c> for <c>some_file.zip</c>, <c>some_file.part1.rar</c> and <c>some_file.7z.001</c>.
+    /// Null when the archive was not opened from a file, for example for an in-memory stream or a new archive.
+    /// </summary>
+    string? BaseName { get; }
+
+    /// <summary>
     /// Use this method to extract all entries in an archive in order.
     /// This is primarily for SOLID Rar Archives or 7Zip Archives as they need to be
     /// extracted sequentially for the best performance.

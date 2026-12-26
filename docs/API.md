@@ -81,6 +81,8 @@ using (var archive = ArchiveFactory.OpenArchive(parts))
 }
 ```
 
+`IArchive.BaseName` and `IAsyncArchive.BaseName` give the archive's file name without its extension and volume number: `archive` for `archive.zip`, `archive.part1.rar` and `archive.7z.001`. The value is `null` when the archive was not opened from a file, as with a `MemoryStream`.
+
 `DetectArchive` identifies the logical container, its outer compression wrapper, and whether the Archive and Reader APIs are available without enumerating entries. Compressed TAR wrappers such as `.tar.gz` and `.tar.xz` are identified as `ArchiveType.Tar` with an outer compression type and `ArchiveAccessMode.Reader`.
 
 `InspectArchive` enumerates metadata and returns `ArchiveInformation`. It reports `Partial` status for missing volumes or encrypted headers without a password; malformed archives and incorrect passwords throw. ZIP-specific metadata is exposed through `ArchiveInformation.Zip`.
