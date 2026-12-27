@@ -797,294 +797,32 @@ internal sealed class RarVM : BitInput
 
     public void prepare(ReadOnlySpan<byte> code, VMPreparedProgram prg)
     {
-        InitBitInput();
-        var codeSize = code.Length;
-        var cpLength = Math.Min(MAX_SIZE, codeSize);
-
-        // memcpy(inBuf,Code,Min(CodeSize,BitInput::MAX_SIZE));
-
-        code.Slice(0, cpLength).CopyTo(InBuf);
-        byte xorSum = 0;
-        for (var i = 1; i < codeSize; i++)
+        // Archive bytes may select a built-in filter, never supply VM instructions.
+        // Reject unknown filters before emitting potentially unfiltered file data.
+        var filter = IsStandardFilter(code);
+        if (filter == VMStandardFilters.VMSF_NONE)
         {
-            xorSum ^= code[i];
+            throw new NotSupportedException("Custom RAR VM filters are not supported.");
         }
 
-        AddBits(8);
-
-        prg.CommandCount = 0;
-        if (xorSum == code[0])
-        {
-            var filterType = IsStandardFilter(code);
-            if (filterType != VMStandardFilters.VMSF_NONE)
+        prg.Commands.Clear();
+        prg.Commands.Add(
+            new VMPreparedCommand
             {
-                var curCmd = new VMPreparedCommand();
-                curCmd.OpCode = VMCommands.VM_STANDARD;
-                curCmd.Op1.Data = (int)filterType;
-                curCmd.Op1.Type = VMOpType.VM_OPNONE;
-                curCmd.Op2.Type = VMOpType.VM_OPNONE;
-                codeSize = 0;
-                prg.Commands.Add(curCmd);
-                prg.CommandCount++;
-
-                // TODO
-                // curCmd->Op1.Data=FilterType;
-                // >>>>>> CurCmd->Op1.Addr=&CurCmd->Op1.Data; <<<<<<<<<< not set
-                // do i need to ?
-                // >>>>>> CurCmd->Op2.Addr=&CurCmd->Op2.Data; <<<<<<<<<< "
-                // CurCmd->Op1.Type=CurCmd->Op2.Type=VM_OPNONE;
-                // CodeSize=0;
+                OpCode = VMCommands.VM_STANDARD,
+                Op1 = { Type = VMOpType.VM_OPNONE, Data = (int)filter },
+                Op2 = { Type = VMOpType.VM_OPNONE },
             }
-            var dataFlag = GetBits();
-            AddBits(1);
-
-            // Read static data contained in DB operators. This data cannot be
-            // changed,
-            // it is a part of VM code, not a filter parameter.
-
-            if ((dataFlag & 0x8000) != 0)
+        );
+        prg.Commands.Add(
+            new VMPreparedCommand
             {
-                var dataSize = ReadData(this) & (0xffFFffFFL + 1L);
-                for (var i = 0; inAddr < codeSize && i < dataSize; i++)
-                {
-                    prg.StaticData.Add((byte)(GetBits() >> 8));
-                    AddBits(8);
-                }
+                OpCode = VMCommands.VM_RET,
+                Op1 = { Type = VMOpType.VM_OPNONE },
+                Op2 = { Type = VMOpType.VM_OPNONE },
             }
-
-            while (inAddr < codeSize)
-            {
-                var curCmd = new VMPreparedCommand();
-                var data = GetBits();
-                if ((data & 0x8000) == 0)
-                {
-                    curCmd.OpCode = (VMCommands)((data >> 12));
-                    AddBits(4);
-                }
-                else
-                {
-                    curCmd.OpCode = (VMCommands)((data >> 10) - 24);
-                    AddBits(6);
-                }
-                if ((VMCmdFlags.VM_CmdFlags[(int)curCmd.OpCode] & VMCmdFlags.VMCF_BYTEMODE) != 0)
-                {
-                    curCmd.IsByteMode = (GetBits() >> 15) == 1;
-                    AddBits(1);
-                }
-                else
-                {
-                    curCmd.IsByteMode = false;
-                }
-                curCmd.Op1.Type = VMOpType.VM_OPNONE;
-                curCmd.Op2.Type = VMOpType.VM_OPNONE;
-
-                var opNum = (VMCmdFlags.VM_CmdFlags[(int)curCmd.OpCode] & VMCmdFlags.VMCF_OPMASK);
-
-                // TODO >>> CurCmd->Op1.Addr=CurCmd->Op2.Addr=NULL; <<<???
-                if (opNum > 0)
-                {
-                    decodeArg(curCmd.Op1, curCmd.IsByteMode);
-                    if (opNum == 2)
-                    {
-                        decodeArg(curCmd.Op2, curCmd.IsByteMode);
-                    }
-                    else
-                    {
-                        if (
-                            curCmd.Op1.Type == VMOpType.VM_OPINT
-                            && (
-                                VMCmdFlags.VM_CmdFlags[(int)curCmd.OpCode]
-                                & (VMCmdFlags.VMCF_JUMP | VMCmdFlags.VMCF_PROC)
-                            ) != 0
-                        )
-                        {
-                            var distance = curCmd.Op1.Data;
-                            if (distance >= 256)
-                            {
-                                distance -= 256;
-                            }
-                            else
-                            {
-                                if (distance >= 136)
-                                {
-                                    distance -= 264;
-                                }
-                                else
-                                {
-                                    if (distance >= 16)
-                                    {
-                                        distance -= 8;
-                                    }
-                                    else
-                                    {
-                                        if (distance >= 8)
-                                        {
-                                            distance -= 16;
-                                        }
-                                    }
-                                }
-                                distance += prg.CommandCount;
-                            }
-                            curCmd.Op1.Data = distance;
-                        }
-                    }
-                }
-                prg.CommandCount++;
-                prg.Commands.Add(curCmd);
-            }
-        }
-        var curCmd2 = new VMPreparedCommand();
-        curCmd2.OpCode = VMCommands.VM_RET;
-
-        // TODO CurCmd->Op1.Addr=&CurCmd->Op1.Data;
-        // CurCmd->Op2.Addr=&CurCmd->Op2.Data;
-        curCmd2.Op1.Type = VMOpType.VM_OPNONE;
-        curCmd2.Op2.Type = VMOpType.VM_OPNONE;
-
-        // for (int i=0;i<prg.CmdCount;i++)
-        // {
-        // VM_PreparedCommand *Cmd=&Prg->Cmd[I];
-        // if (Cmd->Op1.Addr==NULL)
-        // Cmd->Op1.Addr=&Cmd->Op1.Data;
-        // if (Cmd->Op2.Addr==NULL)
-        // Cmd->Op2.Addr=&Cmd->Op2.Data;
-        // }
-
-        prg.Commands.Add(curCmd2);
-        prg.CommandCount++;
-
-        // #ifdef VM_OPTIMIZE
-        if (codeSize != 0)
-        {
-            optimize(prg);
-        }
-    }
-
-    private void decodeArg(VMPreparedOperand op, bool byteMode)
-    {
-        var data = GetBits();
-        if ((data & 0x8000) != 0)
-        {
-            op.Type = VMOpType.VM_OPREG;
-            op.Data = (data >> 12) & 7;
-            op.Offset = op.Data;
-            AddBits(4);
-        }
-        else
-        {
-            if ((data & 0xc000) == 0)
-            {
-                op.Type = VMOpType.VM_OPINT;
-                if (byteMode)
-                {
-                    op.Data = (data >> 6) & 0xff;
-                    AddBits(10);
-                }
-                else
-                {
-                    AddBits(2);
-                    op.Data = ReadData(this);
-                }
-            }
-            else
-            {
-                op.Type = VMOpType.VM_OPREGMEM;
-                if ((data & 0x2000) == 0)
-                {
-                    op.Data = (data >> 10) & 7;
-                    op.Offset = op.Data;
-                    op.Base = 0;
-                    AddBits(6);
-                }
-                else
-                {
-                    if ((data & 0x1000) == 0)
-                    {
-                        op.Data = (data >> 9) & 7;
-                        op.Offset = op.Data;
-                        AddBits(7);
-                    }
-                    else
-                    {
-                        op.Data = 0;
-                        AddBits(4);
-                    }
-                    op.Base = ReadData(this);
-                }
-            }
-        }
-    }
-
-    private void optimize(VMPreparedProgram prg)
-    {
-        //UPGRADE_NOTE: There is an untranslated Statement.  Please refer to original code. "ms-help://MS.VSCC.v80/dv_commoner/local/redirect.htm?index='!DefaultContextWindowIndex'&keyword='jlca1153'"
-
-        var commands = prg.Commands;
-
-        //UPGRADE_ISSUE: The following fragment of code could not be parsed and was not converted. "ms-help://MS.VSCC.v80/dv_commoner/local/redirect.htm?index='!DefaultContextWindowIndex'&keyword='jlca1156'"
-        foreach (var cmd in commands)
-        {
-            switch (cmd.OpCode)
-            {
-                case VMCommands.VM_MOV:
-                    cmd.OpCode = cmd.IsByteMode ? VMCommands.VM_MOVB : VMCommands.VM_MOVD;
-                    continue;
-
-                case VMCommands.VM_CMP:
-                    cmd.OpCode = cmd.IsByteMode ? VMCommands.VM_CMPB : VMCommands.VM_CMPD;
-                    continue;
-            }
-            if ((VMCmdFlags.VM_CmdFlags[(int)cmd.OpCode] & VMCmdFlags.VMCF_CHFLAGS) == 0)
-            {
-                continue;
-            }
-            var flagsRequired = false;
-
-            for (var i = commands.IndexOf(cmd) + 1; i < commands.Count; i++)
-            {
-                int flags = VMCmdFlags.VM_CmdFlags[(int)commands[i].OpCode];
-                if (
-                    (
-                        flags
-                        & (VMCmdFlags.VMCF_JUMP | VMCmdFlags.VMCF_PROC | VMCmdFlags.VMCF_USEFLAGS)
-                    ) != 0
-                )
-                {
-                    flagsRequired = true;
-                    break;
-                }
-                if ((flags & VMCmdFlags.VMCF_CHFLAGS) != 0)
-                {
-                    break;
-                }
-            }
-            if (flagsRequired)
-            {
-                continue;
-            }
-            switch (cmd.OpCode)
-            {
-                case VMCommands.VM_ADD:
-                    cmd.OpCode = cmd.IsByteMode ? VMCommands.VM_ADDB : VMCommands.VM_ADDD;
-                    continue;
-
-                case VMCommands.VM_SUB:
-                    cmd.OpCode = cmd.IsByteMode ? VMCommands.VM_SUBB : VMCommands.VM_SUBD;
-                    continue;
-
-                case VMCommands.VM_INC:
-                    cmd.OpCode = cmd.IsByteMode ? VMCommands.VM_INCB : VMCommands.VM_INCD;
-                    continue;
-
-                case VMCommands.VM_DEC:
-                    cmd.OpCode = cmd.IsByteMode ? VMCommands.VM_DECB : VMCommands.VM_DECD;
-                    continue;
-
-                case VMCommands.VM_NEG:
-                    cmd.OpCode = cmd.IsByteMode ? VMCommands.VM_NEGB : VMCommands.VM_NEGD;
-                    continue;
-            }
-        }
+        );
+        prg.CommandCount = prg.Commands.Count;
     }
 
     internal static int ReadData(BitInput rarVM)
@@ -1127,6 +865,16 @@ internal sealed class RarVM : BitInput
 
     private VMStandardFilters IsStandardFilter(ReadOnlySpan<byte> code)
     {
+        byte xorSum = 0;
+        foreach (var value in code)
+        {
+            xorSum ^= value;
+        }
+        if (xorSum != 0)
+        {
+            return VMStandardFilters.VMSF_NONE;
+        }
+
         var CodeCRC = RarCRC.CheckCrc(0xffffffff, code, 0, code.Length) ^ 0xffffffff;
         for (var i = 0; i < StandardFilterSignatures.Length; i++)
         {
