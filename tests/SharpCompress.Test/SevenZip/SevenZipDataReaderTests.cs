@@ -12,6 +12,44 @@ namespace SharpCompress.Test.SevenZip;
 public class SevenZipDataReaderTests
 {
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(6)]
+    [InlineData(7)]
+    public void ReadString_Uses_Utf16_Alignment_From_Odd_Start(int blockSize)
+    {
+        // A and Ā have adjacent zero bytes. The first terminator starts at
+        // byte five and crosses a six-byte block boundary.
+        byte[] bytes = [42, 65, 0, 0, 1, 0, 0, 0, 0, 37];
+        using var storage = new PooledMemoryStream(0, Math.Max(1, blockSize));
+        storage.Write(bytes, 0, bytes.Length);
+        var reader =
+            blockSize == 0 ? new DataReader(bytes, 0, bytes.Length) : new DataReader(storage);
+        reader.SkipData(1);
+        Assert.Equal("AĀ", reader.ReadString());
+        Assert.Equal(7, reader.Offset);
+        Assert.Empty(reader.ReadString());
+        Assert.Equal(37, reader.ReadByte());
+        Assert.Equal(bytes.Length, storage.Position);
+    }
+
+    [Fact]
+    public void ReadString_Ignores_Zero_Bytes_Beyond_Reader_Bounds()
+    {
+        byte[] bytes = [65, 0, 0, 0];
+        using var storage = new PooledMemoryStream(0, 8);
+        storage.Write(bytes, 0, 3);
+        var reader = new DataReader(storage);
+        storage.WriteByte(0);
+        foreach (var bounded in new[] { reader, new DataReader(bytes, 0, 3) })
+        {
+            Assert.Throws<IncompleteArchiveException>(() => bounded.ReadString());
+            Assert.Equal(0, bounded.Offset);
+        }
+    }
+
+    [Theory]
     [InlineData(false, 7)]
     [InlineData(true, 7)]
     [InlineData(true, 1024)]

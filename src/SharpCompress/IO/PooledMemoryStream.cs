@@ -684,6 +684,18 @@ public sealed class PooledMemoryStream : MemoryStream
         CopyFromSegmented(position, buffer, offset, count);
     }
 
+    // Borrow only the initialized portion of this block, without moving Position.
+    internal ReadOnlySpan<byte> GetContiguousSpan(int position, int count)
+    {
+        EnsureNotClosed();
+        if (position < 0 || position >= _length || count < 0 || count > _length - position)
+        {
+            throw new ArgumentOutOfRangeException(nameof(position));
+        }
+        var offset = position % _blockSize;
+        return _blocks![position / _blockSize].AsSpan(offset, Math.Min(count, _blockSize - offset));
+    }
+
     // The segment is borrowed and is only valid while this stream owns the block.
     internal bool TryGetContiguousRange(int position, int count, out ArraySegment<byte> segment)
     {
