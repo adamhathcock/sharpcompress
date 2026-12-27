@@ -370,7 +370,7 @@ public sealed partial class LZipStream : Stream, IFinishable
         var stream = _countingReadableSubStream.NotNull();
         Span<byte> trailer = stackalloc byte[TrailerSize];
         var hasTrailer = stream.ReadFully(trailer);
-        ValidateTrailer(trailer);
+        ValidateTrailer(trailer, hasTrailer);
         if (!hasTrailer || _expectedMemberSize.HasValue)
         {
             return false;
@@ -449,11 +449,16 @@ public sealed partial class LZipStream : Stream, IFinishable
         _lastMemberEnded = false;
     }
 
-    private void ValidateTrailer(ReadOnlySpan<byte> trailer)
+    private void ValidateTrailer(ReadOnlySpan<byte> trailer, bool hasTrailer)
     {
         if (_skipTrailerValidation)
         {
             return;
+        }
+
+        if (!hasTrailer)
+        {
+            throw new InvalidFormatException("Incomplete LZip member trailer.");
         }
 
         var expectedCrc = BinaryPrimitives.ReadUInt32LittleEndian(trailer);

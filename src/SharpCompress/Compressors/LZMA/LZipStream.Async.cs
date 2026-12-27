@@ -206,7 +206,7 @@ public sealed partial class LZipStream
         var hasTrailer = await stream
             .ReadFullyAsync(trailer, cancellationToken)
             .ConfigureAwait(false);
-        ValidateTrailer(trailer);
+        ValidateTrailer(trailer, hasTrailer);
         if (!hasTrailer || _expectedMemberSize.HasValue)
         {
             return false;

@@ -113,6 +113,24 @@ public class LZipMultimemberTests : TestBase
     }
 
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Rejects_Truncated_Final_Trailer(bool seekable, bool multipleMembers)
+    {
+        var last = Compress([4, 5]);
+        // The missing high byte of the member size would be zero in a complete trailer.
+        var truncated = last.Take(last.Length - 1).ToArray();
+        byte[] data = multipleMembers ? [.. Compress([1, 2, 3]), .. truncated] : truncated;
+
+        Assert.Throws<InvalidFormatException>(() => Decompress(data, seekable));
+
+        using var lzip = LZipStream.Create(Open(data, seekable), CompressionMode.Decompress);
+        await Assert.ThrowsAsync<InvalidFormatException>(() => lzip.CopyToAsync(Stream.Null));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Reader_Reads_Tar_With_Several_Members(bool seekable)

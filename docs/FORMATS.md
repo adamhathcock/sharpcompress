@@ -77,7 +77,7 @@ folder or disposing the reader releases that stream. See
 ## Compressed TAR streams
 
 `ReaderFactory` can read one TAR archive split across concatenated GZip members,
-BZip2 streams (including `pbzip2` output) or XZ streams. A boundary may occur
+BZip2 streams (including `pbzip2` output), LZip members or XZ streams. A boundary may occur
 inside a TAR header or file. TAR end markers still end the archive.
 On forward-only input the GZip bytes needed to recognize the TAR header must
 fit in the detection buffer. If a `.tar.gz` opens as standalone GZip, try a
