@@ -14,8 +14,8 @@ public class EntryStreamFaultTests
     [InlineData("Arj.method1.arj", 2, typeof(IncompleteArchiveException))]
     [InlineData("Rar.rar", 3, typeof(ArchiveOperationException))]
     [InlineData("Rar5.rar", 2, typeof(ArchiveOperationException))]
-    [InlineData("Zip.lzma.zip", 5, typeof(DataErrorException))]
-    [InlineData("Tar.tar.lz", 5, typeof(DataErrorException))]
+    [InlineData("Zip.lzma.zip", 5, typeof(IncompleteArchiveException))]
+    [InlineData("Tar.tar.lz", 5, typeof(IncompleteArchiveException))]
     [InlineData("Tar.tar.xz", 5, typeof(DataErrorException))]
     public void Truncated_Decoder_Fails_Once(string file, int entryNumber, Type error)
     {

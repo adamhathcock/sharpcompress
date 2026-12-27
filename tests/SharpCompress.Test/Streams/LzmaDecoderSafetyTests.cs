@@ -1,6 +1,8 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -318,6 +320,195 @@ public class LzmaDecoderSafetyTests
         Assert.Equal(5, input.Position);
     }
 #endif
+
+    // OSS-Fuzz xz fuzz_decode_alone input: a .lzma header declaring a huge size, followed by
+    // only the five range-decoder initialization bytes. Inventing 0xFF input bytes at EOF
+    // turned it into unbounded output.
+    private static readonly byte[] TruncatedLzmaAlone =
+    {
+        0x5D,
+        0x10,
+        0x00,
+        0x00,
+        0x00,
+        0x42,
+        0xF7,
+        0xF5,
+        0x41,
+        0x00,
+        0x73,
+        0x04,
+        0x55,
+        0x01,
+        0x26,
+        0x04,
+        0xB0,
+        0x00,
+    };
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RawLzmaNeedingInputPastItsEndThrows(bool useAsync, bool knownInputSize)
+    {
+        var properties = TruncatedLzmaAlone.AsSpan(0, 5).ToArray();
+        var outputSize = BinaryPrimitives.ReadInt64LittleEndian(TruncatedLzmaAlone.AsSpan(5, 8));
+        var payload = TruncatedLzmaAlone.AsSpan(13).ToArray();
+        // With a known input size, the bytes after it belong to something else and must stay unread.
+        using var input = new MemoryStream(
+            knownInputSize ? payload.Concat(new byte[16]).ToArray() : payload
+        );
+        var inputSize = knownInputSize ? payload.Length : -1;
+        var buffer = new byte[4096];
+        long total = 0;
+        if (useAsync)
+        {
+            using var stream = await LzmaStream.CreateAsync(
+                properties,
+                input,
+                inputSize,
+                outputSize,
+                leaveOpen: true
+            );
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+            {
+                int read;
+                while (
+                    (
+                        read = await stream.ReadAsync(
+                            buffer,
+                            0,
+                            buffer.Length,
+                            CancellationToken.None
+                        )
+                    ) > 0
+                )
+                {
+                    total += read;
+                    Assert.True(total < 1 << 20);
+                }
+            });
+        }
+        else
+        {
+            using var stream = LzmaStream.Create(
+                properties,
+                input,
+                inputSize,
+                outputSize,
+                leaveOpen: true
+            );
+            Assert.Throws<IncompleteArchiveException>(() =>
+            {
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    total += read;
+                    Assert.True(total < 1 << 20);
+                }
+            });
+        }
+        Assert.Equal(payload.Length, input.Position);
+    }
+
+    [Theory]
+    [InlineData(false, -1)]
+    [InlineData(true, -1)]
+    [InlineData(false, 4)]
+    [InlineData(true, 4)]
+    public async Task RawLzmaShorterThanRangeInitializationThrows(bool useAsync, int inputSize)
+    {
+        // A fifth byte on the shared stream belongs to the next entry.
+        using var input = new MemoryStream(new byte[inputSize < 0 ? 4 : 5]);
+        var properties = new byte[] { 0x5D, 0, 0x10, 0, 0 };
+        if (useAsync)
+        {
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+                await LzmaStream.CreateAsync(properties, input, inputSize, -1, leaveOpen: true)
+            );
+        }
+        else
+        {
+            Assert.Throws<IncompleteArchiveException>(() =>
+                LzmaStream.Create(properties, input, inputSize, -1, leaveOpen: true)
+            );
+        }
+        Assert.Equal(inputSize < 0 ? 4 : 0, input.Position);
+    }
+
+    // From an OSS-Fuzz 7z input: an LZMA chunk whose range decoder needs more input than the
+    // five compressed bytes it declares. The three bytes after the chunk must not be consumed.
+    private static readonly byte[] OverrunningLzma2Chunk =
+    {
+        0x01, // Uncompressed chunk with dictionary reset, one byte.
+        0x00,
+        0x00,
+        0x5C,
+        0xCD, // LZMA chunk with state reset and new properties.
+        0x28,
+        0x00,
+        0x00,
+        0x04, // Five compressed bytes.
+        0x2F,
+        0x00,
+        0xCC,
+        0x02,
+        0x2C,
+        0x00,
+        0xE0,
+        0x7E,
+        0x00,
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lzma2ChunkNeverReadsPastItsCompressedSize(bool useAsync)
+    {
+        using var input = new MemoryStream(OverrunningLzma2Chunk);
+        var buffer = new byte[14];
+        var offset = 0;
+        if (useAsync)
+        {
+            using var stream = await LzmaStream.CreateAsync(
+                new byte[] { 16 },
+                input,
+                -1,
+                -1,
+                leaveOpen: true
+            );
+            await Assert.ThrowsAsync<DataErrorException>(async () =>
+            {
+                while (offset < buffer.Length)
+                {
+                    var read = await stream.ReadAsync(
+                        buffer,
+                        offset,
+                        buffer.Length - offset,
+                        CancellationToken.None
+                    );
+                    Assert.NotEqual(0, read);
+                    offset += read;
+                }
+            });
+        }
+        else
+        {
+            using var stream = LzmaStream.Create(new byte[] { 16 }, input, leaveOpen: true);
+            Assert.Throws<DataErrorException>(() =>
+            {
+                while (offset < buffer.Length)
+                {
+                    var read = stream.Read(buffer, offset, buffer.Length - offset);
+                    Assert.NotEqual(0, read);
+                    offset += read;
+                }
+            });
+        }
+        Assert.Equal(OverrunningLzma2Chunk.Length - 3, input.Position);
+    }
 
     private static MemoryStream CreateInput(bool raw)
     {

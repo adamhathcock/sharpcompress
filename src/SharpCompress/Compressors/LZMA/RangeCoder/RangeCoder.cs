@@ -114,58 +114,73 @@ internal partial class Decoder
     public long _total;
     private byte[] _singleByteBuffer;
 
-#if !LEGACY_DOTNET
-    // Upper bound (in terms of _total) that the fast buffered reader is allowed to physically
-    // read up to. -1 means unbounded. This matters for formats like LZMA2 where multiple
-    // independent chunks share one underlying stream: chunk headers are read directly from that
-    // stream between decode sessions, so the fast path must not read past the end of the
-    // current chunk's compressed data, or it would desynchronize the stream position for the
-    // next chunk header read. Set via SetFastLimit once the caller knows the chunk/stream size.
+    // Upper bound (in terms of _total) on the compressed bytes this decoder may consume. -1 means
+    // unbounded. This matters for formats like LZMA2 where multiple independent chunks share one
+    // underlying stream: chunk headers are read directly from that stream between decode
+    // sessions, so the decoder must not read past the end of the current chunk's compressed
+    // data, or it would desynchronize the stream position for the next chunk header read.
+    // A valid LZMA or PPMd payload contains every byte its range decoder consumes, so a decoder
+    // that needs a byte beyond this bound or beyond the end of the stream is decoding corrupt or
+    // truncated input (7-Zip and liblzma reject it). It must throw, never invent input: earlier
+    // versions turned the end of input into 0xFF bytes, which let a few bytes of truncated raw
+    // LZMA with an unknown size decode to unbounded output. Set by Init/InitAsync.
     private long _fastLimit = -1;
 
-    // Whether it is safe to bulk-read ahead of the decoder even without a known _fastLimit.
-    // This is only true for streams that are guaranteed to self-clamp Read() to their own
-    // logical end and never return bytes that belong to something else - e.g. 7Zip's
-    // per-folder BufferedSubStream, which limits every Read() to its own remaining pack size.
-    // It is false for everything else, notably a shared streaming Zip reader stream with an
-    // unknown compressed size (data-descriptor entries): that stream keeps handing out bytes
-    // past the logical end of this LZMA stream (the next entry's header, etc.) with no self
-    // clamping and no way to give unread bytes back, so bulk-buffering there would
-    // desynchronize the stream. Note a stream reporting a queryable Length is NOT a reliable
-    // signal here: some wrapper streams (e.g. SharpCompressStream's ring-buffer mode used for
-    // over-read recording on non-seekable Zip streams) expose a Length without actually
-    // bounding Read() to the current logical stream's end. In the unsafe case we fall back to
-    // reading exactly one byte at a time, matching the legacy per-byte ReadByte() behavior.
-    private bool _fastBufferSafeUnbounded;
+    // LZMA2 reports a short chunk payload as corrupt data (see InitLzma2ChunkAsync); raw LZMA and
+    // PPMd report the end of their input as an incomplete archive. Set before Init by LZMA2.
+    internal bool EndOfInputIsDataError { get; set; }
 
-    public void SetFastLimit(long limit) => _fastLimit = limit;
+    private Exception CreateEndOfInputException() =>
+        EndOfInputIsDataError
+            ? new DataErrorException()
+            : new IncompleteArchiveException("Unexpected end of stream.");
 
-    // BufferedSubStream.Length is the remaining pack size. Capture it before reading
-    // the five initialization bytes. Padding is legal, so this only bounds read-ahead.
-    internal static long GetReadAheadLimit(Stream stream, long inputSize) =>
-        inputSize < 0 && stream is SharpCompress.IO.BufferedSubStream packed
-            ? packed.Length
-            : inputSize;
-#endif
-
-    public void Init(Stream stream)
+    private void ResetInput(Stream stream, long inputSize)
     {
         _stream = stream;
-
-        _code = 0;
-        _range = 0xFFFFFFFF;
-        for (var i = 0; i < 5; i++)
+        // Capture the remaining 7z pack size before initialization. Padding is legal,
+        // so this bounds reads without changing LzmaStream's exact size validation.
+        _fastLimit =
+            inputSize < 0 && stream is SharpCompress.IO.BufferedSubStream packed
+                ? packed.Length
+                : inputSize;
+        if (_fastLimit is >= 0 and < 5)
         {
-            _code = (_code << 8) | (byte)_stream.ReadByte();
+            throw CreateEndOfInputException();
         }
-        _total = 5;
+        _total = 0;
 #if !LEGACY_DOTNET
-        _fastLimit = -1;
         _fastBufferPos = 0;
         _fastBufferLen = 0;
-        _fastEndOfStream = false;
-        _fastBufferSafeUnbounded = stream is SharpCompress.IO.BufferedSubStream;
 #endif
+        _code = 0;
+        _range = 0xFFFFFFFF;
+    }
+
+    public void Init(Stream stream, long inputSize = -1)
+    {
+        ResetInput(stream, inputSize);
+        for (var i = 0; i < 5; i++)
+        {
+            _code = (_code << 8) | ReadInputByte();
+        }
+        _total = 5;
+    }
+
+    // Reads one compressed byte for the scalar decode paths (Stream.ReadByte returns -1 at EOF,
+    // which must not be truncated to a 0xFF input byte).
+    private byte ReadInputByte()
+    {
+        if (_fastLimit >= 0 && _total >= _fastLimit)
+        {
+            throw CreateEndOfInputException();
+        }
+        var value = _stream.ReadByte();
+        if (value < 0)
+        {
+            throw CreateEndOfInputException();
+        }
+        return (byte)value;
     }
 
     public void ReleaseStream(bool keepFastBuffer = false)
@@ -186,7 +201,6 @@ internal partial class Decoder
     private byte[] _fastBuffer;
     private int _fastBufferPos;
     private int _fastBufferLen;
-    private bool _fastEndOfStream;
 
     // The fast decode loop (LzmaDecoder.Fast.cs) pins this array and keeps its own local
     // copies of position/length/consumed-byte-count for the duration of a decode call, only
@@ -209,26 +223,18 @@ internal partial class Decoder
     private void FillFastBuffer()
     {
         _fastBuffer ??= ArrayPool<byte>.Shared.Rent(FastBufferSize);
-        if (_fastEndOfStream)
-        {
-            // Match legacy (byte)_stream.ReadByte() behavior: once the stream is
-            // exhausted, keep yielding 0xFF instead of throwing or re-reading.
-            _fastBufferPos = 0;
-            _fastBufferLen = 1;
-            _fastBuffer[0] = 0xFF;
-            return;
-        }
-        if (_stream is null)
-        {
-            throw new IncompleteArchiveException("Unexpected end of stream.");
-        }
         var requestSize = _fastBuffer.Length;
         if (_fastLimit >= 0)
         {
             var remaining = _fastLimit - _total;
-            requestSize = remaining <= 0 ? 1 : (int)Math.Min(requestSize, remaining);
+            if (remaining <= 0)
+            {
+                // Never consume the next LZMA2 chunk header or bytes after a bounded stream.
+                throw CreateEndOfInputException();
+            }
+            requestSize = (int)Math.Min(requestSize, remaining);
         }
-        else if (!_fastBufferSafeUnbounded)
+        else
         {
             // No known limit and the underlying stream cannot report a bounded Length (e.g. a
             // shared, forward-only stream such as a streaming Zip reader). Reading ahead here
@@ -238,14 +244,15 @@ internal partial class Decoder
             // actually needs, matching the legacy per-byte ReadByte() behavior.
             requestSize = 1;
         }
+        if (_stream is null)
+        {
+            // Asynchronously buffered input is exhausted and cannot be refilled synchronously.
+            throw CreateEndOfInputException();
+        }
         var read = _stream.Read(_fastBuffer, 0, requestSize);
         if (read <= 0)
         {
-            _fastEndOfStream = true;
-            _fastBufferPos = 0;
-            _fastBufferLen = 1;
-            _fastBuffer[0] = 0xFF;
-            return;
+            throw CreateEndOfInputException();
         }
         _fastBufferPos = 0;
         _fastBufferLen = read;
@@ -260,7 +267,6 @@ internal partial class Decoder
         }
         _fastBufferPos = 0;
         _fastBufferLen = 0;
-        _fastEndOfStream = false;
     }
 #endif
 
@@ -268,7 +274,7 @@ internal partial class Decoder
     {
         while (_range < K_TOP_VALUE)
         {
-            _code = (_code << 8) | (byte)_stream.ReadByte();
+            _code = (_code << 8) | ReadInputByte();
             _range <<= 8;
             _total++;
         }
@@ -279,7 +285,7 @@ internal partial class Decoder
     {
         if (_range < K_TOP_VALUE)
         {
-            _code = (_code << 8) | (byte)_stream.ReadByte();
+            _code = (_code << 8) | ReadInputByte();
             _range <<= 8;
             _total++;
         }
@@ -308,7 +314,7 @@ internal partial class Decoder
 
             if (range < K_TOP_VALUE)
             {
-                code = (code << 8) | (byte)_stream.ReadByte();
+                code = (code << 8) | ReadInputByte();
                 range <<= 8;
                 _total++;
             }

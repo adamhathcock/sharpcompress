@@ -173,14 +173,11 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
                 }
 
                 var rangeDecoder = lzma._rangeDecoder = new RangeCoder.Decoder();
-#if !LEGACY_DOTNET
-                // A synchronously opened 7z folder can subsequently be read asynchronously.
-                var readAheadLimit = RangeCoder.Decoder.GetReadAheadLimit(inputStream, inputSize);
-#endif
-                rangeDecoder.Init(inputStream);
-#if !LEGACY_DOTNET
-                rangeDecoder.SetFastLimit(readAheadLimit);
-#endif
+                // Bound the range decoder to the known compressed size (when available) so it
+                // never reads past this entry's data even on unbounded/shared streams. When the
+                // size is unknown (e.g. Zip data-descriptor entries), RangeCoder.Decoder falls back
+                // to conservative per-byte reads on streams that cannot report a safe Length.
+                rangeDecoder.Init(inputStream, lzma._rangeDecoderLimit);
             }
             else
             {
@@ -693,14 +690,12 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
                 _decoder.SetDecoderProperties(Properties);
             }
 
-            rangeDecoder.Init(_inputStream);
-#if !LEGACY_DOTNET
             // LZMA2 chunks share one underlying stream with the raw chunk-header bytes read
-            // above/below, so the buffered fast-read path (see RangeCoder.Decoder's fast
-            // buffer) must never physically read past this chunk's compressed size, or it
-            // would desynchronize the stream position for the next chunk header.
-            rangeDecoder.SetFastLimit(_rangeDecoderLimit);
-#endif
+            // above/below, so the range decoder must never read past this chunk's compressed
+            // size, or it would desynchronize the stream position for the next chunk header.
+            // A chunk that needs more input than it declares is corrupt (as in the async path).
+            rangeDecoder.EndOfInputIsDataError = true;
+            rangeDecoder.Init(_inputStream, _rangeDecoderLimit);
         }
         else if (control > 0x02)
         {
