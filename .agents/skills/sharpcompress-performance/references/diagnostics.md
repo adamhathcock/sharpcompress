@@ -8,11 +8,24 @@
 2. When repeated allocation is costly and existing scratch cannot be reused,
    consider `ArrayPool<T>.Shared`. Rentals may be oversized and contain stale
    data. Track logical and initialized lengths separately from capacity.
-3. Finish pending I/O before returning a rental. Clear sensitive data and
+3. Decide how every read gets initialized, including short reads, malformed
+   input, lookahead and async resumes. For codec state that assumes zeros,
+   use `pool.RentCleared(length)` from `SharpCompress.Compressors`. Include
+   required padding in `length`. For scratch filled before use, keep `Rent`
+   and consume only the written slice. Clearing on return cannot guarantee
+   initialization for the next renter: other pool users may skip it.
+4. For large dictionaries, validate distances against both the configured
+   window and initialized history where the format requires it. Reset history
+   on independent streams, preserve it across solid continuations, and copy
+   only valid history on growth. Test with an injected pool that returns
+   oversized arrays filled with a marker. Exercise reset, growth and wrap.
+   Measure small inputs with large declared dictionaries before adding a
+   full-window clear. Never remove required initialization for speed.
+5. Finish pending I/O before returning a rental. Clear sensitive data and
    references. Return it to the same pool exactly once in `finally` or on
    owner disposal, including failure, cancellation and early close. Test
    oversized rentals, incomplete fills and late returns after cache closure.
-4. Compare cumulative allocations, peak live bytes, idle retention and bytes
+6. Compare cumulative allocations, peak live bytes, idle retention and bytes
    retained after disposal. Exercise first use, warm reuse, mixed sizes and
    concurrent streams. Fewer allocations can hide higher retention. See the
    [PPMd lifetime measurements](../../../../tests/SharpCompress.Performance/image-optimization-results.md#step-4-results).

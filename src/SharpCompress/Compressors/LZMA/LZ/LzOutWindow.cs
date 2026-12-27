@@ -208,6 +208,7 @@ internal partial class OutWindow : IDisposable
 
     public void CopyBlock(int distance, int len)
     {
+        ValidateDistance(distance);
         var rem = len;
         var pos = (distance < _pos ? _pos : _pos + _windowSize) - distance - 1;
         var targetSize = HasSpace ? (int)Math.Min(rem, _limit - _total) : 0;
@@ -251,6 +252,15 @@ internal partial class OutWindow : IDisposable
         }
     }
 
+    private void ValidateDistance(int distance)
+    {
+        // A reset invalidates history even when the same rental is retained.
+        if ((uint)distance >= (uint)_windowSize || (uint)distance >= _total)
+        {
+            throw new DataErrorException();
+        }
+    }
+
     public byte GetByte(int distance)
     {
         // The initial literal context is zero; no dictionary history has been emitted yet.
@@ -258,6 +268,7 @@ internal partial class OutWindow : IDisposable
         {
             return 0;
         }
+        ValidateDistance(distance);
         var pos = _pos - distance - 1;
         if (pos < 0)
         {
