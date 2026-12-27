@@ -299,12 +299,11 @@ public class HwUnshrink
         ArrayPool<byte>? pool
     )
     {
-        var codeTab = ArrayPool<CodeTabEntry>.Shared.Rent(MAX_CODE + 1);
+        // Partial clears may refer to previous positions. Start with fresh dictionary state.
+        var codeTab = ArrayPool<CodeTabEntry>.Shared.RentCleared(MAX_CODE + 1);
         ushort[]? codes = null;
         try
         {
-            // Partial clears may refer to previous positions. Start with fresh dictionary state.
-            codeTab.AsSpan(0, MAX_CODE + 1).Clear();
             codes = ArrayPool<ushort>.Shared.Rent(MAX_CODE - CONTROL_CODE + 1);
             return Decode(
                 src,

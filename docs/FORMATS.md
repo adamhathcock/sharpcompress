@@ -72,10 +72,14 @@ folder or disposing the reader releases that stream. See
 - An XZ file can hold several concatenated streams with Stream Padding between them. `XZStream` reads all of them. Other data after the last stream is ignored.
 - Raw LZMA/LZMA2 decoding does not provide the same container-level CRC validation; it only validates what the decoder format itself can detect, such as malformed compressed data or invalid end markers.
 
+### LZip Format Notes
+
+- An LZip file can hold several members, for example when `plzip` or `tarlz` made it. `LZipStream` reads all of them. Other data after the last member is ignored.
+
 ## Compressed TAR streams
 
 `ReaderFactory` can read one TAR archive split across concatenated GZip members,
-BZip2 streams (including `pbzip2` output) or XZ streams. A boundary may occur
+BZip2 streams (including `pbzip2` output), LZip members or XZ streams. A boundary may occur
 inside a TAR header or file. TAR end markers still end the archive.
 On forward-only input the GZip bytes needed to recognize the TAR header must
 fit in the detection buffer. If a `.tar.gz` opens as standalone GZip, try a

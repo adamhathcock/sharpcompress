@@ -51,7 +51,7 @@ public class ArcEntry : Entry
     public override CompressionType CompressionType =>
         _filePart?.Header.CompressionMethod ?? CompressionType.Unknown;
 
-    public override long Size => throw new NotImplementedException();
+    public override long Size => _filePart?.Header.OriginalSize ?? 0;
 
     public override DateTime? LastModifiedTime { get; }
 

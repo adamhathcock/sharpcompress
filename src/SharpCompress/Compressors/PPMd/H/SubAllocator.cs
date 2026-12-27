@@ -173,8 +173,7 @@ internal class SubAllocator : IDisposable
         _tempMemBlockPos = realAllocSize;
         realAllocSize += RarMemBlock.SIZE;
 
-        _heap = ArrayPool<byte>.Shared.Rent(realAllocSize);
-        new Span<byte>(_heap, 0, realAllocSize).Clear();
+        _heap = ArrayPool<byte>.Shared.RentCleared(realAllocSize);
         _heapStart = 1;
         _heapEnd = _heapStart + allocSize - UNIT_SIZE;
         _subAllocatorSize = t;

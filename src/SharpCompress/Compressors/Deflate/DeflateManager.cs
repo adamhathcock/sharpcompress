@@ -1704,15 +1704,15 @@ internal sealed partial class DeflateManager
 
         try
         {
-            window = RentCleared<byte>(w_size * 2);
-            prev = RentCleared<short>(w_size);
+            window = ArrayPool<byte>.Shared.RentCleared(w_size * 2);
+            prev = ArrayPool<short>.Shared.RentCleared(w_size);
             // Reset initializes head in _InitializeLazyMatch before the first lookup.
             head = ArrayPool<short>.Shared.Rent(hash_size);
-            pending = RentCleared<byte>(lit_bufsize * 4);
+            pending = ArrayPool<byte>.Shared.RentCleared(lit_bufsize * 4);
             // Include internal nodes and the sentinel, not the pool's bucket padding.
-            dyn_ltree = RentCleared<short>(HEAP_SIZE * 2);
-            heap = RentCleared<int>(HEAP_SIZE);
-            depth = RentCleared<sbyte>(HEAP_SIZE);
+            dyn_ltree = ArrayPool<short>.Shared.RentCleared(HEAP_SIZE * 2);
+            heap = ArrayPool<int>.Shared.RentCleared(HEAP_SIZE);
+            depth = ArrayPool<sbyte>.Shared.RentCleared(HEAP_SIZE);
             InitializeStream(level, strategy);
         }
         catch
@@ -1721,13 +1721,6 @@ internal sealed partial class DeflateManager
             throw;
         }
         return ZlibConstants.Z_OK;
-    }
-
-    private static T[] RentCleared<T>(int length)
-    {
-        var buffer = ArrayPool<T>.Shared.Rent(length);
-        Array.Clear(buffer, 0, length);
-        return buffer;
     }
 
     private void InitializeStream(CompressionLevel level, CompressionStrategy strategy)
