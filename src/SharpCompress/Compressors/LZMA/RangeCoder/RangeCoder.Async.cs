@@ -191,10 +191,9 @@ internal partial class Decoder
         _fastLimit = compressedSize;
         _fastBufferPos = 5;
         _fastBufferLen = compressedSize;
-        // A corrupt payload may request more range bytes. Preserve the fast decoder's
-        // EOF sentinel behavior, but never fetch those bytes from a following chunk.
-        _fastEndOfStream = true;
-        _fastBufferSafeUnbounded = false;
+        // A corrupt payload may request more range bytes than the chunk holds. The fast
+        // decoder then throws DataErrorException; it never fetches bytes from a following chunk.
+        EndOfInputIsDataError = true;
     }
 #endif
 
@@ -210,24 +209,9 @@ internal partial class Decoder
         CancellationToken cancellationToken = default
     )
     {
-        _stream = stream;
-
-#if !LEGACY_DOTNET
-        if (inputSize is >= 0 and < 5)
-        {
-            throw new IncompleteArchiveException("Unexpected end of stream.");
-        }
-        _fastLimit = GetReadAheadLimit(stream, inputSize);
-        _fastBufferPos = 0;
-        _fastBufferLen = 0;
-        _fastEndOfStream = false;
-        _fastBufferSafeUnbounded = stream is BufferedSubStream;
-#endif
-
+        ResetInput(stream, inputSize);
         // Initialization is shared with callers that may choose synchronous decoding.
         // Do not read ahead until the first asynchronous range read.
-        _code = 0;
-        _range = 0xFFFFFFFF;
         var buffer = SingleByteBuffer;
         for (var i = 0; i < 5; i++)
         {
@@ -236,7 +220,7 @@ internal partial class Decoder
                 .ConfigureAwait(false);
             if (read == 0)
             {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
+                throw CreateEndOfInputException();
             }
             _code = (_code << 8) | buffer[0];
         }
@@ -257,25 +241,24 @@ internal partial class Decoder
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<byte> RefillRangeByteAsync(CancellationToken cancellationToken)
     {
+        // Never consume the next LZMA2 chunk header or bytes after a bounded stream.
+        if (_fastLimit >= 0 && _total >= _fastLimit)
+        {
+            throw CreateEndOfInputException();
+        }
 #if !LEGACY_DOTNET
         if (_fastLimit >= 0)
         {
             // ZIP entries with unknown compressed sizes may share their source with the
             // next entry. Only prefetch when the caller supplied an explicit boundary.
-            var remaining = _fastLimit - _total;
-            if (remaining <= 0)
-            {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
-            }
-
-            var count = (int)Math.Min(FastBufferSize, remaining);
+            var count = (int)Math.Min(FastBufferSize, _fastLimit - _total);
             _fastBuffer ??= System.Buffers.ArrayPool<byte>.Shared.Rent(count);
             _fastBufferLen = await _stream
                 .ReadAsync(_fastBuffer.AsMemory(0, count), cancellationToken)
                 .ConfigureAwait(false);
             if (_fastBufferLen == 0)
             {
-                throw new IncompleteArchiveException("Unexpected end of stream.");
+                throw CreateEndOfInputException();
             }
             _fastBufferPos = 1;
             return _fastBuffer[0];
@@ -284,7 +267,7 @@ internal partial class Decoder
         var buffer = SingleByteBuffer;
         if (await _stream.ReadAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false) == 0)
         {
-            throw new IncompleteArchiveException("Unexpected end of stream.");
+            throw CreateEndOfInputException();
         }
         return buffer[0];
     }

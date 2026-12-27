@@ -176,7 +176,11 @@ public partial class LzmaStream
                 .ConfigureAwait(false);
             _bufferedAsyncInputReady = true;
 #else
-            await rangeDecoder.InitAsync(_inputStream, cancellationToken).ConfigureAwait(false);
+            // Bound range input to this chunk, as InitLzma2ChunkAsync does on modern targets.
+            rangeDecoder.EndOfInputIsDataError = true;
+            await rangeDecoder
+                .InitAsync(_inputStream, _rangeDecoderLimit, cancellationToken)
+                .ConfigureAwait(false);
 #endif
         }
         else if (control > 0x02)
