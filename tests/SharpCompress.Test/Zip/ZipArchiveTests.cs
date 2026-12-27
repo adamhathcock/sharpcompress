@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -157,6 +158,21 @@ public class ZipArchiveTests : ArchiveTests
         File.Copy(Path.Combine(TEST_ARCHIVES_PATH, "Infozip.nocomp.multi.z01"), z01);
 
         Assert.Equal(new[] { zip, z01 }, ArchiveFactory.GetFileParts(zip));
+    }
+
+    [Fact]
+    public void Zip_GetParts_UpperCaseZip_TurkishCulture()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+        try
+        {
+            Zip_GetParts_UpperCaseZip();
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
     }
 
     [Theory]
