@@ -11,7 +11,7 @@ internal class BCJFilterRISCV : Filter
     public BCJFilterRISCV(bool isEncoder, Stream baseStream)
         : base(isEncoder, baseStream, 8) => _pos = 0;
 
-    private int Decode(Span<byte> buffer)
+    internal static int Decode(Span<byte> buffer, uint position)
     {
         if (buffer.Length < 8)
         {
@@ -33,7 +33,7 @@ internal class BCJFilterRISCV : Filter
 
                 uint b2 = buffer[i + 2];
                 uint b3 = buffer[i + 3];
-                uint pc = (uint)(_pos + i);
+                uint pc = position + (uint)i;
 
                 uint addr = ((b1 & 0xF0) << 13) | (b2 << 9) | (b3 << 1);
 
@@ -81,7 +81,7 @@ internal class BCJFilterRISCV : Filter
 
                     uint addr = BinaryPrimitives.ReadUInt32BigEndian(buffer.Slice(i + 4, 4));
 
-                    addr -= (uint)(_pos + i);
+                    addr -= position + (uint)i;
 
                     inst2 = (inst >> 12) | (addr << 20);
 
@@ -93,7 +93,6 @@ internal class BCJFilterRISCV : Filter
                 i += 8 - 2;
             }
         }
-        _pos += i;
         return i;
     }
 
@@ -189,6 +188,14 @@ internal class BCJFilterRISCV : Filter
         return i;
     }
 
-    protected override int Transform(Span<byte> buffer) =>
-        _isEncoder ? Encode(buffer) : Decode(buffer);
+    protected override int Transform(Span<byte> buffer)
+    {
+        if (_isEncoder)
+        {
+            return Encode(buffer);
+        }
+        var processed = Decode(buffer, (uint)_pos);
+        _pos += processed;
+        return processed;
+    }
 }
