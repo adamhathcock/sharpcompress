@@ -25,7 +25,7 @@ public class TarWriterAsyncTests : WriterTests
         using var output = new MemoryStream();
         var options = new TarWriterOptions(CompressionType.None, true, TarHeaderWriteFormat.USTAR)
         {
-            ArchiveEncoding = new ArchiveEncoding { Forced = Encoding.UTF8 },
+            ArchiveEncoding = new ArchiveEncoding { Default = Encoding.UTF8 },
         };
         await using (var writer = new TarWriter(output, options))
         {
