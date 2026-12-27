@@ -69,6 +69,7 @@ folder or disposing the reader releases that stream. See
 
 - XZ is a container format around LZMA2-compressed blocks, not just raw LZMA/LZMA2 data.
 - Besides LZMA2, blocks can use the Delta filter and the BCJ filters for x86, PowerPC, IA-64, ARM, ARM-Thumb, ARM64, SPARC and RISC-V.
+- XZ BCJ filters require the default start offset. SharpCompress rejects blocks that explicitly store a four-byte BCJ start offset, even if its value is zero.
 - XZ streams can include per-block integrity checks selected by the stream header: CRC32, CRC64/XZ, SHA-256, or none. SharpCompress validates these checks while reading XZ blocks.
 - An XZ file can hold several concatenated streams with Stream Padding between them. `XZStream` reads all of them. Other data after the last stream is ignored.
 - Raw LZMA/LZMA2 decoding does not provide the same container-level CRC validation; it only validates what the decoder format itself can detect, such as malformed compressed data or invalid end markers.
