@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using SharpCompress.Common;
+using SharpCompress.Readers;
 using Xunit;
 
 namespace SharpCompress.Test.Arc;
@@ -36,5 +38,26 @@ public class ArcReaderTests : ReaderTests
     public void Arc_LargeFileTest_Read(string fileName, CompressionType compressionType)
     {
         ReadForBufferBoundaryCheck(fileName, compressionType);
+    }
+
+    [Theory]
+    [InlineData("Arc.uncompressed.arc")]
+    [InlineData("Arc.squeezed.arc")]
+    [InlineData("Arc.crunched.arc")]
+    public void Arc_Entry_Size_Is_Uncompressed_Size(string fileName)
+    {
+        using var reader = ReaderFactory.OpenReader(Path.Combine(TEST_ARCHIVES_PATH, fileName));
+        var count = 0;
+
+        while (reader.MoveToNextEntry())
+        {
+            using var data = new MemoryStream();
+            reader.WriteEntryTo(data);
+
+            Assert.Equal(data.Length, reader.Entry.Size);
+            count++;
+        }
+
+        Assert.NotEqual(0, count);
     }
 }

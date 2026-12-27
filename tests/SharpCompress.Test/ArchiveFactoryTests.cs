@@ -1005,15 +1005,15 @@ public class ArchiveFactoryTests : TestBase
     }
 
     [Fact]
-    public void InspectArchive_Arc_ReportsUnavailableUncompressedSizes()
+    public void InspectArchive_Arc_ReportsUncompressedSizes()
     {
         var info = ArchiveInspector.InspectArchive(GetTestArchivePath("Arc.uncompressed.arc"));
 
         Assert.NotNull(info);
-        Assert.Equal(ArchiveInformationStatus.Partial, info.Status);
-        Assert.True(info.Limitations.HasFlag(ArchiveInformationLimitations.UnavailableMetadata));
-        Assert.Null(info.UncompressedPayloadSize);
-        Assert.True(info.EntriesWithUnknownSizeCount > 0);
+        Assert.Equal(ArchiveInformationStatus.Complete, info.Status);
+        Assert.False(info.Limitations.HasFlag(ArchiveInformationLimitations.UnavailableMetadata));
+        Assert.Equal(info.CompressedPayloadSize, info.UncompressedPayloadSize);
+        Assert.Equal(0, info.EntriesWithUnknownSizeCount);
     }
 
     [Theory]
