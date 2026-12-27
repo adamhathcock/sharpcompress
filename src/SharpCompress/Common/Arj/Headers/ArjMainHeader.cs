@@ -84,27 +84,23 @@ public partial class ArjMainHeader : ArjHeader
             offset += 4;
             return v;
         }
-        string ReadNullTerminatedString(byte[] x, int startIndex)
+        static string ReadNullTerminatedString(byte[] bytes, int start)
         {
-            var result = new StringBuilder();
-            int i = startIndex;
-
-            while (i < x.Length && x[i] != 0)
+            if (start >= bytes.Length)
             {
-                result.Append((char)x[i]);
-                i++;
+                return string.Empty;
             }
 
-            // Skip the null terminator
-            i++;
-            if (i < x.Length)
-            {
-                byte[] remainder = new byte[x.Length - i];
-                Array.Copy(x, i, remainder, 0, remainder.Length);
-                x = remainder;
-            }
+            var remaining = bytes.AsSpan(start);
+            var terminator = remaining.IndexOf((byte)0);
+            var length = terminator < 0 ? remaining.Length : terminator;
 
-            return result.ToString();
+            // Preserve the original one-to-one mapping from each byte to a character.
+#if NET5_0_OR_GREATER
+            return Encoding.Latin1.GetString(remaining.Slice(0, length));
+#else
+            return Encoding.GetEncoding(28591).GetString(bytes, start, length);
+#endif
         }
 
         ArchiverVersionNumber = ReadByte();

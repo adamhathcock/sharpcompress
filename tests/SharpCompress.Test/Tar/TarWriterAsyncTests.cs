@@ -14,6 +14,35 @@ namespace SharpCompress.Test.Tar;
 
 public class TarWriterAsyncTests : WriterTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tar_Ustar_Splits_At_Last_Prefix_Fitting_Encoded_Bytes(bool useAsync)
+    {
+        var prefix = "a/" + new string('界', 51);
+        const string suffix = "next/file.txt";
+        var path = prefix + "/" + suffix;
+        using var output = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true, TarHeaderWriteFormat.USTAR)
+        {
+            ArchiveEncoding = new ArchiveEncoding { Default = Encoding.UTF8 },
+        };
+        await using (var writer = new TarWriter(output, options))
+        {
+            if (useAsync)
+            {
+                await writer.WriteAsync(path, Stream.Null, null);
+            }
+            else
+            {
+                writer.Write(path, Stream.Null, null);
+            }
+        }
+        var bytes = output.ToArray();
+        Assert.Equal(prefix, Encoding.UTF8.GetString(bytes, 345, 155));
+        Assert.Equal(suffix, Encoding.UTF8.GetString(bytes, 0, 100).TrimEnd('\0'));
+    }
+
     public TarWriterAsyncTests()
         : base(ArchiveType.Tar) => UseExtensionInsteadOfNameToVerify = true;
 

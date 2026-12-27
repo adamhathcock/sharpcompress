@@ -1,7 +1,6 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -36,99 +35,14 @@ internal sealed partial class TarHeader
         }
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask WriteUstarAsync(
         Stream output,
         byte[] buffer,
         CancellationToken cancellationToken
     )
     {
-        Array.Clear(buffer, 0, buffer.Length);
-        WriteMetadata(buffer);
-
-        var nameByteCount = ArchiveEncoding
-            .GetEncoding()
-            .GetByteCount(Name.NotNull("Name is null"));
-
-        if (nameByteCount > 100)
-        {
-            string fullName = Name.NotNull("Name is null");
-
-            // NOTE: tar entry names always use '/', TarWriter normalizes them, so don't use Path.DirectorySeparatorChar
-            List<int> dirSeps = new List<int>();
-            for (int i = 0; i < fullName.Length; i++)
-            {
-                if (fullName[i] == '/')
-                {
-                    dirSeps.Add(i);
-                }
-            }
-
-            int splitIndex = -1;
-            for (int i = 0; i < dirSeps.Count; i++)
-            {
-#if NET6_0_OR_GREATER
-                int count = ArchiveEncoding
-                    .GetEncoding()
-                    .GetByteCount(fullName.AsSpan(0, dirSeps[i]));
-#else
-                int count = ArchiveEncoding
-                    .GetEncoding()
-                    .GetByteCount(fullName.Substring(0, dirSeps[i]));
-#endif
-                if (count <= 155)
-                {
-                    splitIndex = dirSeps[i];
-                }
-                else
-                {
-                    break;
-                }
-            }
-
-            if (splitIndex == -1)
-            {
-                throw new InvalidFormatException(
-                    $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Directory separator not found! Try using GNU Tar format instead!"
-                );
-            }
-
-            string namePrefix = fullName.Substring(0, splitIndex);
-            string name = fullName.Substring(splitIndex + 1);
-
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) > 155)
-            {
-                throw new InvalidFormatException(
-                    $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
-                );
-            }
-
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) > 100)
-            {
-                throw new InvalidFormatException(
-                    $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
-                );
-            }
-
-            WriteStringBytes(ArchiveEncoding.Encode(namePrefix), buffer, 345, 155);
-            WriteStringBytes(ArchiveEncoding.Encode(name), buffer, 100);
-        }
-        else
-        {
-            WriteStringBytes(ArchiveEncoding.Encode(Name.NotNull("Name is null")), buffer, 100);
-        }
-
-        WriteSize(buffer);
-        WriteModificationTime(buffer);
-        buffer[156] = (byte)EntryType;
-        WriteUstarLinkName(buffer);
-
-        WriteStringBytes(Encoding.ASCII.GetBytes("ustar"), buffer, 257, 6);
-        buffer[263] = 0x30;
-        buffer[264] = 0x30;
-
-        var crc = RecalculateChecksum(buffer);
-        WriteOctalBytes(crc, buffer, 148, 8);
-
+        PrepareUstarHeader(buffer);
         await output.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
     }
 

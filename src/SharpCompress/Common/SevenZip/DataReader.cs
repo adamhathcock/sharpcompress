@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.IO;
@@ -200,12 +201,30 @@ internal class DataReader
                 throw new IncompleteArchiveException("Unexpected end of stream.");
             }
 
-            if (GetByte(ending) == 0 && GetByte(ending + 1) == 0)
+            ReadOnlySpan<byte> bytes = _buffer is not null
+                ? _buffer.AsSpan(ending, _ending - ending)
+                : _pooledBuffer!.GetContiguousSpan(ending, _ending - ending);
+            if (bytes.Length == 1)
             {
-                break;
+                // This code unit straddles two pooled blocks.
+                if (bytes[0] == 0 && GetByte(ending + 1) == 0)
+                {
+                    break;
+                }
+                ending += 2;
+                continue;
             }
 
-            ending += 2;
+            // Search whole UTF-16 units relative to the string start. A pair
+            // of zero bytes can also occur between two nonzero characters.
+            var units = MemoryMarshal.Cast<byte, ushort>(bytes);
+            var terminator = units.IndexOf((ushort)0);
+            if (terminator >= 0)
+            {
+                ending += terminator * 2;
+                break;
+            }
+            ending += units.Length * 2;
         }
 
         var str = _buffer is not null

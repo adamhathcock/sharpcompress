@@ -1,7 +1,6 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -120,54 +119,32 @@ internal sealed partial class TarHeader
         }
     }
 
-    private void WriteUstar(Stream output, byte[] buffer)
+    private void PrepareUstarHeader(byte[] buffer)
     {
         Array.Clear(buffer, 0, buffer.Length);
         WriteMetadata(buffer);
 
-        //ArchiveEncoding.UTF8.GetBytes("magic").CopyTo(buffer, 257);
-        var nameByteCount = ArchiveEncoding
-            .GetEncoding()
-            .GetByteCount(Name.NotNull("Name is null"));
+        var fullName = Name.NotNull("Name is null");
+        var encoding = ArchiveEncoding.GetEncoding();
+        var nameByteCount = encoding.GetByteCount(fullName);
 
         if (nameByteCount > 100)
         {
-            // if name is longer, try to split it into name and namePrefix
-
-            string fullName = Name.NotNull("Name is null");
-
-            // find all directory separators
-            // NOTE: tar entry names always use '/', TarWriter normalizes them, so don't use Path.DirectorySeparatorChar
-            List<int> dirSeps = new List<int>();
-            for (int i = 0; i < fullName.Length; i++)
-            {
-                if (fullName[i] == '/')
-                {
-                    dirSeps.Add(i);
-                }
-            }
-
-            // find the right place to split the name
-            int splitIndex = -1;
-            for (int i = 0; i < dirSeps.Count; i++)
+            // TarWriter normalizes separators to '/'. Keep the last prefix that
+            // fits the 155-byte field, even when characters span multiple bytes.
+            var splitIndex = -1;
+            for (var i = fullName.IndexOf('/', 0); i >= 0; i = fullName.IndexOf('/', i + 1))
             {
 #if NET6_0_OR_GREATER
-                int count = ArchiveEncoding
-                    .GetEncoding()
-                    .GetByteCount(fullName.AsSpan(0, dirSeps[i]));
+                var count = encoding.GetByteCount(fullName.AsSpan(0, i));
 #else
-                int count = ArchiveEncoding
-                    .GetEncoding()
-                    .GetByteCount(fullName.Substring(0, dirSeps[i]));
+                var count = encoding.GetByteCount(fullName.Substring(0, i));
 #endif
-                if (count <= 155)
-                {
-                    splitIndex = dirSeps[i];
-                }
-                else
+                if (count > 155)
                 {
                     break;
                 }
+                splitIndex = i;
             }
 
             if (splitIndex == -1)
@@ -180,14 +157,7 @@ internal sealed partial class TarHeader
             string namePrefix = fullName.Substring(0, splitIndex);
             string name = fullName.Substring(splitIndex + 1);
 
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) > 155)
-            {
-                throw new InvalidFormatException(
-                    $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
-                );
-            }
-
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) > 100)
+            if (encoding.GetByteCount(name) > 100)
             {
                 throw new InvalidFormatException(
                     $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
@@ -201,7 +171,7 @@ internal sealed partial class TarHeader
         }
         else
         {
-            WriteStringBytes(ArchiveEncoding.Encode(Name.NotNull("Name is null")), buffer, 100);
+            WriteStringBytes(ArchiveEncoding.Encode(fullName), buffer, 100);
         }
 
         WriteSize(buffer);
@@ -217,8 +187,6 @@ internal sealed partial class TarHeader
 
         var crc = RecalculateChecksum(buffer);
         WriteOctalBytes(crc, buffer, 148, 8);
-
-        output.Write(buffer, 0, buffer.Length);
     }
 
     private void WriteGnuTarLongLink(Stream output, byte[] buffer)

@@ -17,6 +17,31 @@ namespace SharpCompress.Test.Arj;
 public class ArjHeaderReadTests
 {
     [Theory]
+    [InlineData("", "", "")]
+    [InlineData("\0\0", "", "")]
+    [InlineData("\0comment", "", "comment")]
+    [InlineData("name", "name", "")]
+    [InlineData("name\0", "name", "")]
+    [InlineData("name\0comment", "name", "comment")]
+    [InlineData("\u0080ÿ\0é\0ignored", "\u0080ÿ", "é")]
+    public void Arj_Main_Header_Preserves_Byte_Values_And_Field_Boundaries(
+        string fields,
+        string name,
+        string comment
+    )
+    {
+        var body = new byte[30 + fields.Length];
+        body[0] = 30;
+        for (var i = 0; i < fields.Length; i++)
+        {
+            body[30 + i] = (byte)fields[i];
+        }
+        var header = new ArjMainHeader(new ArchiveEncoding()).LoadFrom(body);
+        Assert.Equal(name, header.Name);
+        Assert.Equal(comment, header.Comment);
+    }
+
+    [Theory]
     [InlineData(HostOS.Unix, 330)]
     [InlineData(HostOS.NeXT, -480)]
     public void Arj_Unix_Headers_Use_Unsigned_Seconds(HostOS host, int offset)
