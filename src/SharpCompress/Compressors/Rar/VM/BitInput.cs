@@ -23,7 +23,7 @@ internal class BitInput : IDisposable
         set => inBit = value;
     }
 
-    private readonly byte[] _privateBuffer = ArrayPool<byte>.Shared.Rent(MAX_SIZE);
+    private readonly byte[] _privateBuffer = RarBuffer.RentCleared(MAX_SIZE);
     private bool _disposed;
 
     internal BitInput() => InBuf = _privateBuffer;

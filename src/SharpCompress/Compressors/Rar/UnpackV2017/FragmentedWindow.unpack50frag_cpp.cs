@@ -52,7 +52,7 @@ internal partial class FragmentedWindow
             byte[] NewMem = null;
             while (Size >= MinSize)
             {
-                NewMem = ArrayPool<byte>.Shared.Rent(checked((int)Size));
+                NewMem = RarBuffer.RentCleared(checked((int)Size));
                 if (NewMem != null)
                 {
                     break;
@@ -60,11 +60,6 @@ internal partial class FragmentedWindow
 
                 Size -= Size / 32;
             }
-
-            // Clean the window to generate the same output when unpacking corrupt
-            // RAR files, which may access to unused areas of sliding dictionary.
-            // sharpcompress: don't need this, freshly allocated above
-            //Utility.Memset(NewMem,0,Size);
 
             Mem[BlockNum] = NewMem ?? throw new ArchiveOperationException();
             TotalSize += Size;

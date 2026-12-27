@@ -146,7 +146,7 @@ internal sealed partial class Unpack : BitInput
         byte[] NewWindow = null;
         try
         {
-            NewWindow = Fragmented ? null : ArrayPool<byte>.Shared.Rent((int)WinSize);
+            NewWindow = Fragmented ? null : RarBuffer.RentCleared((int)WinSize);
 
             if (NewWindow == null)
             {
@@ -173,11 +173,6 @@ internal sealed partial class Unpack : BitInput
 
             if (!Fragmented)
             {
-                // Clean the window to generate the same output when unpacking corrupt
-                // RAR files, which may access unused areas of sliding dictionary.
-                // sharpcompress: don't need this, freshly allocated above
-                //memset(NewWindow,0,WinSize);
-
                 // If Window is not NULL, it means that window size has grown.
                 // In solid streams we need to copy data to a new window in such case.
                 // RAR archiving code does not allow it in solid streams now,
