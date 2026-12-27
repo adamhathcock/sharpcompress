@@ -184,12 +184,24 @@ public class BcjStreamingTests
 
     [Theory]
     [MemberData(nameof(XzCases))]
-    public async Task ReadsLiblzmaEncodedXz(
-        int filterId,
-        byte[] pattern,
-        string compressed,
-        int mode
-    )
+    public Task ReadsLiblzmaEncodedXz(int filterId, byte[] pattern, string compressed, int mode) =>
+        VerifyXzReads(pattern, compressed, mode);
+
+    [Fact]
+    public async Task ReadsArm64AndDeltaInReverseFilterOrder()
+    {
+        // xz 5.8.3 -T1 --arm64 --delta=dist=4 --lzma2=dict=4KiB
+        // Decoding must undo Delta before restoring the ARM64 branch addresses.
+        const string compressed =
+            "/Td6WFoAAATm1rRGAwIKAAMBAyEBAAAAvyJ0qeAAQgAqXQAAgDkQYXZ7ISBSYew3sJc7YvJ3EzFQzMyOJVoXXhVF7k+0tBuS8gjsx0IAAADkCwtxTIWzrgABSkOOAsXFH7bzfQEAAAAABFla";
+        var pattern = new byte[] { 1, 0, 0, 0x94, 0, 0, 0, 0x90 };
+        foreach (var mode in ReadModes())
+        {
+            await VerifyXzReads(pattern, compressed, mode);
+        }
+    }
+
+    private static async Task VerifyXzReads(byte[] pattern, string compressed, int mode)
     {
         foreach (var seekable in new[] { true, false })
         {
