@@ -20,6 +20,14 @@ public partial class DecompressionStream : Stream
     private ZSTD_inBuffer_s input;
     private nuint lastDecompressResult = 0;
     private bool contextDrained = true;
+    private bool frameFound;
+    private bool reachedEndOfFrames;
+
+    /// <summary>
+    /// Whether other data can follow the last frame. The stream then ends there and leaves the
+    /// source at the first byte of that data.
+    /// </summary>
+    internal bool StopsAfterLastFrame { get; set; }
 
     public DecompressionStream(
         Stream stream,
@@ -148,7 +156,13 @@ public partial class DecompressionStream : Stream
 
             // Otherwise, read some more input
             int bytesRead;
-            if ((bytesRead = innerStream.Read(inputBuffer, 0, inputBufferSize)) == 0)
+            if (
+                (
+                    bytesRead = StopsAfterLastFrame
+                        ? ReadFrameInput()
+                        : innerStream.Read(inputBuffer, 0, inputBufferSize)
+                ) == 0
+            )
             {
                 if (checkEndOfStream && lastDecompressResult != 0)
                 {

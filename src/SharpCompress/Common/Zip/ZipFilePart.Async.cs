@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.Compressors;
+using SharpCompress.Compressors.ZStandard;
 using SharpCompress.IO;
 using SharpCompress.Providers;
 
@@ -29,6 +30,13 @@ internal abstract partial class ZipFilePart
                 cancellationToken
             )
             .ConfigureAwait(false);
+        if (decompressionStream is DecompressionStream zstandard)
+        {
+            // Only an unbounded ZIP entry shares its input with the following descriptor.
+            zstandard.StopsAfterLastFrame = Header.UsesDataDescriptor && Header.CompressedSize == 0;
+            // The decoder leaves its source open and must release its native memory with the entry.
+            return zstandard;
+        }
         if (LeaveStreamOpen)
         {
             return SharpCompressStream.CreateNonDisposing(decompressionStream);

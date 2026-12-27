@@ -95,13 +95,6 @@ public class Zip64NonSeekableTests
             }
         }
 
-        // ZStandard's streaming decoder reads beyond the frame into the ZIP descriptor.
-        // Verify that method through the seekable Archive API above instead.
-        if (compressionType == CompressionType.ZStandard)
-        {
-            return;
-        }
-
         using (var input = new ForwardOnlyStream(new MemoryStream(zip)))
         using (var reader = ReaderFactory.OpenReader(input, ReaderOptions.ForExternalStream))
         {

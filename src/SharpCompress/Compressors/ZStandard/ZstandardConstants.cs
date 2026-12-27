@@ -8,6 +8,11 @@ internal class ZstandardConstants
     public const uint MAGIC = 0xFD2FB528;
 
     /// <summary>
+    /// First of the 16 magic numbers of a skippable frame. They differ only in the last four bits.
+    /// </summary>
+    public const uint SkippableMagic = 0x184D2A50;
+
+    /// <summary>
     /// Maximum uncompressed size of a single ZStandard block: ZSTD_BLOCKSIZE_MAX = 128 KB.
     /// </summary>
     public const int BlockSizeMax = 1 << 17; // 131072 bytes
