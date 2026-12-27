@@ -30,9 +30,14 @@ internal abstract partial class ZipFilePart
                 cancellationToken
             )
             .ConfigureAwait(false);
-        // The Zstandard decoder leaves its source open by itself. Its native memory has to be
-        // released with the entry, the finalizer would come too late for many small entries.
-        if (LeaveStreamOpen && decompressionStream is not DecompressionStream)
+        if (decompressionStream is DecompressionStream zstandard)
+        {
+            // Only an unbounded ZIP entry shares its input with the following descriptor.
+            zstandard.StopsAfterLastFrame = Header.UsesDataDescriptor && Header.CompressedSize == 0;
+            // The decoder leaves its source open and must release its native memory with the entry.
+            return zstandard;
+        }
+        if (LeaveStreamOpen)
         {
             return SharpCompressStream.CreateNonDisposing(decompressionStream);
         }

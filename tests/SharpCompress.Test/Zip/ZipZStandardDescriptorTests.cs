@@ -52,23 +52,16 @@ public class ZipZStandardDescriptorTests
         return frame;
     }
 
-    private static async Task<byte[]> Decompress(Stream input, bool useAsync, long inputSize = 0)
+    private static async Task<byte[]> Decompress(Stream input, bool useAsync)
     {
-        var provider = new ZStandardCompressionProvider();
-        var context = new CompressionContext { InputSize = inputSize };
+        using var stream = new DecompressionStream(input) { StopsAfterLastFrame = true };
         using var output = new MemoryStream();
         if (useAsync)
         {
-            using var stream = await provider.CreateDecompressStreamAsync(
-                input,
-                context,
-                CancellationToken.None
-            );
             await stream.CopyToAsync(output, 81920, CancellationToken.None);
         }
         else
         {
-            using var stream = provider.CreateDecompressStream(input, context);
             stream.CopyTo(output);
         }
         return output.ToArray();
@@ -140,11 +133,52 @@ public class ZipZStandardDescriptorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Rejects_Data_After_The_Last_Frame_When_The_Size_Is_Known(bool useAsync)
+    public async Task Reading_After_Eof_Does_Not_Consume_The_Next_Frame(bool useAsync)
+    {
+        var next = CreateFrame([42]);
+        using var input = SharpCompressStream.Create(
+            new MemoryStream([.. CreateFrame([1]), .. new byte[8], .. next])
+        );
+        using var stream = new DecompressionStream(input) { StopsAfterLastFrame = true };
+        var buffer = new byte[1];
+        async Task<int> Read() =>
+            useAsync
+                ? await stream.ReadAsync(buffer, 0, 1, CancellationToken.None)
+                : stream.Read(buffer, 0, 1);
+
+        Assert.Equal(1, await Read());
+        Assert.Equal(0, await Read());
+        input.Position += 8;
+        var position = input.Position;
+        Assert.Equal(0, await Read());
+        Assert.Equal(position, input.Position);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Provider_Rejects_Trailing_Data_Regardless_Of_Input_Size(bool useAsync)
     {
         byte[] data = [.. CreateFrame(Large), 0x50, 0x4B, 0x07, 0x08, 1, 2, 3, 4];
-        using var input = new MemoryStream(data);
-        await Assert.ThrowsAsync<ZstdException>(() => Decompress(input, useAsync, data.Length));
+        var provider = new ZStandardCompressionProvider();
+        foreach (var size in new[] { -1, 0, data.Length })
+        {
+            using var input = new MemoryStream(data);
+            var context = new CompressionContext { InputSize = size };
+            using var stream = useAsync
+                ? await provider.CreateDecompressStreamAsync(input, context, CancellationToken.None)
+                : provider.CreateDecompressStream(input, context);
+            if (useAsync)
+            {
+                await Assert.ThrowsAsync<ZstdException>(() =>
+                    stream.CopyToAsync(Stream.Null, 81920, CancellationToken.None)
+                );
+            }
+            else
+            {
+                Assert.Throws<ZstdException>(() => stream.CopyTo(Stream.Null));
+            }
+        }
     }
 
     [Theory]

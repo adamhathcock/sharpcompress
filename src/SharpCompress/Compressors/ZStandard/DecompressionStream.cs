@@ -21,6 +21,7 @@ public partial class DecompressionStream : Stream
     private nuint lastDecompressResult = 0;
     private bool contextDrained = true;
     private bool frameFound;
+    private bool reachedEndOfFrames;
 
     /// <summary>
     /// Whether other data can follow the last frame. The stream then ends there and leaves the

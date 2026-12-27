@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.ZStandard.Unsafe;
-using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.ZStandard;
 
@@ -102,6 +101,11 @@ public partial class DecompressionStream
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<int> ReadFrameInputAsync(CancellationToken cancellationToken)
     {
+        if (reachedEndOfFrames)
+        {
+            return 0;
+        }
+
         if (lastDecompressResult != 0)
         {
             return await innerStream
@@ -134,10 +138,13 @@ public partial class DecompressionStream
             && (magic & 0xFFFFFFF0) != ZstandardConstants.SkippableMagic
         )
         {
-            if (innerStream is IStreamStack stack)
+            // ZIP supplies a rewindable source, including for forward-only readers.
+            // Propagate rewind failures instead of silently consuming the descriptor.
+            if (length > 0)
             {
-                stack.RewindBytes(length);
+                innerStream.Position -= length;
             }
+            reachedEndOfFrames = true;
             return 0;
         }
         frameFound = true;
