@@ -44,8 +44,9 @@ public class PpmdProperties
             ModelOrder = (props & 0x0f) + 1;
             RestorationMethod = (ModelRestorationMethod)(props >> 12);
         }
-        else if (properties.Length == 5)
+        else if (properties.Length >= 5)
         {
+            // 7-Zip ignores the bytes after the memory size. py7zr writes two of them.
             Version = PpmdVersion.H7Z;
             AllocatorSize = BinaryPrimitives.ReadInt32LittleEndian(properties.Slice(1));
             ModelOrder = properties[0];
