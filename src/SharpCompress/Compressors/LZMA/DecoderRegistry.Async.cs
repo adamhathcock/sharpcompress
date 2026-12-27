@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using SharpCompress.Common.SevenZip;
 using SharpCompress.Compressors.BZip2;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Compressors.Deflate64;
 using SharpCompress.Compressors.Filters;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.Compressors.PPMd;
@@ -93,6 +94,8 @@ internal static partial class DecoderRegistry
                 );
             case K_DEFLATE:
                 return new DeflateStream(inStreams.Single(), CompressionMode.Decompress);
+            case K_DEFLATE64:
+                return new Deflate64Stream(inStreams.Single(), CompressionMode.Decompress);
             case K_ZSTD:
                 return new DecompressionStream(inStreams.Single());
             default:

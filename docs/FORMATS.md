@@ -25,7 +25,7 @@
 | Tar.XZ             | LZMA2                                                               | Decompress          | N/A             | TarReader  | N/A             |
 | Tar.LZW            | LZW                                                                 | Decompress          | N/A             | TarReader  | N/A             |
 | GZip (single file) | DEFLATE                                                             | Both                | GZipArchive     | GZipReader | GZipWriter      |
-| 7Zip (4)           | LZMA, LZMA2, BZip2, PPMd, BCJ, BCJ2, Deflate                        | Both                | SevenZipArchive | N/A        | SevenZipWriter  |
+| 7Zip (4)           | LZMA, LZMA2, BZip2, PPMd, BCJ, BCJ2, Deflate, Deflate64             | Both                | SevenZipArchive | N/A        | SevenZipWriter  |
 
 1. For solid RAR, use `RarReader` or open a `RarArchive` and call `ExtractAllEntries()` to read in order.
 2. Zip format supports pkware and WinzipAES encryption. However, encrypted LZMA is not supported. Zip64 reading and writing are supported, including writing to non-seekable output streams using 64-bit data descriptors. Set `ZipWriterOptions.UseZip64 = true` (or `ZipWriterEntryOptions.EnableZip64 = true` for individual entries) before writing entries whose compressed or uncompressed sizes may reach 4 GiB. Deflate64, Shrink, Reduce, Implode, and XZ are only supported for reading. ZStandard is supported for reading and writing. See [Zip Format Notes](#zip-format-notes) for details on multi-volume archives and streaming behavior.
