@@ -10,13 +10,15 @@ using SharpCompress.Compressors.Xz.Filters;
 using SharpCompress.IO;
 using SharpCompress.Test.Mocks;
 using Xunit;
+using DeltaFilter = SharpCompress.Compressors.Xz.Filters.DeltaFilter;
 
 namespace SharpCompress.Test.Xz.Filters;
 
 public class BcjStreamingTests
 {
     // Generated with Python's liblzma-backed lzma.compress using the named BCJ filter,
-    // then LZMA2 (4 KiB dictionary). Each contains 64 bytes of repeated Pattern plus 01 02 03.
+    // then LZMA2 (4 KiB dictionary). ARM64, RISC-V and Delta (distance 4) were generated with
+    // xz 5.8.3. Each contains 64 bytes of repeated Pattern plus 01 02 03.
     public static TheoryData<int, byte[], string> FilterData =>
         new()
         {
@@ -85,6 +87,21 @@ public class BcjStreamingTests
                     0x76,
                 },
                 "/Td6WFoAAATm1rRGAgEGACEBAADRkmVO4ABCACFdACsSEo/xy020dAkWdmYRw4T59+I+P3S0T08NMexeC9AcAAAAAABwzHp3/6FWBwABPUO/7bulH7bzfQEAAAAABFla"
+            },
+            {
+                6,
+                new byte[] { 1, 0, 0, 0x94, 0, 0, 0, 0x90 },
+                "/Td6WFoAAATm1rRGBMEkQwoAIQEAAAAAAAAAAJbJUYzgAEIAHF0AAIA5Dy96ObRz4Ox5q/yFwqIez0pSXXmrPES8mADkCwtxTIWzrgABQEME6io/H7bzfQEAAAAABFla"
+            },
+            {
+                7,
+                new byte[] { 0xEF, 0, 0x10, 0, 0x97, 0, 0, 0, 0x93, 0x80, 0, 1, 0x13, 0, 0, 0 },
+                "/Td6WFoAAATm1rRGBMErQwsAIQEAAAAAAAAAAA8xYEHgAEIAI10Ad3/8fADw/WkA4hggZUgIrR3e6yhwmdyZt10BIuWhEWYm9BYAAOnDzwQxFC+CAAFHQ8N8a3AftvN9AQAAAAAEWVo="
+            },
+            {
+                8,
+                new byte[] { 0x0A, 0x14, 0x1E, 0x29 },
+                "/Td6WFoAAATm1rRGBMEWQwMBAyEBAAAAAAAAAA79PZ/gAEIADl0ABQWW4pecmdfnJW712AAAAABCeBXQj2NSmQABMkNw8SMiH7bzfQEAAAAABFla"
             },
         };
 
@@ -269,8 +286,18 @@ public class BcjStreamingTests
             3 => new PowerPCFilter(),
             4 => new SparcFilter(),
             5 => new IA64Filter(),
+            6 => new Arm64Filter(),
+            7 => new RiscVFilter(),
+            8 => CreateDeltaFilter(4),
             _ => throw new ArgumentOutOfRangeException(nameof(filterId)),
         };
+
+    private static DeltaFilter CreateDeltaFilter(int distance)
+    {
+        var filter = new DeltaFilter();
+        filter.Init(new[] { (byte)(distance - 1) });
+        return filter;
+    }
 
     private static void ConvertWholeBuffer(int filterId, byte[] data)
     {
@@ -294,6 +321,18 @@ public class BcjStreamingTests
                 break;
             case 5:
                 BranchExecFilter.IA64Converter(data, 0);
+                break;
+            case 6:
+                BCJFilterARM64.Convert(data, 0, false);
+                break;
+            case 7:
+                BCJFilterRISCV.Decode(data, 0);
+                break;
+            case 8:
+                for (var i = 4; i < data.Length; i++)
+                {
+                    data[i] += data[i - 4];
+                }
                 break;
         }
     }

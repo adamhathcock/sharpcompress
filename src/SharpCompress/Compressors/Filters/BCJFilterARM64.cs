@@ -13,12 +13,19 @@ internal class BCJFilterARM64 : Filter
 
     protected override int Transform(Span<byte> buffer)
     {
+        var processed = Convert(buffer, (uint)_pos, _isEncoder);
+        _pos += processed;
+        return processed;
+    }
+
+    internal static int Convert(Span<byte> buffer, uint position, bool isEncoder)
+    {
         var end = buffer.Length - 4;
         int i;
 
         for (i = 0; i <= end; i += 4)
         {
-            uint pc = (uint)(_pos + i);
+            uint pc = position + (uint)i;
             uint instr = BinaryPrimitives.ReadUInt32LittleEndian(buffer.Slice(i, 4));
 
             if ((instr >> 26) == 0x25)
@@ -27,7 +34,7 @@ internal class BCJFilterARM64 : Filter
                 instr = 0x94000000;
 
                 pc >>= 2;
-                if (!_isEncoder)
+                if (!isEncoder)
                 {
                     pc = 0U - pc;
                 }
@@ -47,7 +54,7 @@ internal class BCJFilterARM64 : Filter
                 instr &= 0x9000001F;
 
                 pc >>= 12;
-                if (!_isEncoder)
+                if (!isEncoder)
                 {
                     pc = 0U - pc;
                 }
@@ -60,7 +67,6 @@ internal class BCJFilterARM64 : Filter
             }
         }
 
-        _pos += i;
         return i;
     }
 }
