@@ -204,6 +204,7 @@ private package reference in `src/SharpCompress/SharpCompress.csproj`).
 ### Performance Considerations
 - Use [sharpcompress-performance](.agents/skills/sharpcompress-performance/SKILL.md) for optimization work, pooling or decoder reuse, profiling, benchmarks and regression analysis.
 - Remove redundant work first. Preserve stream ownership, error handling and cancellation. Never size `stackalloc` from archive input.
+- Treat pooled storage as uninitialized. Use `RentCleared` for codec state that requires zeros, or validate every read against initialized history. Test dirty, oversized rentals and resets. See [buffers and reuse](.agents/skills/sharpcompress-performance/references/diagnostics.md#buffers-and-reuse).
 - Verify correctness outside timed runs and compare each isolated change against a Release baseline.
 
 ## Testing

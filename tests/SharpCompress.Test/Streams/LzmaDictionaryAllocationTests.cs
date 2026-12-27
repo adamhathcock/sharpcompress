@@ -14,6 +14,32 @@ namespace SharpCompress.Test.Streams;
 public class LzmaDictionaryAllocationTests
 {
     [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    [InlineData(4096)]
+    public async Task Lzma_Reset_Rejects_Distances_Outside_New_History(int distance)
+    {
+        using var window = new OutWindow();
+        window.Create(4096);
+        window.SetLimit(4096);
+        for (var i = 0; i < 4096; i++)
+        {
+            window.PutByte(0xAA);
+        }
+        window.Reset();
+        Assert.Equal(0, window.GetByte(0));
+        window.SetLimit(4);
+        window.PutByte(42);
+        Assert.Throws<DataErrorException>(() => window.GetByte(distance));
+        Assert.Throws<DataErrorException>(() => window.CopyBlock(distance, 2));
+        await Assert.ThrowsAsync<DataErrorException>(() =>
+            window.CopyBlockAsync(distance, 2, CancellationToken.None).AsTask()
+        );
+        Assert.Equal(1, window.Total);
+        Assert.Equal(42, window.GetByte(0));
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

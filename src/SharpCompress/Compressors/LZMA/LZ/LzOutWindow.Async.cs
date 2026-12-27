@@ -88,6 +88,7 @@ internal partial class OutWindow : IAsyncDisposable
         CancellationToken cancellationToken = default
     )
     {
+        ValidateDistance(distance);
         var rem = len;
         var pos = (distance < _pos ? _pos : _pos + _windowSize) - distance - 1;
         var targetSize = HasSpace ? (int)Math.Min(rem, _limit - _total) : 0;

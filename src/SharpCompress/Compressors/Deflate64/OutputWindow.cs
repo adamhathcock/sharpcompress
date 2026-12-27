@@ -29,9 +29,7 @@ internal sealed class OutputWindow : IDisposable
 
     public OutputWindow()
     {
-        _window = ArrayPool<byte>.Shared.Rent(WINDOW_SIZE);
-        // Preserve the zero-initialized history of the old array.
-        _window.AsSpan(0, WINDOW_SIZE).Clear();
+        _window = ArrayPool<byte>.Shared.RentCleared(WINDOW_SIZE);
     }
 
     public void Dispose()
