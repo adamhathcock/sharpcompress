@@ -110,8 +110,6 @@ internal sealed partial class ReaderService
             }
         }
 
-        throw new InvalidFormatException(
-            "Cannot determine compressed stream type.  Supported Reader Formats: Arc, Arj, Zip, GZip, BZip2, Tar, Rar, LZip, XZ, ZStandard"
-        );
+        throw new InvalidFormatException(UnsupportedFormatMessage);
     }
 }
