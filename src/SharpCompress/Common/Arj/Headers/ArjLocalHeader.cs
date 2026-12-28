@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,6 +11,10 @@ namespace SharpCompress.Common.Arj.Headers;
 public partial class ArjLocalHeader : ArjHeader
 {
     public ArchiveEncoding ArchiveEncoding { get; }
+
+    // The reader's ArchiveEncoding, which takes precedence over the constructor's.
+    internal IArchiveEncoding? NameEncoding { get; set; }
+
     public long DataStartPosition { get; protected set; }
 
     public byte ArchiverVersionNumber { get; set; }
@@ -127,19 +130,16 @@ public partial class ArjLocalHeader : ArjHeader
             }
         }
 
-        Name = Encoding.ASCII.GetString(
-            headerBytes,
-            offset,
-            Array.IndexOf(headerBytes, (byte)0, offset) - offset
-        );
-        offset += Name.Length + 1;
+        var encoding = NameEncoding ?? ArchiveEncoding;
 
-        Comment = Encoding.ASCII.GetString(
-            headerBytes,
-            offset,
-            Array.IndexOf(headerBytes, (byte)0, offset) - offset
-        );
-        offset += Comment.Length + 1;
+        // Advance by bytes: a decoded string can be shorter than its encoded form.
+        var nameLength = Array.IndexOf(headerBytes, (byte)0, offset) - offset;
+        Name = encoding.Decode(headerBytes, offset, nameLength);
+        offset += nameLength + 1;
+
+        var commentLength = Array.IndexOf(headerBytes, (byte)0, offset) - offset;
+        Comment = encoding.Decode(headerBytes, offset, commentLength);
+        offset += commentLength + 1;
 
         return this;
     }
