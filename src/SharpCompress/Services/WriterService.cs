@@ -32,7 +32,7 @@ internal sealed class WriterService(IFactoryCatalog catalog) : IWriterService
     {
         fileInfo.NotNull(nameof(fileInfo));
         return OpenWriter(
-            fileInfo.OpenWrite(),
+            fileInfo.Open(FileMode.Create, FileAccess.Write),
             archiveType,
             writerOptions.WithLeaveStreamOpen(false)
         );

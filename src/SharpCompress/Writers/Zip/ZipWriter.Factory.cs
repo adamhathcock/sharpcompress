@@ -17,7 +17,13 @@ public partial class ZipWriter : IWriterOpenable<ZipWriterOptions>
     public static IWriter OpenWriter(FileInfo fileInfo, ZipWriterOptions writerOptions)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        return new ZipWriter(fileInfo.OpenWrite(), writerOptions with { LeaveStreamOpen = false });
+        return new ZipWriter(
+            fileInfo.Open(FileMode.Create, FileAccess.Write),
+            writerOptions with
+            {
+                LeaveStreamOpen = false,
+            }
+        );
     }
 
     public static IWriter OpenWriter(Stream stream, ZipWriterOptions writerOptions)

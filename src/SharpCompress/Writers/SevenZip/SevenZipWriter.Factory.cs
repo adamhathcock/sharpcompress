@@ -23,7 +23,7 @@ public partial class SevenZipWriter : IWriterOpenable<SevenZipWriterOptions>
     {
         fileInfo.NotNull(nameof(fileInfo));
         return new SevenZipWriter(
-            fileInfo.OpenWrite(),
+            fileInfo.Open(FileMode.Create, FileAccess.Write),
             writerOptions with
             {
                 LeaveStreamOpen = false,

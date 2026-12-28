@@ -17,7 +17,13 @@ public partial class GZipWriter : IWriterOpenable<GZipWriterOptions>
     public static IWriter OpenWriter(FileInfo fileInfo, GZipWriterOptions writerOptions)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        return new GZipWriter(fileInfo.OpenWrite(), writerOptions with { LeaveStreamOpen = false });
+        return new GZipWriter(
+            fileInfo.Open(FileMode.Create, FileAccess.Write),
+            writerOptions with
+            {
+                LeaveStreamOpen = false,
+            }
+        );
     }
 
     public static IWriter OpenWriter(Stream stream, GZipWriterOptions writerOptions)

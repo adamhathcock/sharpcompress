@@ -17,7 +17,13 @@ public partial class TarWriter : IWriterOpenable<TarWriterOptions>
     public static IWriter OpenWriter(FileInfo fileInfo, TarWriterOptions writerOptions)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        return new TarWriter(fileInfo.OpenWrite(), writerOptions with { LeaveStreamOpen = false });
+        return new TarWriter(
+            fileInfo.Open(FileMode.Create, FileAccess.Write),
+            writerOptions with
+            {
+                LeaveStreamOpen = false,
+            }
+        );
     }
 
     public static IWriter OpenWriter(Stream stream, TarWriterOptions writerOptions)
