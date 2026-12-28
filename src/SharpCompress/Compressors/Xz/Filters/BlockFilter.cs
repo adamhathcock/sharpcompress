@@ -71,7 +71,8 @@ public abstract partial class BlockFilter : ReadOnlyStream
         var filterType = (FilterTypes)reader.ReadXZInteger();
         if (!FILTER_MAP.TryGetValue(filterType, out var createFilter))
         {
-            throw new NotImplementedException($"Filter {filterType} has not yet been implemented");
+            // Same exception as for other unsupported compression methods (ZIP, 7z coders).
+            throw new NotSupportedException($"XZ filter 0x{(ulong)filterType:X2} is not supported");
         }
 
         var filter = createFilter();
