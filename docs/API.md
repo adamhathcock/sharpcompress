@@ -586,6 +586,10 @@ using (var archive = ZipArchive.OpenArchive("file.zip"))
 
 `CheckCrc` validates archive-level payload checksums when the format stores reliable metadata, such as ZIP CRC32 values. Formats without payload checksums skip this validation. Decompressor integrity checks that are required to decode a stream may still fail even when `CheckCrc` is disabled.
 
+For compressed TAR, the final `MoveToNextEntry` or `MoveToNextEntryAsync` can
+report a wrapper integrity error. See [compressed TAR extraction](USAGE.md#extract-a-compressed-tar-archive)
+for supported wrappers, the trailing padding limit, and early disposal behavior.
+
 Set `MaxEntryBytes` to cap each entry's output and `MaxTotalBytes` to cap the combined output of a single extraction call. These options apply to sync and async archive and reader extraction methods that accept `ExtractionOptions`, including archive-entry `WriteTo` overloads that write to a stream. Both accept non-negative byte counts and default to `null` (unlimited). A limit of zero permits empty entries.
 
 The limits count payload bytes actually copied, not archive-reported sizes. Exceeding a limit throws `ExtractionException` before writing beyond it. Extraction is not rolled back: completed files and a partial file may remain. A forward-only reader is cancelled on a limit failure and cannot continue. Limits do not cap the number of files, decoder memory, or disk space used by filesystem metadata.

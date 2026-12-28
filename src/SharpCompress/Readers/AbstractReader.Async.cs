@@ -35,6 +35,10 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         }
     }
 
+    // The enumerator spans many moves, each of which can have a different token.
+    // A token captured by GetAsyncEnumerator would only describe the first move.
+    internal CancellationToken CurrentMoveCancellationToken { get; private set; }
+
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<bool> MoveToNextEntryAsync(CancellationToken cancellationToken = default)
     {
@@ -46,24 +50,32 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         {
             throw new ReaderCancelledException("Reader has been cancelled.");
         }
-        if (_entriesForCurrentReadStreamAsync is null)
+        CurrentMoveCancellationToken = cancellationToken;
+        try
         {
-            return await LoadStreamForReadingAsync(
-                    await RequestInitialStreamAsync(cancellationToken).ConfigureAwait(false)
-                )
-                .ConfigureAwait(false);
+            if (_entriesForCurrentReadStreamAsync is null)
+            {
+                return await LoadStreamForReadingAsync(
+                        await RequestInitialStreamAsync(cancellationToken).ConfigureAwait(false)
+                    )
+                    .ConfigureAwait(false);
+            }
+            if (!_wroteCurrentEntry)
+            {
+                await SkipEntryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            _wroteCurrentEntry = false;
+            if (await NextEntryForCurrentStreamAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+            _completed = true;
+            return false;
         }
-        if (!_wroteCurrentEntry)
+        finally
         {
-            await SkipEntryAsync(cancellationToken).ConfigureAwait(false);
+            CurrentMoveCancellationToken = default;
         }
-        _wroteCurrentEntry = false;
-        if (await NextEntryForCurrentStreamAsync(cancellationToken).ConfigureAwait(false))
-        {
-            return true;
-        }
-        _completed = true;
-        return false;
     }
 
     protected async ValueTask<bool> LoadStreamForReadingAsync(Stream stream)

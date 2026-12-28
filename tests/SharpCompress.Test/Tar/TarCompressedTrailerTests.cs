@@ -6,7 +6,9 @@ using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Providers;
 using SharpCompress.Readers;
+using SharpCompress.Readers.Tar;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
@@ -58,29 +60,46 @@ public class TarCompressedTrailerTests : TestBase
     {
         var data = CorruptTrailer(fileName, type);
 
+        using var source = new MemoryStream(data);
+        using var forward = new ForwardOnlyStream(source);
+        var extracted = 0;
         if (async)
         {
-            using var asyncStream = new AsyncOnlyStream(new MemoryStream(data));
+            using var asyncStream = new AsyncOnlyStream(forward, disposeStream: false);
+            await using var reader = await ReaderFactory.OpenAsyncReader(
+                asyncStream,
+                ReaderOptions.ForExternalStream,
+                CancellationToken.None
+            );
             await Assert.ThrowsAnyAsync<SharpCompressException>(async () =>
             {
-                await using var reader = await ReaderFactory.OpenAsyncReader(
-                    asyncStream,
-                    ReaderOptions.ForExternalStream,
-                    CancellationToken.None
-                );
-                while (await reader.MoveToNextEntryAsync(CancellationToken.None)) { }
+                while (await reader.MoveToNextEntryAsync(CancellationToken.None))
+                {
+                    if (!reader.Entry.IsDirectory)
+                    {
+                        await reader.WriteEntryToAsync(Stream.Null, CancellationToken.None);
+                        extracted++;
+                    }
+                }
             });
         }
         else
         {
-            using var stream = new MemoryStream(data);
-            var options = ReaderOptions.ForExternalStream;
+            using var reader = ReaderFactory.OpenReader(forward, ReaderOptions.ForExternalStream);
             Assert.ThrowsAny<SharpCompressException>(() =>
             {
-                using var reader = ReaderFactory.OpenReader(stream, options);
-                while (reader.MoveToNextEntry()) { }
+                while (reader.MoveToNextEntry())
+                {
+                    if (!reader.Entry.IsDirectory)
+                    {
+                        reader.WriteEntryTo(Stream.Null);
+                        extracted++;
+                    }
+                }
             });
         }
+        Assert.Equal(3, extracted);
+        Assert.True(forward.CanRead);
     }
 
     [Theory]
@@ -120,7 +139,8 @@ public class TarCompressedTrailerTests : TestBase
     )
     {
         var data = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, fileName));
-        using var stream = new MemoryStream(data);
+        using var source = new MemoryStream(data);
+        using var stream = new ForwardOnlyStream(source);
         var options = new ReaderOptions { LeaveStreamOpen = false };
         var entries = 0;
 
@@ -150,30 +170,29 @@ public class TarCompressedTrailerTests : TestBase
             reader.Dispose();
         }
 
+        Assert.False(stream.CanRead);
         Assert.True(entries > 0, $"{type}: no entries");
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Tar_Reader_Does_Not_Decompress_A_Long_Tail_After_The_End_Marker(bool async)
+    [InlineData(false, 1 << 20)]
+    [InlineData(true, 1 << 20)]
+    [InlineData(false, (1 << 20) + 1)]
+    [InlineData(true, (1 << 20) + 1)]
+    [InlineData(false, 4 << 20)]
+    [InlineData(true, 4 << 20)]
+    public async Task GZip_Validates_Through_The_Exact_Trailing_Limit(bool async, int tail)
     {
-        // A valid TAR followed by 4 MiB of zeros inside the same gzip member, with a corrupt
-        // CRC. Reading that tail to reach the trailer would let a decompression bomb appended
-        // after the end-of-archive marker cost unbounded CPU, so the reader stops at 1 MiB and
-        // leaves the trailer unchecked.
-        var tar = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar"));
+        // One directory and the first zero block, followed by exactly 'tail' bytes.
         using var compressed = new MemoryStream();
         using (var gzip = new GZipStream(compressed, CompressionMode.Compress))
         {
-            gzip.Write(tar, 0, tar.Length);
-            var zeros = new byte[4 << 20];
-            gzip.Write(zeros, 0, zeros.Length);
+            using var tar = CreateDecoder(tail);
+            tar.CopyTo(gzip);
         }
         var data = compressed.ToArray();
         data[data.Length - 8] ^= 0x01;
 
-        var entries = 0;
         if (async)
         {
             using var asyncStream = new AsyncOnlyStream(new MemoryStream(data));
@@ -182,9 +201,16 @@ public class TarCompressedTrailerTests : TestBase
                 ReaderOptions.ForExternalStream,
                 CancellationToken.None
             );
-            while (await reader.MoveToNextEntryAsync(CancellationToken.None))
+            Assert.True(await reader.MoveToNextEntryAsync());
+            if (tail == 1 << 20)
             {
-                entries++;
+                await Assert.ThrowsAsync<ZlibException>(async () =>
+                    await reader.MoveToNextEntryAsync()
+                );
+            }
+            else
+            {
+                Assert.False(await reader.MoveToNextEntryAsync());
             }
         }
         else
@@ -193,12 +219,231 @@ public class TarCompressedTrailerTests : TestBase
                 new MemoryStream(data),
                 ReaderOptions.ForExternalStream
             );
-            while (reader.MoveToNextEntry())
+            Assert.True(reader.MoveToNextEntry());
+            if (tail == 1 << 20)
             {
-                entries++;
+                Assert.Throws<ZlibException>(() => reader.MoveToNextEntry());
+            }
+            else
+            {
+                Assert.False(reader.MoveToNextEntry());
             }
         }
-        Assert.True(entries > 0);
+    }
+
+    [Theory]
+    [InlineData(false, 1 << 20)]
+    [InlineData(true, 1 << 20)]
+    [InlineData(false, 2 << 20)]
+    [InlineData(true, 2 << 20)]
+    public async Task Trailer_Read_Probes_At_Most_One_Byte_Past_Limit(bool async, int tail)
+    {
+        var decoder = CreateDecoder(tail);
+        using var source = new MemoryStream();
+        var reader = CreateReader(source, decoder);
+        if (async)
+        {
+            await using (reader)
+            {
+                Assert.True(await reader.MoveToNextEntryAsync());
+                Assert.False(await reader.MoveToNextEntryAsync());
+                Assert.Equal(1, decoder.Disposals);
+            }
+        }
+        else
+        {
+            using (reader)
+            {
+                Assert.True(reader.MoveToNextEntry());
+                Assert.False(reader.MoveToNextEntry());
+                Assert.Equal(1, decoder.Disposals);
+            }
+        }
+        Assert.Equal(1, decoder.Disposals);
+        Assert.Equal(Math.Min(tail, (1 << 20) + 1), decoder.TailBytes);
+        Assert.Equal(tail == 1 << 20, decoder.SawEof);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Early_Stop_Releases_Decoder_Without_Draining(bool async)
+    {
+        var decoder = CreateDecoder(512);
+        using var source = new MemoryStream();
+        var reader = CreateReader(source, decoder);
+        if (async)
+        {
+            await using (reader)
+            {
+                Assert.True(await reader.MoveToNextEntryAsync());
+            }
+        }
+        else
+        {
+            using (reader)
+            {
+                Assert.True(reader.MoveToNextEntry());
+            }
+        }
+        Assert.Equal(1, decoder.Disposals);
+        Assert.Equal(0, decoder.TailBytes);
+        Assert.True(source.CanRead);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Trailer_Read_Failure_Survives_Decoder_Disposal(bool async)
+    {
+        var decoder = CreateDecoder(512);
+        decoder.FailReadAndDispose = true;
+        using var source = new MemoryStream();
+        var reader = CreateReader(source, decoder);
+        if (async)
+        {
+            await using (reader)
+            {
+                Assert.True(await reader.MoveToNextEntryAsync());
+                await Assert.ThrowsAsync<IOException>(async () =>
+                    await reader.MoveToNextEntryAsync()
+                );
+            }
+        }
+        else
+        {
+            using (reader)
+            {
+                Assert.True(reader.MoveToNextEntry());
+                Assert.Throws<IOException>(() => reader.MoveToNextEntry());
+            }
+        }
+        Assert.Equal(1, decoder.Disposals);
+    }
+
+    [Fact]
+    public async Task Trailer_Read_Uses_The_Final_Move_Token()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var decoder = CreateDecoder(65536);
+        decoder.CancelDuringRead = cancellation;
+        using var source = new MemoryStream();
+        await using (var reader = CreateReader(source, decoder))
+        {
+            Assert.True(await reader.MoveToNextEntryAsync(CancellationToken.None));
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                await reader.MoveToNextEntryAsync(cancellation.Token)
+            );
+            Assert.Equal(cancellation.Token, error.CancellationToken);
+            Assert.Equal(cancellation.Token, decoder.TailToken);
+            Assert.Equal(1, decoder.Disposals);
+        }
+        Assert.Equal(1, decoder.Disposals);
+    }
+
+    [Theory]
+    [InlineData(CompressionType.LZip)]
+    [InlineData(CompressionType.Lzw)]
+    public async Task Unchecked_Wrappers_Are_Released_Without_Trailing_Reads(CompressionType type)
+    {
+        var decoder = CreateDecoder(512);
+        using var source = new MemoryStream();
+        await using (var reader = CreateReader(source, decoder, type))
+        {
+            Assert.True(await reader.MoveToNextEntryAsync());
+            Assert.False(await reader.MoveToNextEntryAsync());
+        }
+        Assert.Equal(0, decoder.TailBytes);
+        Assert.Equal(1, decoder.Disposals);
+    }
+
+    private static TarReader CreateReader(
+        Stream source,
+        TrackingDecoder decoder,
+        CompressionType type = CompressionType.GZip
+    ) =>
+        new(
+            source,
+            ReaderOptions.ForExternalStream with
+            {
+                Providers = CompressionProviderRegistry.Default.With(
+                    new TestProvider(type, decoder)
+                ),
+            },
+            type
+        );
+
+    private static TrackingDecoder CreateDecoder(int tail)
+    {
+        // Keep the fixture's first directory header, then a zero end block and a known tail.
+        var data = new byte[1024 + tail];
+        using var input = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar"));
+        input.ReadExact(data, 0, 512);
+        return new TrackingDecoder(data);
+    }
+
+    private sealed class TestProvider(CompressionType type, Stream decoder)
+        : CompressionProviderBase
+    {
+        public override CompressionType CompressionType => type;
+        public override bool SupportsCompression => false;
+        public override bool SupportsDecompression => true;
+
+        public override Stream CreateCompressStream(Stream destination, int compressionLevel) =>
+            throw new NotSupportedException();
+
+        public override Stream CreateDecompressStream(Stream source) => decoder;
+    }
+
+    private sealed class TrackingDecoder(byte[] data) : MemoryStream(data)
+    {
+        public int Disposals { get; private set; }
+        public int TailBytes { get; private set; }
+        public bool SawEof { get; private set; }
+        public bool FailReadAndDispose { get; set; }
+        public CancellationTokenSource? CancelDuringRead { get; set; }
+        public CancellationToken TailToken { get; private set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Position < 1024)
+            {
+                return base.Read(buffer, offset, count);
+            }
+            if (FailReadAndDispose)
+            {
+                throw new IOException("Trailer read failed.");
+            }
+            var read = base.Read(buffer, offset, count);
+            TailBytes += read;
+            SawEof = read == 0;
+            return read;
+        }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            if (Position >= 1024)
+            {
+                TailToken = cancellationToken;
+                CancelDuringRead?.Cancel();
+            }
+            return Task.FromResult(Read(buffer, offset, count));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            Disposals++;
+            if (FailReadAndDispose)
+            {
+                throw new InvalidOperationException("Decoder disposal failed.");
+            }
+        }
     }
 
     /// <summary>

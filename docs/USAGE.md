@@ -205,6 +205,17 @@ using (var reader = ReaderFactory.OpenReader(stream))
 }
 ```
 
+For `.tar.gz`, `.tar.bz2`, `.tar.xz`, and `.tar.zst`, advance the reader until
+`MoveToNextEntry()` or `MoveToNextEntryAsync()` returns `false`. The final
+call can report a checksum or size error after the last file has been written.
+Stopping early releases the decoder without reading ahead to verify the trailer.
+
+The reader checks for the end of the compressed stream through up to 1 MiB of
+decompressed padding after the TAR end marker. It reads at most one more byte
+to distinguish a longer tail from EOF. With a longer tail, enumeration can
+finish successfully without verifying the trailer. Plain TAR, `.tar.Z`, and
+`.tar.lz` do not perform this extra read.
+
 ### Read a single entry as a stream
 
 ```C#

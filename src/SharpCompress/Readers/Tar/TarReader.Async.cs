@@ -1,6 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Common;
 using SharpCompress.Common.Tar;
 using SharpCompress.IO;
 
@@ -9,11 +12,15 @@ namespace SharpCompress.Readers.Tar;
 public partial class TarReader
 {
     /// <summary>
-    /// Returns entries asynchronously for streams that only support async reads.
-    /// Uses async decompression for compressed tar archives (gzip, bzip2, zstandard, etc.).
+    /// Enumerate TAR entries and check the wrapper trailer on normal completion.
     /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     protected override async IAsyncEnumerable<TarEntry> GetEntriesAsync(Stream stream)
     {
+        if (compressionType != CompressionType.None)
+        {
+            decoder = stream;
+        }
         var entries = TarEntry.GetEntriesAsync(
             StreamingMode.Streaming,
             stream,
@@ -26,29 +33,56 @@ public partial class TarReader
             yield return entry;
         }
 
-        // See GetEntries: check the compressed stream's trailer at the end of the archive.
-        if (
-            ChecksCompressedStreamEnd
-            && await ReadToEndWithinLimitAsync(stream).ConfigureAwait(false)
-        )
+        // Stopping early skips this block. Reader disposal still owns the decoder.
+        if (decoder is null)
         {
-            await stream.DisposeAsync().ConfigureAwait(false);
+            yield break;
         }
+        bool reachedEnd;
+        try
+        {
+            reachedEnd =
+                ChecksCompressedStreamEnd
+                && await ReadToEndWithinLimitAsync(stream, CurrentMoveCancellationToken)
+                    .ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                await TakeDecoder(false)!.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Preserve the original read failure or cancellation.
+            }
+            throw;
+        }
+        await TakeDecoder(reachedEnd)!.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static async ValueTask<bool> ReadToEndWithinLimitAsync(Stream stream)
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private static async ValueTask<bool> ReadToEndWithinLimitAsync(
+        Stream stream,
+        CancellationToken cancellationToken
+    )
     {
         var buffer = new byte[16384];
-        long total = 0;
-        int read;
-        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) > 0)
+        // One extra byte distinguishes EOF exactly at the limit from a longer tail.
+        var remaining = MaxTrailingBytes + 1;
+        while (remaining > 0)
         {
-            total += read;
-            if (total > MaxTrailingBytes)
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = await stream
+                .ReadAsync(buffer, 0, Math.Min(remaining, buffer.Length), cancellationToken)
+                .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (read == 0)
             {
-                return false;
+                return true;
             }
+            remaining -= read;
         }
-        return true;
+        return false;
     }
 }
