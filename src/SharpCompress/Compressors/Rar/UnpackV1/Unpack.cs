@@ -709,7 +709,7 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
 
                             for (var i = 0; i < FilteredDataSize; i++)
                             {
-                                FilteredData[i] = NextPrg.GlobalData[FilteredDataOffset + i];
+                                FilteredData[i] = rarVM.Mem[FilteredDataOffset + i];
                             }
 
                             I++;
@@ -1186,7 +1186,8 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
             FiltPos = lastFilter; // use the same filter as last time
         }
 
-        if (FiltPos > filters.Count || FiltPos > oldFilterLengths.Count)
+        // FiltPos is unsigned in unrar: a negative value is out of range too.
+        if (FiltPos < 0 || FiltPos > filters.Count || FiltPos > oldFilterLengths.Count)
         {
             return (false);
         }
@@ -1223,6 +1224,13 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
             Filter.ExecCount++; // ->ExecCount++;
         }
 
+        // Like unrar, reuse the places of filters already applied and limit the number of
+        // pending filters, so corrupt data cannot grow this list without bounds.
+        prgStack.RemoveAll(filter => filter is null);
+        if (prgStack.Count > MAX3_UNPACK_FILTERS)
+        {
+            return false;
+        }
         prgStack.Add(StackFilter);
         StackFilter.ExecCount = Filter.ExecCount; // ->ExecCount;
 
@@ -1365,7 +1373,7 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
             }
 
             var DataSize = RarVM.ReadData(Inp);
-            if (DataSize > RarVM.VM_GLOBALMEMSIZE - RarVM.VM_FIXEDGLOBALSIZE)
+            if (DataSize < 0 || DataSize > RarVM.VM_GLOBALMEMSIZE - RarVM.VM_FIXEDGLOBALSIZE)
             {
                 return (false);
             }
@@ -1374,9 +1382,7 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
             if (CurSize < DataSize + RarVM.VM_FIXEDGLOBALSIZE)
             {
                 // StackFilter->Prg.GlobalData.Add(DataSize+VM_FIXEDGLOBALSIZE-CurSize);
-                StackFilter.Program.GlobalData.SetSize(
-                    DataSize + RarVM.VM_FIXEDGLOBALSIZE - CurSize
-                );
+                StackFilter.Program.GlobalData.SetSize(DataSize + RarVM.VM_FIXEDGLOBALSIZE);
             }
 
             var offset = RarVM.VM_FIXEDGLOBALSIZE;

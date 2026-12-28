@@ -30,6 +30,9 @@ internal sealed class RarVM : BitInput
 
     public const int VM_FIXEDGLOBALSIZE = 64;
 
+    // unrar: MAX3_UNPACK_CHANNELS
+    private const int MAX3_UNPACK_CHANNELS = 1024;
+
     private const int regCount = 8;
     private static readonly VMStandardFilterSignature[] StandardFilterSignatures =
     {
@@ -974,11 +977,17 @@ internal sealed class RarVM : BitInput
                     var channels = R[0] & unchecked((int)0xFFffFFff);
                     var srcPos = 0;
                     var border = (dataSize * 2) & unchecked((int)0xFFffFFff);
-                    SetValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
-                    if (dataSize >= VM_GLOBALMEMADDR / 2)
+                    // Checks of unrar 5.x. If they fail, the data is left unfiltered: 0x20 stays 0.
+                    if (
+                        dataSize < 0
+                        || dataSize >= VM_GLOBALMEMADDR / 2
+                        || channels <= 0
+                        || channels > MAX3_UNPACK_CHANNELS
+                    )
                     {
                         break;
                     }
+                    SetValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
 
                     //		 bytes from same channels are grouped to continual data blocks,
                     //		 so we need to place them back to their interleaving positions
@@ -1007,11 +1016,19 @@ internal sealed class RarVM : BitInput
                     var channels = 3;
                     var srcPos = 0;
                     var destDataPos = dataSize;
-                    SetValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
-                    if (dataSize >= VM_GLOBALMEMADDR / 2 || posR < 0)
+                    // Checks of unrar 5.x. If they fail, the data is left unfiltered: 0x20 stays 0.
+                    if (
+                        dataSize < 3
+                        || dataSize >= VM_GLOBALMEMADDR / 2
+                        || width < 0
+                        || width > dataSize
+                        || posR < 0
+                        || posR > 2
+                    )
                     {
                         break;
                     }
+                    SetValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
                     for (var curChannel = 0; curChannel < channels; curChannel++)
                     {
                         long prevByte = 0;
@@ -1071,11 +1088,17 @@ internal sealed class RarVM : BitInput
                     var destDataPos = dataSize;
 
                     //byte *SrcData=Mem,*DestData=SrcData+DataSize;
-                    SetValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
-                    if (dataSize >= VM_GLOBALMEMADDR / 2)
+                    // Checks of unrar 5.x. If they fail, the data is left unfiltered: 0x20 stays 0.
+                    if (
+                        dataSize < 0
+                        || dataSize >= VM_GLOBALMEMADDR / 2
+                        || channels <= 0
+                        || channels > 128
+                    )
                     {
                         break;
                     }
+                    SetValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
                     for (var curChannel = 0; curChannel < channels; curChannel++)
                     {
                         long prevByte = 0;

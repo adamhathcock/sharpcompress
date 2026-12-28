@@ -572,7 +572,7 @@ internal sealed partial class Unpack
 
                             for (var i = 0; i < FilteredDataSize; i++)
                             {
-                                FilteredData[i] = NextPrg.GlobalData[FilteredDataOffset + i];
+                                FilteredData[i] = rarVM.Mem[FilteredDataOffset + i];
                             }
 
                             I++;
