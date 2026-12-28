@@ -17,7 +17,8 @@ internal static class FileNameDecoder
 
         var low = 0;
         var high = 0;
-        var highByte = GetChar(name, encPos++);
+        // The bounds checks follow unrar's EncodeFileName::Decode: a truncated name ends early.
+        var highByte = encPos < name.Length ? GetChar(name, encPos++) : 0;
         var buf = new StringBuilder();
         while (encPos < name.Length)
         {
@@ -29,16 +30,28 @@ internal static class FileNameDecoder
             switch (flags >> 6)
             {
                 case 0:
+                    if (encPos >= name.Length)
+                    {
+                        break;
+                    }
                     buf.Append((char)(GetChar(name, encPos++)));
                     ++decPos;
                     break;
 
                 case 1:
+                    if (encPos >= name.Length)
+                    {
+                        break;
+                    }
                     buf.Append((char)(GetChar(name, encPos++) + (highByte << 8)));
                     ++decPos;
                     break;
 
                 case 2:
+                    if (encPos + 1 >= name.Length)
+                    {
+                        break;
+                    }
                     low = GetChar(name, encPos);
                     high = GetChar(name, encPos + 1);
                     buf.Append((char)((high << 8) + low));
@@ -47,9 +60,17 @@ internal static class FileNameDecoder
                     break;
 
                 case 3:
+                    if (encPos >= name.Length)
+                    {
+                        break;
+                    }
                     var length = GetChar(name, encPos++);
                     if ((length & 0x80) != 0)
                     {
+                        if (encPos >= name.Length)
+                        {
+                            break;
+                        }
                         var correction = GetChar(name, encPos++);
                         for (
                             length = (length & 0x7f) + 2;
