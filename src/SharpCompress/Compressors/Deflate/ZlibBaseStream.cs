@@ -318,6 +318,15 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
                         return;
                     }
 
+                    // The caller stopped before the end of the data: the next input bytes are
+                    // still compressed data, not the trailer, so there is nothing to validate.
+                    // A truncated stream still fails in the trailer read, because its input is
+                    // exhausted.
+                    if (!_readCompleted && !nomoreinput)
+                    {
+                        return;
+                    }
+
                     ReadGzipTrailer();
                 }
                 else
@@ -421,6 +430,15 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
                 {
                     // workitem 8501: handle edge case (decompress empty stream)
                     if (_z.TotalBytesOut == 0L && !_readCompleted && !_isLaterGzipMember)
+                    {
+                        return;
+                    }
+
+                    // The caller stopped before the end of the data: the next input bytes are
+                    // still compressed data, not the trailer, so there is nothing to validate.
+                    // A truncated stream still fails in the trailer read, because its input is
+                    // exhausted.
+                    if (!_readCompleted && !nomoreinput)
                     {
                         return;
                     }
