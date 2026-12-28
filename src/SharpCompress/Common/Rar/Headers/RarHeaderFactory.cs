@@ -15,6 +15,9 @@ public partial class RarHeaderFactory
     private Rar5CryptoInfo? _cryptInfo;
     private CryptKey5? _headerKey;
     private string? _headerPassword;
+
+    // Streaming mode: the packed data of the last file header, read by the entry's consumer
+    private ReadOnlySubStream? _packedData;
     internal Rar5KeyCache KeyCache { get; } = new();
 
     private CryptKey5 GetHeaderKey()
@@ -47,6 +50,7 @@ public partial class RarHeaderFactory
         _cryptInfo = null;
         _headerKey = null;
         _headerPassword = null;
+        _packedData = null;
         // Keep the password/salt/iteration-keyed KDF cache across scans.
     }
 
@@ -72,6 +76,15 @@ public partial class RarHeaderFactory
 
     private RarHeader? TryReadNextHeader(Stream stream)
     {
+        // The consumer of the previous entry may stop before the end of its packed data, for
+        // example a stored entry whose packed size is larger than its size (encryption pads it).
+        // Skip the rest, like unrar seeks to the next header.
+        if (_packedData is not null)
+        {
+            _packedData.Skip();
+            _packedData = null;
+        }
+
         RarCrcBinaryReader reader;
         if (!IsEncrypted)
         {
@@ -209,10 +222,12 @@ public partial class RarHeaderFactory
                         break;
                     case StreamingMode.Streaming:
                         {
-                            fh.PackedStream = new ReadOnlySubStream(
+                            var packedData = new ReadOnlySubStream(
                                 reader.BaseStream,
                                 fh.CompressedSize
                             );
+                            _packedData = packedData;
+                            fh.PackedStream = packedData;
                         }
                         break;
                     default:
