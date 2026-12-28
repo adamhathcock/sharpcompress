@@ -123,12 +123,14 @@ internal class MarkingBinaryReader(Stream stream)
         DoReadRarVIntUInt32((maxBytes - 1) * 7);
 
     public ushort ReadRarVIntUInt16(int maxBytes = 3) =>
-        // hopefully this gets inlined
-        checked((ushort)DoReadRarVIntUInt32((maxBytes - 1) * 7));
+        (ushort)CheckVIntRange(DoReadRarVIntUInt32((maxBytes - 1) * 7), ushort.MaxValue);
 
     public byte ReadRarVIntByte(int maxBytes = 2) =>
-        // hopefully this gets inlined
-        checked((byte)DoReadRarVIntUInt32((maxBytes - 1) * 7));
+        (byte)CheckVIntRange(DoReadRarVIntUInt32((maxBytes - 1) * 7), byte.MaxValue);
+
+    // A vint that does not fit the field is malformed input, not an OverflowException.
+    internal static uint CheckVIntRange(uint value, uint maxValue) =>
+        value <= maxValue ? value : throw new InvalidFormatException("rar vint value is too large");
 
     private uint DoReadRarVIntUInt32(int maxShift)
     {

@@ -45,12 +45,14 @@ internal partial class FileHeader
             .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
-        var lvalue = checked(
-            (long)
-                await reader
-                    .ReadRarVIntAsync(cancellationToken: cancellationToken)
-                    .ConfigureAwait(false)
-        );
+        var unpackedSize = await reader
+            .ReadRarVIntAsync(cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        if (unpackedSize > long.MaxValue)
+        {
+            throw new InvalidFormatException("rar5 unpacked size is too large");
+        }
+        var lvalue = (long)unpackedSize;
 
         UncompressedSize = HasFlag(FileFlagsV5.UNPACKED_SIZE_UNKNOWN) ? long.MaxValue : lvalue;
 

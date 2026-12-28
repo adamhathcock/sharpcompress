@@ -37,7 +37,12 @@ internal partial class FileHeader : RarHeader
     {
         Flags = reader.ReadRarVIntUInt16();
 
-        var lvalue = checked((long)reader.ReadRarVInt());
+        var unpackedSize = reader.ReadRarVInt();
+        if (unpackedSize > long.MaxValue)
+        {
+            throw new InvalidFormatException("rar5 unpacked size is too large");
+        }
+        var lvalue = (long)unpackedSize;
 
         // long.MaxValue causes the unpack code to finish when the input stream is exhausted
         UncompressedSize = HasFlag(FileFlagsV5.UNPACKED_SIZE_UNKNOWN) ? long.MaxValue : lvalue;
