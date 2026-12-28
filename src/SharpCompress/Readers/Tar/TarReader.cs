@@ -1,17 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.Tar;
-using SharpCompress.Compressors;
-using SharpCompress.Compressors.BZip2;
 using SharpCompress.Compressors.Deflate;
-using SharpCompress.Compressors.LZMA;
-using SharpCompress.Compressors.Lzw;
-using SharpCompress.Compressors.Xz;
-using SharpCompress.Compressors.ZStandard;
 using SharpCompress.IO;
 using SharpCompress.Providers;
 
@@ -21,7 +14,7 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
 {
     private readonly CompressionType compressionType;
     private readonly Stream? ownedSource;
-    private readonly Stream? decodedProbe;
+    private Stream? decoder;
     private bool disposed;
 
     internal TarReader(
@@ -35,13 +28,27 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
     {
         this.compressionType = compressionType;
         this.ownedSource = ownedSource;
-        this.decodedProbe = decodedProbe;
+        decoder = decodedProbe;
+        ReusesProbe = decodedProbe is not null;
         // A live decoder may have read ahead. Only its decoded header is replayed.
         Volume = new TarVolume(stream, options, rewind: decodedProbe is null);
     }
 
     public override TarVolume Volume { get; }
-    internal bool ReusesProbe => decodedProbe is not null;
+    internal bool ReusesProbe { get; }
+
+    // Detach before disposal: validation can throw, and reader disposal must not retry it.
+    private Stream? TakeDecoder(bool reachedEnd)
+    {
+        var stream = decoder;
+        decoder = null;
+        if (!reachedEnd && stream is GZipStream gzip)
+        {
+            // A partial read leaves compressed data where Dispose expects the trailer.
+            gzip.BaseStream.SkipTrailerValidation = true;
+        }
+        return stream;
+    }
 
     public override void Dispose()
     {
@@ -54,7 +61,7 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         {
             try
             {
-                decodedProbe?.Dispose();
+                TakeDecoder(reachedEnd: false)?.Dispose();
             }
             finally
             {
@@ -78,9 +85,9 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         {
             try
             {
-                if (decodedProbe is not null)
+                if (TakeDecoder(reachedEnd: false) is { } stream)
                 {
-                    await decodedProbe.DisposeAsync().ConfigureAwait(false);
+                    await stream.DisposeAsync().ConfigureAwait(false);
                 }
             }
             finally
@@ -99,11 +106,18 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
 
     protected override Stream RequestInitialStream()
     {
-        if (decodedProbe is not null)
+        if (decoder is not null)
         {
-            return decodedProbe;
+            return decoder;
         }
         var stream = base.RequestInitialStream();
+        if (compressionType == CompressionType.None)
+        {
+            return stream;
+        }
+        // GetEntries disposes the decompressor at the end of the archive; the volume's
+        // stream must stay open until the reader itself is disposed.
+        var source = SharpCompressStream.CreateNonDisposing(stream);
 
         var providers = Options.Providers;
 
@@ -111,21 +125,20 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         {
             CompressionType.BZip2 => providers.CreateDecompressStream(
                 CompressionType.BZip2,
-                stream
+                source
             ),
             CompressionType.GZip => providers.CreateDecompressStream(
                 CompressionType.GZip,
-                stream,
+                source,
                 CompressionContext.FromStream(stream).WithReaderOptions(Options)
             ),
             CompressionType.ZStandard => providers.CreateDecompressStream(
                 CompressionType.ZStandard,
-                stream
+                source
             ),
-            CompressionType.LZip => providers.CreateDecompressStream(CompressionType.LZip, stream),
-            CompressionType.Xz => providers.CreateDecompressStream(CompressionType.Xz, stream),
-            CompressionType.Lzw => providers.CreateDecompressStream(CompressionType.Lzw, stream),
-            CompressionType.None => stream,
+            CompressionType.LZip => providers.CreateDecompressStream(CompressionType.LZip, source),
+            CompressionType.Xz => providers.CreateDecompressStream(CompressionType.Xz, source),
+            CompressionType.Lzw => providers.CreateDecompressStream(CompressionType.Lzw, source),
             _ => throw new NotSupportedException("Invalid compression type: " + compressionType),
         };
     }
@@ -134,59 +147,67 @@ public partial class TarReader : AbstractReader<TarEntry, TarVolume>
         CancellationToken cancellationToken = default
     )
     {
-        if (decodedProbe is not null)
+        if (decoder is not null)
         {
             // Replaying the buffered header can complete without any cancellable I/O.
             cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<Stream>(decodedProbe);
+            return new ValueTask<Stream>(decoder);
         }
         var stream = base.RequestInitialStream();
+        if (compressionType == CompressionType.None)
+        {
+            return new ValueTask<Stream>(stream);
+        }
+        // See RequestInitialStream: the decompressor is disposed at the end of the archive.
+        var source = SharpCompressStream.CreateNonDisposing(stream);
         var providers = Options.Providers;
 
         return compressionType switch
         {
             CompressionType.BZip2 => providers.CreateDecompressStreamAsync(
                 CompressionType.BZip2,
-                stream,
+                source,
                 cancellationToken
             ),
             CompressionType.GZip => providers.CreateDecompressStreamAsync(
                 CompressionType.GZip,
-                stream,
+                source,
                 CompressionContext.FromStream(stream).WithReaderOptions(Options),
                 cancellationToken
             ),
             CompressionType.ZStandard => providers.CreateDecompressStreamAsync(
                 CompressionType.ZStandard,
-                stream,
+                source,
                 cancellationToken
             ),
             CompressionType.LZip => providers.CreateDecompressStreamAsync(
                 CompressionType.LZip,
-                stream,
+                source,
                 cancellationToken
             ),
             CompressionType.Xz => providers.CreateDecompressStreamAsync(
                 CompressionType.Xz,
-                stream,
+                source,
                 cancellationToken
             ),
             CompressionType.Lzw => providers.CreateDecompressStreamAsync(
                 CompressionType.Lzw,
-                stream,
+                source,
                 cancellationToken
             ),
-            CompressionType.None => new ValueTask<Stream>(stream),
             _ => throw new NotSupportedException("Invalid compression type: " + compressionType),
         };
     }
 
-    protected override IEnumerable<TarEntry> GetEntries(Stream stream) =>
-        TarEntry.GetEntries(
-            StreamingMode.Streaming,
-            stream,
-            compressionType,
-            Options.ArchiveEncoding,
-            Options
-        );
+    // LZW has no check and LZip skips trailer validation on the TAR reader's probe stream.
+    private bool ChecksCompressedStreamEnd =>
+        compressionType
+            is CompressionType.GZip
+                or CompressionType.BZip2
+                or CompressionType.Xz
+                or CompressionType.ZStandard;
+
+    // Ordinary TAR record padding is small. Bound the work needed to reach the trailer
+    // when unrelated compressed data follows the TAR end marker.
+    private const int MaxTrailingBytes = 1 << 20;
 }
