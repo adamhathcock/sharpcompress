@@ -15,19 +15,9 @@ public partial class IA64Filter
     ) => ReadBaseAsync(buffer, offset, count, cancellationToken);
 
 #if !LEGACY_DOTNET
-    public override async ValueTask<int> ReadAsync(
+    public override ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default
-    )
-    {
-        if (
-            BaseStream is BcjFilterStream filter
-            && filter.TryReadBuffered(buffer, cancellationToken, out var read)
-        )
-        {
-            return read;
-        }
-        return await BaseStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-    }
+    ) => ReadBaseAsync(buffer, cancellationToken);
 #endif
 }

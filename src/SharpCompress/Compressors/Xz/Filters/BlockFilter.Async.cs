@@ -7,6 +7,23 @@ namespace SharpCompress.Compressors.Xz.Filters;
 
 public abstract partial class BlockFilter
 {
+#if !LEGACY_DOTNET
+    internal async ValueTask<int> ReadBaseAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            BaseStream is BcjFilterStream filter
+            && filter.TryReadBuffered(buffer, cancellationToken, out var read)
+        )
+        {
+            return read;
+        }
+        return await BaseStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+    }
+#endif
+
     internal Task<int> ReadBaseAsync(
         byte[] buffer,
         int offset,
