@@ -10,6 +10,27 @@ namespace SharpCompress.Test.Zip;
 
 public class ZipWriterDirectoryTests : TestBase
 {
+    [Theory]
+    [InlineData(65534)]
+    [InlineData(65535)]
+    public void ZipWriter_EntryCountAtZip64Sentinel_CanBeReopened(int count)
+    {
+        using var memoryStream = new MemoryStream();
+        var options = new ZipWriterOptions(CompressionType.None) { LeaveStreamOpen = true };
+        using (var writer = new ZipWriter(memoryStream, options))
+        {
+            for (var i = 0; i < count; i++)
+            {
+                writer.WriteDirectory($"d{i}", TestTime.Local);
+            }
+        }
+
+        memoryStream.Position = 0;
+        using var archive = ZipArchive.OpenArchive(memoryStream);
+
+        Assert.Equal(count, archive.Entries.Count());
+    }
+
     [Fact]
     public void ZipWriter_WriteDirectory_CreatesDirectoryEntry()
     {
