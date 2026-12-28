@@ -108,9 +108,7 @@ internal ref struct Zip64ExtendedInformationExtraField(ReadOnlySpan<byte> data)
 
         if (relativeHeaderOffset == uint.MaxValue)
         {
-            RelativeOffsetOfEntryHeader = BinaryPrimitives.ReadInt64LittleEndian(
-                bytes.Slice(currentIndex)
-            );
+            RelativeOffsetOfEntryHeader = ReadOffset(bytes.Slice(currentIndex));
             currentIndex += 8;
         }
 
@@ -128,6 +126,18 @@ internal ref struct Zip64ExtendedInformationExtraField(ReadOnlySpan<byte> data)
             throw new ArchiveException("Zip64 entry size exceeds the supported range.");
         }
         return (long)size;
+    }
+
+    // The offset is used to seek to the local header; a value above long.MaxValue would become a
+    // negative position.
+    private static long ReadOffset(ReadOnlySpan<byte> bytes)
+    {
+        var offset = BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+        if (offset > long.MaxValue)
+        {
+            throw new ArchiveException("Zip64 local header offset exceeds the supported range.");
+        }
+        return (long)offset;
     }
 
     /// <summary>

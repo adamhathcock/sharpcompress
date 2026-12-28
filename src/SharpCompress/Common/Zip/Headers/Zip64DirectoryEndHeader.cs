@@ -23,8 +23,8 @@ internal partial class Zip64DirectoryEndHeader : ZipHeader
         FirstVolumeWithDirectory = reader.ReadUInt32();
         TotalNumberOfEntriesInDisk = (long)reader.ReadUInt64();
         TotalNumberOfEntries = (long)reader.ReadUInt64();
-        DirectorySize = (long)reader.ReadUInt64();
-        DirectoryStartOffsetRelativeToDisk = (long)reader.ReadUInt64();
+        DirectorySize = ValidateDirectoryField(reader.ReadUInt64());
+        DirectoryStartOffsetRelativeToDisk = ValidateDirectoryField(reader.ReadUInt64());
         // Extensible data is not interpreted. Consume it without allocating from its declared size.
         var remaining =
             SizeOfDirectoryEndRecord - SIZE_OF_FIXED_HEADER_DATA_EXCEPT_SIGNATURE_AND_SIZE_FIELDS;
@@ -61,6 +61,17 @@ internal partial class Zip64DirectoryEndHeader : ZipHeader
             throw new InvalidFormatException("Invalid ZIP64 end record size.");
         }
         return (long)size;
+    }
+
+    // The central directory size and offset are used to seek; a value above long.MaxValue
+    // would become a negative position.
+    private static long ValidateDirectoryField(ulong value)
+    {
+        if (value > long.MaxValue)
+        {
+            throw new InvalidFormatException("Invalid ZIP64 central directory size or offset.");
+        }
+        return (long)value;
     }
 
     private const int SIZE_OF_FIXED_HEADER_DATA_EXCEPT_SIGNATURE_AND_SIZE_FIELDS = 44;

@@ -222,6 +222,17 @@ internal partial class ZipHeaderFactory
             case StreamingMode.Seekable:
             {
                 entryHeader.DataStartPosition = stream.Position;
+                // A size that is negative or ends beyond long.MaxValue would move the stream
+                // before the entry or wrap around to a negative position.
+                if (
+                    entryHeader.CompressedSize < 0
+                    || entryHeader.CompressedSize > long.MaxValue - stream.Position
+                )
+                {
+                    throw new ArchiveException(
+                        "Zip entry compressed size exceeds the supported range."
+                    );
+                }
                 stream.Position += entryHeader.CompressedSize;
                 break;
             }
