@@ -1,6 +1,7 @@
 #nullable disable
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -76,6 +77,10 @@ public sealed partial class XZStream : XZReadOnlyStream
     public bool HeaderIsRead { get; private set; }
     private XZBlock _currentBlock;
 
+    // Unpadded and uncompressed size of every block of the current stream decoded so far,
+    // checked against its Index.
+    private readonly List<(ulong UnpaddedSize, ulong UncompressedSize)> _blockSizes = new();
+
     private bool _endOfStream;
 
     public override int Read(byte[] buffer, int offset, int count)
@@ -102,6 +107,7 @@ public sealed partial class XZStream : XZReadOnlyStream
 
             ReadIndex();
             ReadFooter();
+            ValidateIndexAndFooter();
             if (!StartNextStream(ReadNextHeader()))
             {
                 return bytesRead;
@@ -135,10 +141,48 @@ public sealed partial class XZStream : XZReadOnlyStream
 
     private void ReadIndex() => Index = XZIndex.FromStream(BaseStream, true);
 
-    // TODO verify Index
     private void ReadFooter() => Footer = XZFooter.FromStream(BaseStream);
 
-    // TODO verify footer
+    // Checks the Index and Stream Footer of the current stream against its header and blocks.
+    private void ValidateIndexAndFooter()
+    {
+        if (Footer.BackwardSize != Index.IndexSize)
+        {
+            throw new InvalidFormatException("Backward Size does not match the Index size");
+        }
+
+        // The Stream Header flags were validated as { 0x00, check type }; the footer must match.
+        var footerFlags = Footer.StreamFlags;
+        if (
+            footerFlags is null
+            || footerFlags.Length != 2
+            || footerFlags[0] != 0
+            || footerFlags[1] != (byte)Header.BlockCheckType
+        )
+        {
+            throw new InvalidFormatException("Stream Header and Stream Footer flags differ");
+        }
+
+        if (Index.NumberOfRecords != (ulong)_blockSizes.Count)
+        {
+            throw new InvalidFormatException("Index record count does not match the Blocks");
+        }
+
+        for (var i = 0; i < _blockSizes.Count; i++)
+        {
+            var record = Index.Records[i];
+            if (
+                record.UnpaddedSize != _blockSizes[i].UnpaddedSize
+                || record.UncompressedSize != _blockSizes[i].UncompressedSize
+            )
+            {
+                throw new InvalidFormatException("Index record does not match the Block");
+            }
+        }
+
+        // A concatenated stream that follows has its own blocks and Index.
+        _blockSizes.Clear();
+    }
 
     private int ReadBlocks(byte[] buffer, int offset, int count)
     {
@@ -177,6 +221,10 @@ public sealed partial class XZStream : XZReadOnlyStream
 
     private void NextBlock()
     {
+        if (_currentBlock is { IsComplete: true })
+        {
+            _blockSizes.Add((_currentBlock.UnpaddedBlockSize, _currentBlock.DecompressedBytes));
+        }
         _currentBlock?.Dispose();
         _currentBlock = new XZBlock(BaseStream, Header.BlockCheckType, Header.BlockCheckSize);
     }

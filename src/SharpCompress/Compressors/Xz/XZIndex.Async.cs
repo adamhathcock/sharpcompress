@@ -38,11 +38,11 @@ public partial class XZIndex
             .ConfigureAwait(false);
         for (ulong i = 0; i < NumberOfRecords; i++)
         {
-            Records.Add(
-                await XZIndexRecord
-                    .FromBinaryReaderAsync(_reader, cancellationToken)
-                    .ConfigureAwait(false)
-            );
+            var record = await XZIndexRecord
+                .FromBinaryReaderAsync(_reader, cancellationToken)
+                .ConfigureAwait(false);
+            ValidateRecord(record);
+            Records.Add(record);
         }
         await SkipPaddingAsync(cancellationToken).ConfigureAwait(false);
         await VerifyCrc32Async(cancellationToken).ConfigureAwait(false);
@@ -59,11 +59,11 @@ public partial class XZIndex
 
     private async ValueTask SkipPaddingAsync(CancellationToken cancellationToken = default)
     {
-        var bytes = (int)(_reader.BaseStream.Position - StreamStartPosition) % 4;
-        if (bytes > 0)
+        var padding = GetPaddingSize(_reader.BaseStream.Position - StreamStartPosition);
+        if (padding > 0)
         {
             var paddingBytes = await _reader
-                .ReadBytesAsync(4 - bytes, cancellationToken)
+                .ReadBytesAsync(padding, cancellationToken)
                 .ConfigureAwait(false);
             if (paddingBytes.Any(b => b != 0))
             {
@@ -77,6 +77,6 @@ public partial class XZIndex
         var crc = await _reader
             .BaseStream.ReadLittleEndianUInt32Async(cancellationToken)
             .ConfigureAwait(false);
-        // TODO verify this matches
+        VerifyCrc32(crc);
     }
 }
