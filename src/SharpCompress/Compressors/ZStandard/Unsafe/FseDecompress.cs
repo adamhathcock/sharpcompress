@@ -358,6 +358,7 @@ public static unsafe partial class Methods
         void* cSrc,
         nuint cSrcSize,
         uint maxLog,
+        uint maxSymbolValue,
         void* workSpace,
         nuint wkspSize,
         int bmi2
@@ -366,10 +367,14 @@ public static unsafe partial class Methods
         byte* istart = (byte*)cSrc;
         byte* ip = istart;
         uint tableLog;
-        uint maxSymbolValue = 255;
         FSE_DecompressWksp* wksp = (FSE_DecompressWksp*)workSpace;
         nuint dtablePos = (nuint)(sizeof(FSE_DecompressWksp) / sizeof(uint));
         uint* dtable = (uint*)workSpace + dtablePos;
+        if (maxSymbolValue > 255)
+        {
+            return unchecked((nuint)(-(int)ZSTD_ErrorCode.ZSTD_error_maxSymbolValue_tooLarge));
+        }
+
         if (wkspSize < (nuint)sizeof(FSE_DecompressWksp))
         {
             return unchecked((nuint)(-(int)ZSTD_ErrorCode.ZSTD_error_GENERIC));
@@ -469,6 +474,7 @@ public static unsafe partial class Methods
         void* cSrc,
         nuint cSrcSize,
         uint maxLog,
+        uint maxSymbolValue,
         void* workSpace,
         nuint wkspSize
     )
@@ -479,6 +485,7 @@ public static unsafe partial class Methods
             cSrc,
             cSrcSize,
             maxLog,
+            maxSymbolValue,
             workSpace,
             wkspSize,
             0
@@ -491,6 +498,7 @@ public static unsafe partial class Methods
         void* cSrc,
         nuint cSrcSize,
         uint maxLog,
+        uint maxSymbolValue,
         void* workSpace,
         nuint wkspSize,
         int bmi2
@@ -502,6 +510,7 @@ public static unsafe partial class Methods
             cSrc,
             cSrcSize,
             maxLog,
+            maxSymbolValue,
             workSpace,
             wkspSize
         );

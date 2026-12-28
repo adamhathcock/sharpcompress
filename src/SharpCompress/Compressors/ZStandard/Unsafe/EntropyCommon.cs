@@ -85,6 +85,10 @@ public static unsafe partial class Methods
         }
 
         assert(hbSize >= 8);
+        // Last position at which a 4-byte read stays inside the input. Reads are clamped here,
+        // and bits needed past the end of the input push bitCount above 32, which is rejected
+        // below as corruption (ported from zstd commit da39a838e2, after v1.6.0).
+        byte* ilimit = iend - 4;
         memset(normalizedCounter, 0, (*maxSVPtr + 1) * sizeof(short));
         bitStream = MEM_readLE32(ip);
         nbBits = (int)((bitStream & 0xF) + 5);
@@ -109,22 +113,34 @@ public static unsafe partial class Methods
                  * Avoid UB by setting the high bit to 1.
                  */
                 int repeats = (int)(ZSTD_countTrailingZeros32(~bitStream | 0x80000000) >> 1);
+                bool repeatOverflow = false;
                 while (repeats >= 12)
                 {
                     charnum += 3 * 12;
-                    if (ip <= iend - 7)
+                    /* Stop once the repeat run passes the symbol limit. */
+                    if (charnum >= maxSV1)
+                    {
+                        repeatOverflow = true;
+                        break;
+                    }
+
+                    if (ip <= ilimit - 3)
                     {
                         ip += 3;
                     }
                     else
                     {
-                        bitCount -= (int)(8 * (iend - 7 - ip));
-                        bitCount &= 31;
-                        ip = iend - 4;
+                        bitCount -= (int)(8 * (ilimit - 3 - ip));
+                        ip = ilimit;
                     }
 
-                    bitStream = MEM_readLE32(ip) >> bitCount;
+                    bitStream = bitCount < 32 ? MEM_readLE32(ip) >> bitCount : 0;
                     repeats = (int)(ZSTD_countTrailingZeros32(~bitStream | 0x80000000) >> 1);
+                }
+
+                if (repeatOverflow)
+                {
+                    break;
                 }
 
                 charnum += (uint)(3 * repeats);
@@ -138,7 +154,8 @@ public static unsafe partial class Methods
                     break;
                 }
 
-                if (ip <= iend - 7 || ip + (bitCount >> 3) <= iend - 4)
+                assert(ip <= ilimit);
+                if (ip <= ilimit - 3 || ilimit - ip >= bitCount >> 3)
                 {
                     assert(bitCount >> 3 <= 3);
                     ip += bitCount >> 3;
@@ -146,12 +163,11 @@ public static unsafe partial class Methods
                 }
                 else
                 {
-                    bitCount -= (int)(8 * (iend - 4 - ip));
-                    bitCount &= 31;
-                    ip = iend - 4;
+                    bitCount -= (int)(8 * (ilimit - ip));
+                    ip = ilimit;
                 }
 
-                bitStream = MEM_readLE32(ip) >> bitCount;
+                bitStream = bitCount < 32 ? MEM_readLE32(ip) >> bitCount : 0;
             }
 
             {
@@ -203,19 +219,19 @@ public static unsafe partial class Methods
                     break;
                 }
 
-                if (ip <= iend - 7 || ip + (bitCount >> 3) <= iend - 4)
+                assert(ip <= ilimit);
+                if (ip <= ilimit - 3 || ilimit - ip >= bitCount >> 3)
                 {
                     ip += bitCount >> 3;
                     bitCount &= 7;
                 }
                 else
                 {
-                    bitCount -= (int)(8 * (iend - 4 - ip));
-                    bitCount &= 31;
-                    ip = iend - 4;
+                    bitCount -= (int)(8 * (ilimit - ip));
+                    ip = ilimit;
                 }
 
-                bitStream = MEM_readLE32(ip) >> bitCount;
+                bitStream = bitCount < 32 ? MEM_readLE32(ip) >> bitCount : 0;
             }
         }
 
@@ -382,12 +398,16 @@ public static unsafe partial class Methods
                 return unchecked((nuint)(-(int)ZSTD_ErrorCode.ZSTD_error_srcSize_wrong));
             }
 
+            /* The FSE symbols are the weights themselves, so a table description naming a
+             * symbol above the largest valid weight (12, checked below) is corrupted, even if
+             * the stream never outputs it (ported from zstd commit 8c24c160a9, after v1.6.0). */
             oSize = FSE_decompress_wksp_bmi2(
                 huffWeight,
                 hwSize - 1,
                 ip + 1,
                 iSize,
                 6,
+                12,
                 workSpace,
                 wkspSize,
                 bmi2
