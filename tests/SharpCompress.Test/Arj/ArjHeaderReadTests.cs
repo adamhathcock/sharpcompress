@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -9,6 +10,7 @@ using SharpCompress.Common.Arj;
 using SharpCompress.Common.Arj.Headers;
 using SharpCompress.Crypto;
 using SharpCompress.Readers;
+using SharpCompress.Readers.Arj;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
@@ -39,6 +41,62 @@ public class ArjHeaderReadTests
         var header = new ArjMainHeader(new ArchiveEncoding()).LoadFrom(body);
         Assert.Equal(name, header.Name);
         Assert.Equal(comment, header.Comment);
+    }
+
+    [Fact]
+    public void Arj_Local_Header_Decodes_Name_And_Comment_With_ArchiveEncoding()
+    {
+        var body = LocalHeaderBody(Encoding.UTF8.GetBytes("caf\u00e9.txt\0r\u00e9sum\u00e9\0"));
+        var encoding = new ArchiveEncoding { Default = Encoding.UTF8 };
+
+        var header = new ArjLocalHeader(encoding).LoadFrom(body);
+
+        Assert.Equal("caf\u00e9.txt", header.Name);
+        Assert.Equal("r\u00e9sum\u00e9", header.Comment);
+    }
+
+    [Fact]
+    public async Task Arj_Reader_Uses_ArchiveEncoding_From_Options()
+    {
+        var latin1 = Encoding.GetEncoding(28591);
+        var mainHeader = new byte[32];
+        mainHeader[0] = 30;
+        var archive = new MemoryStream();
+        WriteHeader(archive, mainHeader);
+        WriteHeader(archive, LocalHeaderBody(latin1.GetBytes("caf\u00e9.txt\0\0")));
+        archive.Write([0x60, 0xEA, 0, 0], 0, 4);
+        var options = new ReaderOptions
+        {
+            ArchiveEncoding = new ArchiveEncoding { Default = latin1 },
+        };
+
+        var bytes = archive.ToArray();
+
+        using var reader = ArjReader.OpenReader(new MemoryStream(bytes), options);
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("caf\u00e9.txt", reader.Entry.Key);
+
+        var input = new MemoryStream(bytes);
+        await using var other = (IAsyncReader)ArjReader.OpenReader(input, options);
+        Assert.True(await other.MoveToNextEntryAsync());
+        Assert.Equal("caf\u00e9.txt", other.Entry.Key);
+    }
+
+    private static byte[] LocalHeaderBody(byte[] nameAndComment)
+    {
+        var body = new byte[30 + nameAndComment.Length];
+        body[0] = 30;
+        nameAndComment.CopyTo(body, 30);
+        return body;
+    }
+
+    private static void WriteHeader(Stream archive, byte[] body)
+    {
+        archive.Write([0x60, 0xEA], 0, 2);
+        archive.Write(BitConverter.GetBytes((ushort)body.Length), 0, 2);
+        archive.Write(body, 0, body.Length);
+        archive.Write(BitConverter.GetBytes(Crc32Stream.Compute(body)), 0, 4);
+        archive.Write([0, 0], 0, 2);
     }
 
     [Theory]
