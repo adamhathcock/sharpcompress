@@ -111,7 +111,7 @@ internal class DataReader
         Offset += (int)size;
     }
 
-    public void SkipData() => SkipData(checked((long)ReadNumber()));
+    public void SkipData() => SkipData(ReadSize());
 
     public ulong ReadNumber()
     {
@@ -143,6 +143,20 @@ internal class DataReader
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// Reads a number that is used as a size or an offset and therefore must fit in a long.
+    /// </summary>
+    public long ReadSize()
+    {
+        var value = ReadNumber();
+        if (value > long.MaxValue)
+        {
+            throw new InvalidFormatException("Invalid 7z size or offset.");
+        }
+
+        return (long)value;
     }
 
     public int ReadNum()

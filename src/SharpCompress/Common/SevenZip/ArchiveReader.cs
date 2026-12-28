@@ -55,6 +55,8 @@ internal partial class ArchiveReader
 
     private ulong ReadNumber() => _currentReader.ReadNumber();
 
+    private long ReadSize() => _currentReader.ReadSize();
+
     internal int ReadNum() => _currentReader.ReadNum();
 
     private uint ReadUInt32() => _currentReader.ReadUInt32();
@@ -157,7 +159,12 @@ internal partial class ArchiveReader
         {
             if (defined[i])
             {
-                action(i, checked((long)ReadUInt64()));
+                var startPos = ReadUInt64();
+                if (startPos > long.MaxValue)
+                {
+                    throw new InvalidFormatException("Invalid 7z start position.");
+                }
+                action(i, (long)startPos);
             }
             else
             {
@@ -399,7 +406,7 @@ internal partial class ArchiveReader
         {
             packCrCs = null!;
 
-            dataOffset = checked((long)ReadNumber());
+            dataOffset = ReadSize();
 
             var numPackStreams = ReadNum();
 
@@ -408,7 +415,7 @@ internal partial class ArchiveReader
             packSizes = new List<long>(numPackStreams);
             for (var i = 0; i < numPackStreams; i++)
             {
-                var size = checked((long)ReadNumber());
+                var size = ReadSize();
                 packSizes.Add(size);
             }
 
@@ -472,7 +479,7 @@ internal partial class ArchiveReader
                 var numOutStreams = folder.GetNumOutStreams();
                 for (var j = 0; j < numOutStreams; j++)
                 {
-                    var size = checked((long)ReadNumber());
+                    var size = ReadSize();
                     folder._unpackSizes.Add(size);
                 }
                 if (!folder.CheckStructure())
@@ -580,7 +587,7 @@ internal partial class ArchiveReader
                 {
                     if (type == BlockType.Size)
                     {
-                        var size = checked((long)ReadNumber());
+                        var size = ReadSize();
                         if (size > folders[i].GetUnpackSize() - sum)
                         {
                             throw new InvalidFormatException("Invalid 7z substream size.");
@@ -678,39 +685,76 @@ internal partial class ArchiveReader
         try
         {
             dataOffset = long.MinValue;
-            packSizes = null!;
-            packCrCs = null!;
-            folders = null!;
+            // Each part is optional, so start from "no pack streams, no folders" instead of
+            // null. Callers index these lists without further checks.
+            packSizes = [];
+            packCrCs = [];
+            folders = [];
             numUnpackStreamsInFolders = null!;
             unpackSizes = null!;
             digests = null!;
 
+            // Like 7-Zip, accept PackInfo, UnpackInfo and SubStreamsInfo at most once and in
+            // this order. lastPart is the last part read so far; End stands for "none yet".
+            var lastPart = BlockType.End;
             for (; ; )
             {
                 switch (ReadId())
                 {
                     case BlockType.End:
+                        ValidatePackStreamCount(folders, packSizes);
+                        if (numUnpackStreamsInFolders is null)
+                        {
+                            // Without SubStreamsInfo every folder holds one stream.
+                            numUnpackStreamsInFolders = new List<int>(folders.Count);
+                            unpackSizes = new List<long>(folders.Count);
+                            digests = new List<uint?>(folders.Count);
+                            foreach (var folder in folders)
+                            {
+                                numUnpackStreamsInFolders.Add(1);
+                                unpackSizes.Add(folder.GetUnpackSize());
+                                digests.Add(folder._unpackCrc);
+                            }
+                        }
                         return;
-                    case BlockType.PackInfo:
+                    case BlockType.PackInfo when lastPart == BlockType.End:
                         ReadPackInfo(out dataOffset, out packSizes, out packCrCs);
+                        lastPart = BlockType.PackInfo;
                         break;
-                    case BlockType.UnpackInfo:
+                    case BlockType.UnpackInfo when lastPart is BlockType.End or BlockType.PackInfo:
                         ReadUnpackInfo(dataVector, out folders);
+                        lastPart = BlockType.UnpackInfo;
                         break;
-                    case BlockType.SubStreamsInfo:
+                    case BlockType.SubStreamsInfo when lastPart != BlockType.SubStreamsInfo:
                         ReadSubStreamsInfo(
-                            folders!,
+                            folders,
                             out numUnpackStreamsInFolders,
                             out unpackSizes,
                             out digests
                         );
+                        lastPart = BlockType.SubStreamsInfo;
                         break;
                     default:
-                        throw new InvalidFormatException();
+                        throw new InvalidFormatException("Invalid 7z streams info.");
                 }
             }
         }
         finally { }
+    }
+
+    private static void ValidatePackStreamCount(List<CFolder> folders, List<long> packSizes)
+    {
+        // Folders take their pack streams in order from PackInfo; reject folders that refer
+        // to more pack streams than PackInfo declares (or to any, if it is missing).
+        long numPackStreams = 0;
+        foreach (var folder in folders)
+        {
+            numPackStreams += folder._packStreams.Count;
+        }
+        if (numPackStreams > packSizes.Count)
+        {
+            throw new InvalidFormatException("7z folders refer to missing pack streams.");
+        }
     }
 
     private static int GetMetadataSize(CFolder folder)
@@ -833,6 +877,7 @@ internal partial class ArchiveReader
                     myPackSizes[i] = packSize;
                     dataStartPos += packSize;
                 }
+                packIndex += myPackSizes.Length;
 
                 // The decoded header bytes outlive this decoder, but its pooled
                 // input and dictionary buffers must be released after parsing.
@@ -978,7 +1023,7 @@ internal partial class ArchiveReader
                     break;
                 }
 
-                var size = checked((long)ReadNumber()); // TODO: throw invalid data on negative
+                var size = ReadSize();
                 var oldPos = _currentReader.Offset;
                 switch (type)
                 {
