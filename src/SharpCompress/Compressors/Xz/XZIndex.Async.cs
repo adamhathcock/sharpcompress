@@ -59,11 +59,11 @@ public partial class XZIndex
 
     private async ValueTask SkipPaddingAsync(CancellationToken cancellationToken = default)
     {
-        var bytes = (int)(_reader.BaseStream.Position - StreamStartPosition) % 4;
-        if (bytes > 0)
+        var padding = GetPaddingSize(_reader.BaseStream.Position - StreamStartPosition);
+        if (padding > 0)
         {
             var paddingBytes = await _reader
-                .ReadBytesAsync(4 - bytes, cancellationToken)
+                .ReadBytesAsync(padding, cancellationToken)
                 .ConfigureAwait(false);
             if (paddingBytes.Any(b => b != 0))
             {

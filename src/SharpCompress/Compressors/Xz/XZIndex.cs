@@ -79,12 +79,15 @@ public partial class XZIndex
         }
     }
 
+    // An XZ Index can span 16 GiB. Narrow only the final padding length.
+    internal static int GetPaddingSize(long size) => (int)((4 - (size % 4)) % 4);
+
     private void SkipPadding()
     {
-        var bytes = (int)(_reader.BaseStream.Position - StreamStartPosition) % 4;
-        if (bytes > 0)
+        var padding = GetPaddingSize(_reader.BaseStream.Position - StreamStartPosition);
+        if (padding > 0)
         {
-            var paddingBytes = _reader.ReadBytes(4 - bytes);
+            var paddingBytes = _reader.ReadBytes(padding);
             if (paddingBytes.Any(b => b != 0))
             {
                 throw new InvalidFormatException("Padding bytes were non-null");
@@ -141,7 +144,7 @@ public partial class XZIndex
             size += length;
         }
 
-        var padding = (int)((4 - (size % 4)) % 4);
+        var padding = GetPaddingSize(size);
         buffer.Slice(0, padding).Clear();
         crc = Crc32.Update(crc, buffer.Slice(0, padding));
         size += padding;

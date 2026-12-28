@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
@@ -10,6 +11,36 @@ namespace SharpCompress.Test.Xz;
 
 public class XzIntegrityValidationTests
 {
+    [Theory]
+    [InlineData(0x3FFFFFFEL, (1L << 32) - 4)]
+    [InlineData(0x3FFFFFFFL, 1L << 32)]
+    [InlineData(0xFFFFFFFFL, 1L << 34)]
+    public async Task Footer_Decodes_Large_Backward_Size(long stored, long expected)
+    {
+        // Encode just the footer so the test doesn't need a multi-gigabyte Index.
+        var fields = new byte[6];
+        BinaryPrimitives.WriteUInt32LittleEndian(fields, (uint)stored);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(Crc32.Compute(fields));
+        writer.Write(fields);
+        writer.Write((byte)'Y');
+        writer.Write((byte)'Z');
+
+        stream.Position = 0;
+        Assert.Equal(expected, XZFooter.FromStream(stream).BackwardSize);
+        stream.Position = 0;
+        Assert.Equal(expected, (await XZFooter.FromStreamAsync(stream)).BackwardSize);
+    }
+
+    [Theory]
+    [InlineData(1L << 31, 0)]
+    [InlineData((1L << 31) + 1, 3)]
+    [InlineData((1L << 31) + 2, 2)]
+    [InlineData((1L << 31) + 3, 1)]
+    public void Index_Padding_Uses_Full_Size(long size, int expected) =>
+        Assert.Equal(expected, XZIndex.GetPaddingSize(size));
+
     // Files from xz-utils tests/files (0BSD). Every bad-* file must be rejected.
     public static TheoryData<string, string> BadFiles =>
         new()
