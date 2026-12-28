@@ -25,6 +25,7 @@ internal sealed partial class SeekableZipHeaderFactory
         var entry = new DirectoryEndHeader();
         await entry.Read(reader).ConfigureAwait(false);
         long prefixLength = 0;
+        long declaredEntries = entry.TotalNumberOfEntries;
 
         if (entry.IsZip64)
         {
@@ -50,6 +51,7 @@ internal sealed partial class SeekableZipHeaderFactory
             stream.Seek(zip64Location + 4, SeekOrigin.Begin);
             var zip64Entry = new Zip64DirectoryEndHeader();
             await zip64Entry.Read(reader).ConfigureAwait(false);
+            declaredEntries = zip64Entry.TotalNumberOfEntries;
             if (zip64Entry.VolumeNumber == 0 && zip64Entry.FirstVolumeWithDirectory == 0)
             {
                 prefixLength = await GetPrefixLengthAsync(
@@ -81,6 +83,7 @@ internal sealed partial class SeekableZipHeaderFactory
         }
 
         var position = stream.Position;
+        var foundDirectoryEntry = false;
         while (true)
         {
             stream.Position = position;
@@ -89,6 +92,12 @@ internal sealed partial class SeekableZipHeaderFactory
 
             if (nextHeader is null)
             {
+                // The end record declares entries, but the directory offset does not lead to
+                // any. Report it instead of returning an empty archive.
+                if (!foundDirectoryEntry && declaredEntries > 0)
+                {
+                    throw new ArchiveException("Failed to locate the Zip central directory.");
+                }
                 yield break;
             }
 
@@ -101,6 +110,7 @@ internal sealed partial class SeekableZipHeaderFactory
 
             if (nextHeader is DirectoryEntryHeader entryHeader)
             {
+                foundDirectoryEntry = true;
                 //entry could be zero bytes so we need to know that.
                 entryHeader.HasData = entryHeader.CompressedSize != 0;
                 entryHeader.RelativeOffsetOfEntryHeader += prefixLength;
