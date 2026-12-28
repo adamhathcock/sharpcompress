@@ -801,6 +801,46 @@ public class ArchiveFactoryTests : TestBase
     [InlineData("Tar.tar.xz")]
     [InlineData("Tar.tar.zst")]
     [InlineData("Tar.tar.Z")]
+    public void OpenArchive_CompressedTar_Throws_With_Reader_Hint(string archiveName)
+    {
+        using var stream = File.OpenRead(GetTestArchivePath(archiveName));
+
+        var exception = Assert.Throws<ArchiveOperationException>(() =>
+            ArchiveFactory.OpenArchive(stream)
+        );
+
+        Assert.Contains("compressed TAR archive", exception.Message);
+        Assert.Contains("ReaderFactory", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("Tar.tar.gz")]
+    [InlineData("Tar.tar.bz2")]
+    [InlineData("Tar.tar.lz")]
+    [InlineData("Tar.tar.xz")]
+    [InlineData("Tar.tar.zst")]
+    [InlineData("Tar.tar.Z")]
+    public async ValueTask OpenAsyncArchive_CompressedTar_Throws_With_Reader_Hint(
+        string archiveName
+    )
+    {
+        using var stream = File.OpenRead(GetTestArchivePath(archiveName));
+
+        var exception = await Assert.ThrowsAsync<ArchiveOperationException>(() =>
+            ArchiveFactory.OpenAsyncArchive(stream).AsTask()
+        );
+
+        Assert.Contains("compressed TAR archive", exception.Message);
+        Assert.Contains("ReaderFactory", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("Tar.tar.gz")]
+    [InlineData("Tar.tar.bz2")]
+    [InlineData("Tar.tar.lz")]
+    [InlineData("Tar.tar.xz")]
+    [InlineData("Tar.tar.zst")]
+    [InlineData("Tar.tar.Z")]
     public void DetectArchive_RecognizesCompressedTar(string archiveName)
     {
         using var stream = File.OpenRead(GetTestArchivePath(archiveName));

@@ -161,6 +161,27 @@ internal sealed partial class ArchiveDetector
 
         var extensions = string.Join(", ", catalog.Factories.OfType<T>().Select(item => item.Name));
 
+        // Compressed TAR (tar.gz, tar.bz2, ...) is recognised but deliberately not opened as an
+        // archive, because only the forward-only reader supports it. Say so instead of reporting
+        // an unknown format.
+        ArchiveDetection? detection;
+        try
+        {
+            detection = await TryDetectArchiveAsync(stream, readerOptions, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Only used to improve the message below; keep reporting the unsupported format.
+            detection = null;
+        }
+        if (detection?.OuterCompressionType is { } outerCompressionType)
+        {
+            throw new ArchiveOperationException(
+                $"The stream is a {outerCompressionType}-compressed TAR archive, which is supported only by the forward-only reader: use ReaderFactory.OpenReader or ReaderFactory.OpenAsyncReader. Supported Archive Formats: {extensions}"
+            );
+        }
+
         throw new ArchiveOperationException(
             $"Cannot determine compressed stream type. Supported Archive Formats: {extensions}"
         );
