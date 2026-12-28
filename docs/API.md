@@ -364,8 +364,10 @@ DictionarySizeLimits.Rar5 = 256L << 20;
 | `ZStandard` (streaming windows) | 128 MiB |
 
 Limits are read directly by the shared codecs, so Archive, Reader, direct decoder,
-sync, and async paths use the same settings. LZMA2 checks the retained history
-before growing the dictionary, rather than rejecting a large declared window.
+sync, and async paths use the same settings. LZMA2 accepts dictionary declarations
+up to 4 GiB minus one byte. The decoder retains at most the smaller of
+`DictionarySizeLimits.Lzma2` and 1.5 GiB, checking the configured limit before
+growing the dictionary.
 No reader options or decoder overloads are needed. Settings require positive values;
 invalid assignments throw `ArgumentOutOfRangeException` without changing the setting.
 Oversized dictionaries throw `InvalidFormatException`; Zstandard reports

@@ -60,7 +60,7 @@ public class Lzma2ParallelDictionaryLimitTests : TestBase
         Assert.Throws<InvalidParamException>(() =>
             Lzma2ParallelDecoder.DecodeBlocksParallel(
                 input.SafeFileHandle,
-                new byte[] { 38 },
+                new byte[] { 41 },
                 0,
                 blocks,
                 output.SafeFileHandle,

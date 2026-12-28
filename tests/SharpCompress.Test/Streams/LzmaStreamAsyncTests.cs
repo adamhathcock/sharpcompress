@@ -839,6 +839,91 @@ public class LzmaStreamAsyncTests : TestBase
         Assert.Equal(output.ToArray(), LzmaResultData);
     }
 
+    [Theory]
+    [InlineData(0x5E, true)]
+    [InlineData(0x66, true)]
+    [InlineData(0x67, false)]
+    [InlineData(0x2C, false)]
+    public async ValueTask TestLzma2ChunkLiteralPropertiesAsync(int properties, bool valid)
+    {
+        // A single zero literal takes six range-coded bytes. Only the properties vary.
+        byte[] data = [0xE0, 0, 0, 0, 5, (byte)properties, 0, 0, 0, 0, 0, 0, 0];
+        using var stream = await LzmaStream.CreateAsync(
+            new byte[] { 16 },
+            new MemoryStream(data),
+            -1,
+            -1
+        );
+        var buffer = new byte[1];
+        if (valid)
+        {
+            Assert.Equal(1, await stream.ReadAsync(buffer, 0, 1, CancellationToken.None));
+            Assert.Equal(0, buffer[0]);
+            Assert.Equal(0, await stream.ReadAsync(buffer, 0, 1, CancellationToken.None));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<DataErrorException>(async () =>
+                await stream.ReadAsync(buffer, 0, 1, CancellationToken.None)
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public async ValueTask TestLzmaDecoderReuseStartsEachStreamFreshAsync(
+        bool firstAsync,
+        bool secondAsync,
+        bool failFirstWrite
+    )
+    {
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        var fileLength = BitConverter.ToInt64(LzmaData, 5);
+        using var coder = new Decoder();
+        coder.SetDecoderProperties(properties);
+
+        async Task Decode(bool useAsync, bool failWrite, CancellationToken cancellationToken)
+        {
+            using var input = new MemoryStream(LzmaData, 13, LzmaData.Length - 13);
+            // A fixed-size empty stream fails on the first write, after decoding has begun.
+            using var output = failWrite
+                ? new MemoryStream(Array.Empty<byte>())
+                : new MemoryStream();
+            if (useAsync)
+            {
+                await coder.CodeAsync(
+                    input,
+                    output,
+                    input.Length,
+                    fileLength,
+                    null!,
+                    cancellationToken
+                );
+            }
+            else
+            {
+                coder.Code(input, output, input.Length, fileLength, null!);
+            }
+            Assert.Equal(LzmaResultData, output.ToArray());
+        }
+
+        if (failFirstWrite)
+        {
+            await Assert.ThrowsAsync<NotSupportedException>(() =>
+                Decode(firstAsync, true, CancellationToken.None)
+            );
+        }
+        else
+        {
+            await Decode(firstAsync, false, CancellationToken.None);
+        }
+        await Decode(secondAsync, false, CancellationToken.None);
+    }
+
     [Fact]
     public async ValueTask TestLzmaStreamEncodingWritesDataAsync()
     {

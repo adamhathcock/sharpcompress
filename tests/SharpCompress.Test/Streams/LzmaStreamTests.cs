@@ -533,6 +533,44 @@ public class LzmaStreamTests
         Assert.Equal(output.ToArray(), LzmaResultData);
     }
 
+    [Theory]
+    [InlineData(0x5E, true)] // lc=4, lp=0
+    [InlineData(0x66, true)] // lc=3, lp=1
+    [InlineData(0x67, false)] // lc=4, lp=1
+    [InlineData(0x2C, false)] // lc=8, lp=4
+    public void TestLzma2ChunkLiteralProperties(int properties, bool valid)
+    {
+        // A single zero literal takes six range-coded bytes. Only the properties vary.
+        byte[] data = [0xE0, 0, 0, 0, 5, (byte)properties, 0, 0, 0, 0, 0, 0, 0];
+        using var stream = LzmaStream.Create(new byte[] { 16 }, new MemoryStream(data));
+        if (valid)
+        {
+            Assert.Equal(0, stream.ReadByte());
+            Assert.Equal(-1, stream.ReadByte());
+        }
+        else
+        {
+            Assert.Throws<DataErrorException>(() => stream.ReadByte());
+        }
+    }
+
+    [Fact]
+    public void TestLzmaDecoderReuseStartsEachStreamFresh()
+    {
+        // SetDecoderProperties once, then decode two streams with the same Decoder.
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        var fileLength = BitConverter.ToInt64(LzmaData, 5);
+        using var coder = new Decoder();
+        coder.SetDecoderProperties(properties);
+        for (var i = 0; i < 2; i++)
+        {
+            using var input = new MemoryStream(LzmaData, 13, LzmaData.Length - 13);
+            using var output = new MemoryStream();
+            coder.Code(input, output, input.Length, fileLength, null!);
+            Assert.Equal(LzmaResultData, output.ToArray());
+        }
+    }
+
     [Fact]
     public void TestLzmaStreamEncodingWritesData()
     {

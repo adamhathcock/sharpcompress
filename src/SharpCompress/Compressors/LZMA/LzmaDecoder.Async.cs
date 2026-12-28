@@ -159,6 +159,9 @@ public partial class Decoder : IAsyncDisposable
         {
             CreateDictionary();
         }
+        // Each call decodes a new stream: never continue from the match state or
+        // probabilities a previous (possibly failed) call left behind.
+        ResetStreamState();
         await _outWindow.InitAsync(outStream).ConfigureAwait(false);
         if (outSize > 0)
         {

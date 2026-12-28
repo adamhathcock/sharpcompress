@@ -1,6 +1,8 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -71,7 +73,7 @@ public class LzmaDictionaryAllocationTests
         using var output = new MemoryStream();
         if (direct)
         {
-            using var decoder = new Decoder();
+            using var decoder = new SharpCompress.Compressors.LZMA.Decoder();
             decoder.SetDecoderProperties(properties);
             if (useAsync)
             {
@@ -132,8 +134,7 @@ public class LzmaDictionaryAllocationTests
     }
 
     [Theory]
-    [InlineData(38)]
-    [InlineData(40)]
+    [InlineData(41)]
     [InlineData(64)]
     [InlineData(255)]
     public void Lzma2_Rejects_Unsupported_Dictionary_Properties(int property)
@@ -141,6 +142,89 @@ public class LzmaDictionaryAllocationTests
         Assert.ThrowsAny<SharpCompressException>(() =>
             LzmaStream.Create(new byte[] { (byte)property }, Stream.Null)
         );
+    }
+
+    // The LZMA2 data of an XZ file that 7-Zip and liblzma decode with dictionary properties
+    // 38-40 (2 GiB, 3 GiB, 4 GiB - 1): "SharpCompress audit vector. " 64 times.
+    private static readonly byte[] Lzma2AuditChunk =
+    [
+        0xE0,
+        0x06,
+        0xFF,
+        0x00,
+        0x2D,
+        0x5D,
+        0x00,
+        0x29,
+        0x9A,
+        0x08,
+        0x27,
+        0x56,
+        0x01,
+        0x6B,
+        0xC1,
+        0x02,
+        0x37,
+        0x74,
+        0xD6,
+        0x66,
+        0x4A,
+        0x6D,
+        0xA3,
+        0xD6,
+        0x66,
+        0x9A,
+        0xFD,
+        0x9B,
+        0x24,
+        0xE6,
+        0x9F,
+        0xC9,
+        0x86,
+        0xCD,
+        0x43,
+        0xD9,
+        0xBE,
+        0xF1,
+        0xD7,
+        0x69,
+        0xEE,
+        0x67,
+        0xA0,
+        0x56,
+        0xFE,
+        0xA6,
+        0x1E,
+        0xE7,
+        0xBA,
+        0x38,
+        0xE4,
+        0x00,
+        0x00,
+    ];
+
+    [Theory]
+    [InlineData(38, false)]
+    [InlineData(39, false)]
+    [InlineData(40, false)]
+    [InlineData(40, true)]
+    public async Task Lzma2_Decodes_Dictionary_Properties_Beyond_Int32(int property, bool useAsync)
+    {
+        using var input = new MemoryStream(Lzma2AuditChunk);
+        using var decoder = useAsync
+            ? await LzmaStream.CreateAsync(new[] { (byte)property }, input, -1, -1)
+            : LzmaStream.Create(new[] { (byte)property }, input);
+        using var output = new MemoryStream();
+        if (useAsync)
+        {
+            await decoder.CopyToAsync(output);
+        }
+        else
+        {
+            decoder.CopyTo(output);
+        }
+        var expected = string.Concat(Enumerable.Repeat("SharpCompress audit vector. ", 64));
+        Assert.Equal(Encoding.ASCII.GetBytes(expected), output.ToArray());
     }
 
     [Fact]
