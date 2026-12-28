@@ -98,6 +98,30 @@ public class ArcHeaderReadTests : TestBase
     }
 
     [Fact]
+    public async Task Arc_Header_Name_Without_Terminator_Stays_In_Its_Field()
+    {
+        // The 13-byte name field has no NUL, and the compressed size after it has no zero byte,
+        // so the first zero is in the date field.
+        var header = new byte[29];
+        header[0] = 0x1A;
+        header[1] = 2;
+        for (var i = 2; i < 15; i++)
+        {
+            header[i] = (byte)('A' + i - 2);
+        }
+        header[15] = 1;
+        header[16] = 1;
+        header[17] = 1;
+        header[18] = 1;
+        var parser = new ArcEntryHeader(new ArchiveEncoding());
+        Assert.Equal("ABCDEFGHIJKL", parser.ReadHeader(new MemoryStream(header))!.Name);
+        Assert.Equal(
+            "ABCDEFGHIJKL",
+            (await parser.ReadHeaderAsync(new MemoryStream(header), CancellationToken.None))!.Name
+        );
+    }
+
+    [Fact]
     public async Task Arc_Header_Allows_Partial_Reads()
     {
         var header = new byte[29];

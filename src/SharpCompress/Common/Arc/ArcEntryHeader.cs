@@ -60,9 +60,11 @@ public class ArcEntryHeader
     {
         CompressionMethod = GetCompressionType(headerBytes[1]);
 
-        // Read name
-        int nameEnd = Array.IndexOf(headerBytes, (byte)0, 1); // Find null terminator
-        Name = Encoding.UTF8.GetString(headerBytes, 2, nameEnd > 0 ? nameEnd - 2 : 12);
+        // Read name: a NUL-terminated 13-byte field at offset 2 (an 8.3 name plus terminator).
+        // Search only that field, so a zero in the size or date fields that follow cannot
+        // become part of the name.
+        int nameEnd = Array.IndexOf(headerBytes, (byte)0, 2, 13);
+        Name = Encoding.UTF8.GetString(headerBytes, 2, nameEnd >= 0 ? nameEnd - 2 : 12);
 
         int offset = 15;
         CompressedSize = BitConverter.ToUInt32(headerBytes, offset);
