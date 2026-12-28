@@ -36,6 +36,25 @@ public class ReaderFactoryTests : TestBase
     }
 
     [Fact]
+    public async ValueTask OpenReader_And_OpenAsyncReader_Report_The_Same_Unsupported_Format_Message()
+    {
+        var bytes = Encoding.ASCII.GetBytes("not an archive, just some text");
+        using var syncStream = new MemoryStream(bytes);
+        using var asyncStream = new MemoryStream(bytes);
+
+        var syncException = Assert.Throws<InvalidFormatException>(() =>
+            ReaderFactory.OpenReader(syncStream)
+        );
+        var asyncException = await Assert.ThrowsAsync<InvalidFormatException>(() =>
+            ReaderFactory.OpenAsyncReader(asyncStream).AsTask()
+        );
+
+        Assert.Equal(syncException.Message, asyncException.Message);
+        Assert.Contains("Ace", asyncException.Message);
+        Assert.Contains("Lzw", asyncException.Message);
+    }
+
+    [Fact]
     public void RarReader_StreamCollection_Throws_On_Unreadable_Stream()
     {
         using var unreadable = new TestStream(new MemoryStream(), false, true, true);

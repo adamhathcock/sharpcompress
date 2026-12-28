@@ -13,6 +13,10 @@ namespace SharpCompress.Services;
 [GenerateInterface(asInternal: true)]
 internal sealed partial class ReaderService(IFactoryCatalog catalog) : IReaderService
 {
+    // Shared by OpenReader and OpenAsyncReader so both report the same supported formats.
+    private const string UnsupportedFormatMessage =
+        "Cannot determine compressed stream type.  Supported Reader Formats: Ace, Arc, Arj, Zip, GZip, BZip2, Tar, Rar, LZip, Lzw, XZ, ZStandard";
+
     public IReader OpenReader(string filePath, ReaderOptions? options = null)
     {
         filePath.NotNullOrEmpty(nameof(filePath));
@@ -90,9 +94,7 @@ internal sealed partial class ReaderService(IFactoryCatalog catalog) : IReaderSe
             }
         }
 
-        throw new InvalidFormatException(
-            "Cannot determine compressed stream type.  Supported Reader Formats: Ace, Arc, Arj, Zip, GZip, BZip2, Tar, Rar, LZip, Lzw, XZ, ZStandard"
-        );
+        throw new InvalidFormatException(UnsupportedFormatMessage);
     }
 
     private static int? GetRewindableBufferSize(ReaderOptions options) =>
