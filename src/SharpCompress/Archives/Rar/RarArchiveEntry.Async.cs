@@ -15,6 +15,7 @@ public partial class RarArchiveEntry
         CancellationToken cancellationToken = default
     )
     {
+        ThrowIfCannotDecrypt();
         var readStream = await MultiVolumeReadOnlyAsyncStream
             .Create(Parts.ToAsyncEnumerable().CastAsync<RarFilePart>())
             .ConfigureAwait(false);
