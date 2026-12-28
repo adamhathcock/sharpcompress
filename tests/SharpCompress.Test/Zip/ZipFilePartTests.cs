@@ -96,4 +96,62 @@ public class ZipFilePartTests
 
         protected override Stream CreateBaseStream() => BaseStream;
     }
+
+    // OSS-Fuzz (commons-compress) input: a local header for an LZMA entry that ends before
+    // the LZMA version and properties. Must be reported as a truncated archive.
+    private static readonly byte[] LzmaEntryWithoutProperties =
+    {
+        0x50, // Local file header signature.
+        0x4B,
+        0x03,
+        0x04,
+        0x14,
+        0x01,
+        0x02,
+        0x05,
+        0x0E, // LZMA.
+        0x00,
+        0x50,
+        0x4B,
+        0x81,
+        0x04,
+        0x28,
+        0x50,
+        0x29,
+        0xEB,
+        0x04, // Compressed size.
+        0x00,
+        0x00,
+        0xFC,
+        0xFF, // Uncompressed size.
+        0xFF,
+        0xFF,
+        0x5B,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lzma_Entry_Without_Properties_Throws_IncompleteArchive(bool useAsync)
+    {
+        using var stream = new MemoryStream(LzmaEntryWithoutProperties);
+        if (useAsync)
+        {
+            await using var reader = await ReaderFactory.OpenAsyncReader(stream);
+            Assert.True(await reader.MoveToNextEntryAsync());
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+                await reader.OpenEntryStreamAsync()
+            );
+        }
+        else
+        {
+            using var reader = ReaderFactory.OpenReader(stream);
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Throws<IncompleteArchiveException>(() => reader.OpenEntryStream());
+        }
+    }
 }
