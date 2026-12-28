@@ -175,23 +175,23 @@ internal class AsyncMarkingBinaryReader : IDisposable
         int maxBytes = 3,
         CancellationToken cancellationToken = default
     ) =>
-        // hopefully this gets inlined
-        checked(
-            (ushort)
+        (ushort)
+            MarkingBinaryReader.CheckVIntRange(
                 await DoReadRarVIntUInt32Async((maxBytes - 1) * 7, cancellationToken)
-                    .ConfigureAwait(false)
-        );
+                    .ConfigureAwait(false),
+                ushort.MaxValue
+            );
 
     public async ValueTask<byte> ReadRarVIntByteAsync(
         int maxBytes = 2,
         CancellationToken cancellationToken = default
     ) =>
-        // hopefully this gets inlined
-        checked(
-            (byte)
+        (byte)
+            MarkingBinaryReader.CheckVIntRange(
                 await DoReadRarVIntUInt32Async((maxBytes - 1) * 7, cancellationToken)
-                    .ConfigureAwait(false)
-        );
+                    .ConfigureAwait(false),
+                byte.MaxValue
+            );
 
     public async ValueTask SkipAsync(int count, CancellationToken cancellationToken = default)
     {
