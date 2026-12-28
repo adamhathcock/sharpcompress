@@ -111,10 +111,9 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
         {
             throw new InvalidParamException();
         }
-        // 38-40 declare 2 GiB, 3 GiB and 4 GiB - 1 (valid for XZ and 7-Zip), beyond this
-        // decoder's positive Int32 window range. Use the largest window it supports instead:
-        // DictionarySizeLimits.Lzma2 bounds the retained history long before that, and a
-        // match distance beyond the window still fails as a data error.
+        // Properties 38-40 declare valid windows beyond Int32. Property 37 (1.5 GiB)
+        // is the largest representable LZMA2 window. OutWindow also enforces the
+        // configured history limit, and the decoder rejects matches beyond this window.
         property = Math.Min(property, (byte)37);
         return (2 | (property & 1)) << ((property >> 1) + 11);
     }
@@ -633,7 +632,9 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
         // A properties byte encodes (pb * 5 + lp) * 9 + lc with pb <= 4; a larger value is
         // corrupt stream data, not an invalid caller argument. LZMA2 also limits lc + lp to 4
         // (as 7-Zip and liblzma do), which bounds the literal probability tables.
-        if (properties >= 9 * 5 * 5 || properties % 9 + properties / 9 % 5 > 4)
+        var lc = properties % 9;
+        var lp = properties / 9 % 5;
+        if (properties >= 9 * 5 * 5 || lc + lp > 4)
         {
             throw new DataErrorException();
         }

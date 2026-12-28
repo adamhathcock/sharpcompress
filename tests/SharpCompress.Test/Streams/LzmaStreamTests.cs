@@ -533,14 +533,25 @@ public class LzmaStreamTests
         Assert.Equal(output.ToArray(), LzmaResultData);
     }
 
-    [Fact]
-    public void TestLzma2RejectsChunkLcPlusLpAboveFour()
+    [Theory]
+    [InlineData(0x5E, true)] // lc=4, lp=0
+    [InlineData(0x66, true)] // lc=3, lp=1
+    [InlineData(0x67, false)] // lc=4, lp=1
+    [InlineData(0x2C, false)] // lc=8, lp=4
+    public void TestLzma2ChunkLiteralProperties(int properties, bool valid)
     {
-        // LZMA chunk with properties byte 44 (lc = 8, lp = 4), which 7-Zip and liblzma reject.
-        // Unpack size 1, pack size 5, the properties byte, five range-coder bytes, end marker.
-        byte[] data = [0xE0, 0, 0, 0, 4, 44, 0, 0, 0, 0, 0, 0];
+        // A single zero literal takes six range-coded bytes. Only the properties vary.
+        byte[] data = [0xE0, 0, 0, 0, 5, (byte)properties, 0, 0, 0, 0, 0, 0, 0];
         using var stream = LzmaStream.Create(new byte[] { 16 }, new MemoryStream(data));
-        Assert.Throws<DataErrorException>(() => stream.ReadByte());
+        if (valid)
+        {
+            Assert.Equal(0, stream.ReadByte());
+            Assert.Equal(-1, stream.ReadByte());
+        }
+        else
+        {
+            Assert.Throws<DataErrorException>(() => stream.ReadByte());
+        }
     }
 
     [Fact]

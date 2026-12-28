@@ -621,8 +621,10 @@ allocating dictionaries/windows or PPMd models. Defaults are 4 MiB for RAR4,
 128 MiB for Zstandard streaming windows. A tiny RAR5 entry therefore cannot rent
 a 256 MiB or 1 GiB window under the default settings.
 
-LZMA2 applies its limit to retained decoder history. It can decode a stream
-with a larger declared dictionary if the history stays within the limit.
+LZMA2 accepts dictionary declarations up to 4 GiB minus one byte if the
+history needed for decoding fits within the configured limit and the decoder's
+1.5 GiB window. Raising `DictionarySizeLimits.Lzma2` above 1.5 GiB cannot
+enable matches that reach farther back.
 This is not a cap on total decoded bytes: a dictionary reset starts new history,
 and a dictionary that fits can be reused as decoding continues.
 
