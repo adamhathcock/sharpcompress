@@ -458,6 +458,11 @@ internal partial class Unpack
             {
                 N = (Utility.URShift(GetBits(), 14)) + 3;
                 AddBits(2);
+                if (I == 0)
+                {
+                    // unrar: "repeat previous" cannot be the first code
+                    return false;
+                }
                 while (N-- > 0 && I < TableSize)
                 {
                     Table[I] = Table[I - 1];
