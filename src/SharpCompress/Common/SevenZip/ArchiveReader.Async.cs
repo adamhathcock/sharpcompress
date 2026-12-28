@@ -202,6 +202,7 @@ internal sealed partial class ArchiveReader
                     myPackSizes[i] = packSize;
                     dataStartPos += packSize;
                 }
+                packIndex += myPackSizes.Length;
 
                 using var outStream = await DecoderStreamHelper
                     .CreateDecoderStreamAsync(
@@ -367,7 +368,7 @@ internal sealed partial class ArchiveReader
                     break;
                 }
 
-                var size = checked((long)ReadNumber());
+                var size = ReadSize();
                 var oldPos = _currentReader.Offset;
                 switch (type)
                 {
