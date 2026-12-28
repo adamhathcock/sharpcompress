@@ -251,8 +251,9 @@ public partial class ZipWriter : AbstractWriter
 
     private void WriteEndRecord(Stream stream, ulong size)
     {
+        // 0xFFFF in the end record means the count is in the ZIP64 record.
         var zip64EndOfCentralDirectoryNeeded =
-            entries.Count > ushort.MaxValue
+            entries.Count >= ushort.MaxValue
             || streamPosition >= uint.MaxValue
             || size >= uint.MaxValue;
 
