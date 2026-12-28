@@ -2,6 +2,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.Compressors.Rar.VM;
 using SharpCompress.Readers;
 using SharpCompress.Readers.Rar;
 using SharpCompress.Test.Mocks;
@@ -15,6 +16,58 @@ namespace SharpCompress.Test.Rar;
 /// </summary>
 public class RarFilterRecordTests
 {
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(128, true)]
+    [InlineData(129, false)]
+    public void Audio_Checks_Channel_Count(int channels, bool accepted) =>
+        CheckFilterOutput(VMStandardFilters.VMSF_AUDIO, channels, 0, 256, accepted);
+
+    [Theory]
+    [InlineData(3, 0, 3, true)]
+    [InlineData(6, 2, 6, true)]
+    [InlineData(0, 0, 2, false)]
+    [InlineData(-1, 0, 6, false)]
+    [InlineData(7, 0, 6, false)]
+    [InlineData(3, -1, 6, false)]
+    [InlineData(3, 3, 6, false)]
+    public void Rgb_Checks_Row_And_Channel(int width, int red, int size, bool accepted) =>
+        CheckFilterOutput(VMStandardFilters.VMSF_RGB, width + 3, red, size, accepted);
+
+    private static void CheckFilterOutput(
+        VMStandardFilters filter,
+        int r0,
+        int r1,
+        int size,
+        bool accepted
+    )
+    {
+        using var vm = new RarVM();
+        var program = new VMPreparedProgram();
+        program.InitR[0] = r0;
+        program.InitR[1] = r1;
+        program.InitR[4] = size;
+        program.GlobalData.AddRange(new byte[RarVM.VM_FIXEDGLOBALSIZE]);
+        vm.SetLowEndianValue(program.GlobalData, 0x1c, size);
+        program.Commands.Add(
+            new VMPreparedCommand
+            {
+                OpCode = VMCommands.VM_STANDARD,
+                Op1 = { Type = VMOpType.VM_OPNONE, Data = (int)filter },
+                Op2 = { Type = VMOpType.VM_OPNONE },
+            }
+        );
+        program.Commands.Add(new VMPreparedCommand { OpCode = VMCommands.VM_RET });
+        program.CommandCount = program.Commands.Count;
+
+        vm.execute(program);
+
+        // Both filters write after the input block. Rejected parameters keep the original block.
+        Assert.Equal(accepted ? size : 0, program.FilteredDataOffset);
+        Assert.Equal(size, program.FilteredDataSize);
+    }
+
     [Fact]
     public void Negative_Filter_Number_Throws_Library_Exception()
     {

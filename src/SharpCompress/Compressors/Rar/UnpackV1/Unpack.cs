@@ -707,10 +707,13 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
                                 FilteredData = replacement;
                             }
 
-                            for (var i = 0; i < FilteredDataSize; i++)
-                            {
-                                FilteredData[i] = rarVM.Mem[FilteredDataOffset + i];
-                            }
+                            Array.Copy(
+                                rarVM.Mem,
+                                FilteredDataOffset,
+                                FilteredData,
+                                0,
+                                FilteredDataSize
+                            );
 
                             I++;
                             prgStack[I] = null;
