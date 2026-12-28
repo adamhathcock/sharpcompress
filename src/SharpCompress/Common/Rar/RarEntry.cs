@@ -64,6 +64,31 @@ public abstract class RarEntry : Entry
     public override bool IsEncrypted => FileHeader.IsEncrypted;
 
     /// <summary>
+    /// Throws when the entry's data cannot be decrypted, instead of returning the encrypted bytes.
+    /// </summary>
+    internal void ThrowIfCannotDecrypt()
+    {
+        if (!FileHeader.IsEncrypted)
+        {
+            return;
+        }
+
+        if (Options.Password is null)
+        {
+            throw new CryptographicException("Encrypted Rar entry has no password specified.");
+        }
+
+        // Only AES (RAR 3.x and later, with a salt) is implemented. RAR 1.5 - 2.x entries use
+        // older ciphers and have no salt.
+        if (!FileHeader.IsRar5 && FileHeader.R4Salt is null)
+        {
+            throw new CryptographicException(
+                "The encryption of this Rar entry (RAR 1.5 - 2.x) is not supported."
+            );
+        }
+    }
+
+    /// <summary>
     /// Entry Windows file attributes
     /// </summary>
     public override int? Attrib => (int)FileHeader.FileAttributes;

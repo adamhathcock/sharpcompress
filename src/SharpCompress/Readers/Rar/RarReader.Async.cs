@@ -43,6 +43,7 @@ public abstract partial class RarReader
             throw new ArchiveOperationException("no stream for redirect entry");
         }
 
+        Entry.ThrowIfCannotDecrypt();
         var stream = await MultiVolumeReadOnlyAsyncStream
             .Create(CreateFilePartEnumerableForCurrentEntryAsync().CastAsync<RarFilePart>())
             .ConfigureAwait(false);

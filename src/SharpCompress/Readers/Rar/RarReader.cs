@@ -152,6 +152,7 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
             throw new ArchiveOperationException("no stream for redirect entry");
         }
 
+        Entry.ThrowIfCannotDecrypt();
         var stream = new MultiVolumeReadOnlyStream(
             CreateFilePartEnumerableForCurrentEntry().Cast<RarFilePart>()
         );

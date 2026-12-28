@@ -76,6 +76,7 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
 
     public Stream OpenEntryStream()
     {
+        ThrowIfCannotDecrypt();
         var readStream = new MultiVolumeReadOnlyStream(Parts.Cast<RarFilePart>());
         RarStream stream;
         if (IsRarV3)
