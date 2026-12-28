@@ -18,9 +18,12 @@ internal partial class Zip64DirectoryEndHeader
         FirstVolumeWithDirectory = await reader.ReadUInt32Async().ConfigureAwait(false);
         TotalNumberOfEntriesInDisk = (long)await reader.ReadUInt64Async().ConfigureAwait(false);
         TotalNumberOfEntries = (long)await reader.ReadUInt64Async().ConfigureAwait(false);
-        DirectorySize = (long)await reader.ReadUInt64Async().ConfigureAwait(false);
-        DirectoryStartOffsetRelativeToDisk = (long)
-            await reader.ReadUInt64Async().ConfigureAwait(false);
+        DirectorySize = ValidateDirectoryField(
+            await reader.ReadUInt64Async().ConfigureAwait(false)
+        );
+        DirectoryStartOffsetRelativeToDisk = ValidateDirectoryField(
+            await reader.ReadUInt64Async().ConfigureAwait(false)
+        );
         var remaining =
             SizeOfDirectoryEndRecord - SIZE_OF_FIXED_HEADER_DATA_EXCEPT_SIGNATURE_AND_SIZE_FIELDS;
         if (remaining == 0)

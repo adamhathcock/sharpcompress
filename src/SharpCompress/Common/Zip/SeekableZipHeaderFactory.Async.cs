@@ -31,7 +31,12 @@ internal sealed partial class SeekableZipHeaderFactory
         {
             _zip64 = true;
 
-            // ZIP64_END_OF_CENTRAL_DIRECTORY_LOCATOR should be before the EOCD
+            // ZIP64_END_OF_CENTRAL_DIRECTORY_LOCATOR should be before the EOCD. An end record
+            // closer to the start of the stream than the locator's length has no room for it.
+            if (eocd_location < ZIP64_EOCD_LENGTH + 4)
+            {
+                throw new ArchiveException("Failed to locate the Zip64 Directory Locator");
+            }
             stream.Seek(eocd_location - ZIP64_EOCD_LENGTH - 4, SeekOrigin.Begin);
             uint zip64_locator = await reader.ReadUInt32Async().ConfigureAwait(false);
             if (zip64_locator != ZIP64_END_OF_CENTRAL_DIRECTORY_LOCATOR)
