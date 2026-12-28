@@ -682,64 +682,59 @@ internal partial class ArchiveReader
         out List<uint?> digests
     )
     {
-        try
+        // Each section is optional, but may appear only once and in this order.
+        var type = ReadId();
+        if (type == BlockType.PackInfo)
+        {
+            ReadPackInfo(out dataOffset, out packSizes, out packCrCs);
+            type = ReadId();
+        }
+        else
         {
             dataOffset = long.MinValue;
-            // Each part is optional, so start from "no pack streams, no folders" instead of
-            // null. Callers index these lists without further checks.
             packSizes = [];
             packCrCs = [];
-            folders = [];
-            numUnpackStreamsInFolders = null!;
-            unpackSizes = null!;
-            digests = null!;
+        }
 
-            // Like 7-Zip, accept PackInfo, UnpackInfo and SubStreamsInfo at most once and in
-            // this order. lastPart is the last part read so far; End stands for "none yet".
-            var lastPart = BlockType.End;
-            for (; ; )
+        if (type == BlockType.UnpackInfo)
+        {
+            ReadUnpackInfo(dataVector, out folders);
+            type = ReadId();
+        }
+        else
+        {
+            folders = [];
+        }
+        ValidatePackStreamCount(folders, packSizes);
+
+        if (type == BlockType.SubStreamsInfo)
+        {
+            ReadSubStreamsInfo(
+                folders,
+                out numUnpackStreamsInFolders,
+                out unpackSizes,
+                out digests
+            );
+            type = ReadId();
+        }
+        else
+        {
+            // Without SubStreamsInfo every folder holds one stream.
+            numUnpackStreamsInFolders = new List<int>(folders.Count);
+            unpackSizes = new List<long>(folders.Count);
+            digests = new List<uint?>(folders.Count);
+            foreach (var folder in folders)
             {
-                switch (ReadId())
-                {
-                    case BlockType.End:
-                        ValidatePackStreamCount(folders, packSizes);
-                        if (numUnpackStreamsInFolders is null)
-                        {
-                            // Without SubStreamsInfo every folder holds one stream.
-                            numUnpackStreamsInFolders = new List<int>(folders.Count);
-                            unpackSizes = new List<long>(folders.Count);
-                            digests = new List<uint?>(folders.Count);
-                            foreach (var folder in folders)
-                            {
-                                numUnpackStreamsInFolders.Add(1);
-                                unpackSizes.Add(folder.GetUnpackSize());
-                                digests.Add(folder._unpackCrc);
-                            }
-                        }
-                        return;
-                    case BlockType.PackInfo when lastPart == BlockType.End:
-                        ReadPackInfo(out dataOffset, out packSizes, out packCrCs);
-                        lastPart = BlockType.PackInfo;
-                        break;
-                    case BlockType.UnpackInfo when lastPart is BlockType.End or BlockType.PackInfo:
-                        ReadUnpackInfo(dataVector, out folders);
-                        lastPart = BlockType.UnpackInfo;
-                        break;
-                    case BlockType.SubStreamsInfo when lastPart != BlockType.SubStreamsInfo:
-                        ReadSubStreamsInfo(
-                            folders,
-                            out numUnpackStreamsInFolders,
-                            out unpackSizes,
-                            out digests
-                        );
-                        lastPart = BlockType.SubStreamsInfo;
-                        break;
-                    default:
-                        throw new InvalidFormatException("Invalid 7z streams info.");
-                }
+                numUnpackStreamsInFolders.Add(1);
+                unpackSizes.Add(folder.GetUnpackSize());
+                digests.Add(folder._unpackCrc);
             }
         }
-        finally { }
+
+        if (type != BlockType.End)
+        {
+            throw new InvalidFormatException("Invalid 7z streams info.");
+        }
     }
 
     private static void ValidatePackStreamCount(List<CFolder> folders, List<long> packSizes)
