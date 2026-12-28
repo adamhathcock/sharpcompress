@@ -27,7 +27,7 @@ public class ArcEntryHeader
     public ArcEntryHeader? ReadHeader(Stream stream)
     {
         byte[] headerBytes = new byte[29];
-        if (!stream.ReadFully(headerBytes))
+        if (!stream.ReadFully(headerBytes) || IsEndOfArchive(headerBytes))
         {
             return null;
         }
@@ -41,7 +41,10 @@ public class ArcEntryHeader
     )
     {
         byte[] headerBytes = new byte[29];
-        if (!await stream.ReadFullyAsync(headerBytes, cancellationToken).ConfigureAwait(false))
+        if (
+            !await stream.ReadFullyAsync(headerBytes, cancellationToken).ConfigureAwait(false)
+            || IsEndOfArchive(headerBytes)
+        )
         {
             return null;
         }
@@ -53,9 +56,11 @@ public class ArcEntryHeader
     {
         CompressionMethod = GetCompressionType(headerBytes[1]);
 
-        // Read name
-        int nameEnd = Array.IndexOf(headerBytes, (byte)0, 1); // Find null terminator
-        Name = Encoding.UTF8.GetString(headerBytes, 2, nameEnd > 0 ? nameEnd - 2 : 12);
+        // Read name: a NUL-terminated 13-byte field at offset 2 (an 8.3 name plus terminator).
+        // Search only that field, so a zero method byte or a zero in a later field cannot
+        // produce a negative or overlong length.
+        int nameEnd = Array.IndexOf(headerBytes, (byte)0, 2, 13);
+        Name = Encoding.UTF8.GetString(headerBytes, 2, nameEnd >= 0 ? nameEnd - 2 : 12);
 
         int offset = 15;
         CompressedSize = BitConverter.ToUInt32(headerBytes, offset);
@@ -70,6 +75,9 @@ public class ArcEntryHeader
         OriginalSize = BitConverter.ToUInt32(headerBytes, offset);
         return this;
     }
+
+    // Method 0 marks the end of the archive; that header has no name, sizes or data.
+    private static bool IsEndOfArchive(byte[] headerBytes) => headerBytes[1] == 0;
 
     private CompressionType GetCompressionType(byte value)
     {
