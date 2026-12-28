@@ -49,6 +49,13 @@ public partial class RarHeaderFactory
         CancellationToken cancellationToken
     )
     {
+        // See TryReadNextHeader
+        if (_packedData is not null)
+        {
+            await _packedData.SkipAsync(cancellationToken).ConfigureAwait(false);
+            _packedData = null;
+        }
+
         AsyncRarCrcBinaryReader reader;
         if (!IsEncrypted)
         {
@@ -206,10 +213,12 @@ public partial class RarHeaderFactory
                         break;
                     case StreamingMode.Streaming:
                         {
-                            fh.PackedStream = new ReadOnlySubStream(
+                            var packedData = new ReadOnlySubStream(
                                 reader.BaseStream,
                                 fh.CompressedSize
                             );
+                            _packedData = packedData;
+                            fh.PackedStream = packedData;
                         }
                         break;
                     default:
