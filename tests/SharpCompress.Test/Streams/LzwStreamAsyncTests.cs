@@ -137,6 +137,45 @@ public class LzwStreamAsyncTests : TestBase
         Assert.Equal(0, bytesRead);
     }
 
+    // OSS-Fuzz inputs (commons-compress CompressorZFuzzer) that end inside the padding which
+    // follows a code-width change or CLEAR code. ResetBuf used to compute a negative length.
+    // The expected output is what 7-Zip produces.
+    [Theory]
+    [InlineData("1F9D9000000001810160", "0000402018")]
+    [InlineData("1F9D9076C2000000000040", "766100000000")]
+    [InlineData(
+        "1F9D90060000B42A0000D7000001000000FCFF001F001F5000000000000100010000000000AFEF0087",
+        "0600"
+    )]
+    public async Task LzwStream_Input_Ending_Inside_Code_Group_Padding(
+        string inputHex,
+        string expectedHex
+    )
+    {
+        var input = FromHex(inputHex);
+        var expected = FromHex(expectedHex);
+
+        using (var lzwStream = new LzwStream(new MemoryStream(input)))
+        {
+            Assert.Equal(expected, ReadAllSync(lzwStream));
+        }
+
+        using (var lzwStream = new LzwStream(new MemoryStream(input)))
+        {
+            Assert.Equal(expected, await ReadAllAsync(lzwStream).ConfigureAwait(false));
+        }
+    }
+
+    private static byte[] FromHex(string hex)
+    {
+        var bytes = new byte[hex.Length / 2];
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            bytes[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+        }
+        return bytes;
+    }
+
     private static async Task<byte[]> ReadAllAsync(LzwStream stream)
     {
         var result = new List<byte>();

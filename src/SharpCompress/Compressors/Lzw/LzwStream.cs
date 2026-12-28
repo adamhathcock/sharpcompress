@@ -374,6 +374,13 @@ public partial class LzwStream : Stream
     private int ResetBuf(int bitPosition)
     {
         int pos = bitPosition >> 3;
+        if (pos >= end)
+        {
+            // At the end of the input, skipping the padding after a code-width change or a
+            // CLEAR code can point past the buffered data. Nothing is left to decode then.
+            end = 0;
+            return 0;
+        }
         Array.Copy(data, pos, data, 0, end - pos);
         end -= pos;
         return 0;
