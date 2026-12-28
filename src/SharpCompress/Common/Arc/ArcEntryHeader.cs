@@ -27,7 +27,7 @@ public class ArcEntryHeader
     public ArcEntryHeader? ReadHeader(Stream stream)
     {
         byte[] headerBytes = new byte[29];
-        if (!stream.ReadFully(headerBytes))
+        if (!stream.ReadFully(headerBytes) || IsEndMarker(headerBytes))
         {
             return null;
         }
@@ -41,13 +41,20 @@ public class ArcEntryHeader
     )
     {
         byte[] headerBytes = new byte[29];
-        if (!await stream.ReadFullyAsync(headerBytes, cancellationToken).ConfigureAwait(false))
+        if (
+            !await stream.ReadFullyAsync(headerBytes, cancellationToken).ConfigureAwait(false)
+            || IsEndMarker(headerBytes)
+        )
         {
             return null;
         }
         DataStartPosition = stream.Position;
         return LoadFrom(headerBytes);
     }
+
+    // The archive ends with 1A 00, which may be followed by padding.
+    private static bool IsEndMarker(byte[] headerBytes) =>
+        headerBytes[0] == 0x1A && headerBytes[1] == 0;
 
     public ArcEntryHeader LoadFrom(byte[] headerBytes)
     {
