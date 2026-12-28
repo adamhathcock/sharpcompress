@@ -49,12 +49,18 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
     protected override void ApplyZip64(ReadOnlySpan<byte> data)
     {
         var zip64ExtraData = new Zip64ExtendedInformationExtraField(data);
+        // Applied once, while DiskNumberStart still holds the 16-bit header value.
         zip64ExtraData.Process(
             UncompressedSize,
             CompressedSize,
             RelativeOffsetOfEntryHeader,
-            DiskNumberStart
+            (ushort)DiskNumberStart
         );
+
+        if (DiskNumberStart == ushort.MaxValue)
+        {
+            DiskNumberStart = zip64ExtraData.VolumeNumber;
+        }
 
         if (CompressedSize == uint.MaxValue)
         {
@@ -80,5 +86,9 @@ internal partial class DirectoryEntryHeader : ZipFileEntry
 
     public ushort InternalFileAttributes { get; set; }
 
-    public ushort DiskNumberStart { get; set; }
+    /// <summary>
+    /// Zero-based number of the volume holding the local header, resolved from the Zip64 extra
+    /// field when the 16-bit field holds the 0xFFFF sentinel.
+    /// </summary>
+    public uint DiskNumberStart { get; set; }
 }

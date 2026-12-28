@@ -35,13 +35,14 @@ public partial class ZipArchive
                     case ZipHeaderType.DirectoryEntry:
                         {
                             var deh = (DirectoryEntryHeader)h;
+                            var disk = GetVolumeIndex(deh, volsArray.Length);
                             Stream s;
                             if (
                                 deh.RelativeOffsetOfEntryHeader + deh.CompressedSize
-                                > volsArray[deh.DiskNumberStart].Stream.Length
+                                > volsArray[disk].Stream.Length
                             )
                             {
-                                var v = volsArray.Skip(deh.DiskNumberStart).ToArray();
+                                var v = volsArray.Skip(disk).ToArray();
                                 s = new SourceStream(
                                     v[0].Stream,
                                     i => i < v.Length ? v[i].Stream : null,
@@ -50,7 +51,7 @@ public partial class ZipArchive
                             }
                             else
                             {
-                                s = volsArray[deh.DiskNumberStart].Stream;
+                                s = volsArray[disk].Stream;
                             }
 
                             yield return new ZipArchiveEntry(

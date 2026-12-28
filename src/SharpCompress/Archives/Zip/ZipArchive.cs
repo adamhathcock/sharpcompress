@@ -76,13 +76,14 @@ public partial class ZipArchive
                     case ZipHeaderType.DirectoryEntry:
                         {
                             var deh = (DirectoryEntryHeader)h;
+                            var disk = GetVolumeIndex(deh, vols.Length);
                             Stream s;
                             if (
                                 deh.RelativeOffsetOfEntryHeader + deh.CompressedSize
-                                > vols[deh.DiskNumberStart].Stream.Length
+                                > vols[disk].Stream.Length
                             )
                             {
-                                var v = vols.Skip(deh.DiskNumberStart).ToArray();
+                                var v = vols.Skip(disk).ToArray();
                                 s = new SourceStream(
                                     v[0].Stream,
                                     i => i < v.Length ? v[i].Stream : null,
@@ -91,7 +92,7 @@ public partial class ZipArchive
                             }
                             else
                             {
-                                s = vols[deh.DiskNumberStart].Stream;
+                                s = vols[disk].Stream;
                             }
 
                             yield return new ZipArchiveEntry(
@@ -116,6 +117,20 @@ public partial class ZipArchive
                 }
             }
         }
+    }
+
+    // A single-volume archive cannot refer to another disk, and a split archive cannot refer to a
+    // volume that was not supplied. 7-Zip and libzip reject such entries as well.
+    private static int GetVolumeIndex(DirectoryEntryHeader header, int volumeCount)
+    {
+        if (header.DiskNumberStart >= volumeCount)
+        {
+            throw new IncompleteArchiveException(
+                $"Zip entry '{header.Name}' starts on disk {header.DiskNumberStart}, but only {volumeCount} volume(s) are available."
+            );
+        }
+
+        return (int)header.DiskNumberStart;
     }
 
     public void SaveTo(Stream stream) =>
