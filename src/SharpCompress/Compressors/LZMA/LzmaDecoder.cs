@@ -388,6 +388,9 @@ public partial class Decoder : ICoder, ISetDecoderProperties, IDisposable
         {
             CreateDictionary();
         }
+        // Each call decodes a new stream: never continue from the match state or
+        // probabilities a previous (possibly failed) call left behind.
+        ResetStreamState();
         _outWindow.Init(outStream);
         if (outSize > 0)
         {
@@ -575,6 +578,19 @@ public partial class Decoder : ICoder, ISetDecoderProperties, IDisposable
     }
 #endif
 
+    // Both backends share match state, but have independent probability banks.
+    // Initialize a bank only on first use after properties/reset, without
+    // resetting shared state if a direct Decoder caller changes backends.
+    private void ResetStreamState()
+    {
+        scalarModelsReady = false;
+        _state.Init();
+        _rep0 = _rep1 = _rep2 = _rep3 = 0;
+#if !LEGACY_DOTNET
+        fastModelsReady = false;
+#endif
+    }
+
     public void SetDecoderProperties(byte[] properties) =>
         SetDecoderProperties(properties.AsSpan());
 
@@ -594,15 +610,7 @@ public partial class Decoder : ICoder, ISetDecoderProperties, IDisposable
         }
         SetLiteralProperties(lp, lc);
         SetPosBitsProperties(pb);
-        // Both backends share match state, but have independent probability banks.
-        // Initialize a bank only on first use after properties/reset, without
-        // resetting shared state if a direct Decoder caller changes backends.
-        scalarModelsReady = false;
-        _state.Init();
-        _rep0 = _rep1 = _rep2 = _rep3 = 0;
-#if !LEGACY_DOTNET
-        fastModelsReady = false;
-#endif
+        ResetStreamState();
         if (properties.Length >= 5)
         {
             _dictionarySize = 0;

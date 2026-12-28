@@ -132,7 +132,13 @@ public class LzmaDecoderSafetyTests
     [Fact]
     public void FastDecoderRetryAfterCorruptionRejectsInvalidDistance()
     {
-        using var input = CreateInput(true);
+        // Use valid chunk properties (0x5D) so decoding reaches the corrupt match distance;
+        // the original 0x7B (lc + lp > 4) is rejected before the decoder is created.
+        using var original = CreateInput(true);
+        var bytes = original.ToArray();
+        Assert.Equal(0x7B, bytes[26]);
+        bytes[26] = 0x5D;
+        using var input = new MemoryStream(bytes);
         using var stream = LzmaStream.Create(new byte[] { 0 }, input, leaveOpen: true);
         Assert.Throws<DataErrorException>(() => Drain(stream, new byte[65536]));
 

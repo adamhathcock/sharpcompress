@@ -534,6 +534,33 @@ public class LzmaStreamTests
     }
 
     [Fact]
+    public void TestLzma2RejectsChunkLcPlusLpAboveFour()
+    {
+        // LZMA chunk with properties byte 44 (lc = 8, lp = 4), which 7-Zip and liblzma reject.
+        // Unpack size 1, pack size 5, the properties byte, five range-coder bytes, end marker.
+        byte[] data = [0xE0, 0, 0, 0, 4, 44, 0, 0, 0, 0, 0, 0];
+        using var stream = LzmaStream.Create(new byte[] { 16 }, new MemoryStream(data));
+        Assert.Throws<DataErrorException>(() => stream.ReadByte());
+    }
+
+    [Fact]
+    public void TestLzmaDecoderReuseStartsEachStreamFresh()
+    {
+        // SetDecoderProperties once, then decode two streams with the same Decoder.
+        var properties = LzmaData.AsSpan(0, 5).ToArray();
+        var fileLength = BitConverter.ToInt64(LzmaData, 5);
+        using var coder = new Decoder();
+        coder.SetDecoderProperties(properties);
+        for (var i = 0; i < 2; i++)
+        {
+            using var input = new MemoryStream(LzmaData, 13, LzmaData.Length - 13);
+            using var output = new MemoryStream();
+            coder.Code(input, output, input.Length, fileLength, null!);
+            Assert.Equal(LzmaResultData, output.ToArray());
+        }
+    }
+
+    [Fact]
     public void TestLzmaStreamEncodingWritesData()
     {
         using var inputStream = new MemoryStream(LzmaResultData);
