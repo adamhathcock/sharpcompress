@@ -32,6 +32,27 @@ public sealed partial class XZBlock : XZReadOnlyStream
     private bool _crcChecked;
     private readonly long _startPosition;
     private bool _isDisposed;
+    private ulong _uncompressedBytes;
+
+    // Largest Unpadded Size allowed by the XZ format: the VLI maximum (2^63 - 1) rounded
+    // down to a multiple of four.
+    internal const ulong UnpaddedSizeMax = long.MaxValue & ~3L;
+
+    /// <summary>
+    /// Unpadded Size (Block Header + Compressed Data + Check) measured while reading; set once
+    /// the end of the Compressed Data has been reached. The Index must record the same value.
+    /// </summary>
+    internal ulong UnpaddedBlockSize { get; private set; }
+
+    /// <summary>
+    /// Number of uncompressed bytes this block produced. The Index must record the same value.
+    /// </summary>
+    internal ulong DecompressedBytes => _uncompressedBytes;
+
+    /// <summary>
+    /// True once padding and check of this block have been read and verified.
+    /// </summary>
+    internal bool IsComplete => _crcChecked;
 
     public override bool CanRead => !_isDisposed && base.CanRead;
 
@@ -108,8 +129,29 @@ public sealed partial class XZBlock : XZReadOnlyStream
         return bytesRead;
     }
 
+    // Called at the end of the Compressed Data field, before Block Padding.
+    private void ValidateSizes()
+    {
+        var headerAndData = (ulong)(BaseStream.Position - _startPosition);
+        if (
+            CompressedSize.HasValue
+            && CompressedSize.Value != headerAndData - (ulong)BlockHeaderSize
+        )
+        {
+            throw new InvalidFormatException("Block Compressed Size does not match the data");
+        }
+
+        if (UncompressedSize.HasValue && UncompressedSize.Value != _uncompressedBytes)
+        {
+            throw new InvalidFormatException("Block Uncompressed Size does not match the data");
+        }
+
+        UnpaddedBlockSize = headerAndData + (ulong)_checkSize;
+    }
+
     private void SkipPadding()
     {
+        ValidateSizes();
         var bytes = (BaseStream.Position - _startPosition) % 4;
         if (bytes > 0)
         {
@@ -140,6 +182,7 @@ public sealed partial class XZBlock : XZReadOnlyStream
 
     private void UpdateCheck(byte[] buffer, int offset, int count)
     {
+        _uncompressedBytes += (ulong)count;
         if (count == 0 || _checkType == CheckType.NONE)
         {
             return;
@@ -298,6 +341,15 @@ public sealed partial class XZBlock : XZReadOnlyStream
         if (compressedSizePresent)
         {
             CompressedSize = reader.ReadXZInteger();
+            // As in liblzma, reject zero and any value that would make the Unpadded Size
+            // (header + compressed data + check) exceed the format limit, before decoding.
+            if (
+                CompressedSize.Value == 0
+                || CompressedSize.Value > UnpaddedSizeMax - (ulong)(BlockHeaderSize + _checkSize)
+            )
+            {
+                throw new InvalidFormatException("Block header has an invalid Compressed Size");
+            }
         }
 
         if (uncompressedSizePresent)

@@ -67,6 +67,7 @@ public sealed partial class XZStream
 
             await ReadIndexAsync(cancellationToken).ConfigureAwait(false);
             await ReadFooterAsync(cancellationToken).ConfigureAwait(false);
+            ValidateIndexAndFooter();
             if (
                 !StartNextStream(await ReadNextHeaderAsync(cancellationToken).ConfigureAwait(false))
             )
@@ -115,6 +116,7 @@ public sealed partial class XZStream
 
             await ReadIndexAsync(cancellationToken).ConfigureAwait(false);
             await ReadFooterAsync(cancellationToken).ConfigureAwait(false);
+            ValidateIndexAndFooter();
             if (
                 !StartNextStream(await ReadNextHeaderAsync(cancellationToken).ConfigureAwait(false))
             )
