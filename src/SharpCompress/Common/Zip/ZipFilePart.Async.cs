@@ -173,12 +173,24 @@ internal abstract partial class ZipFilePart
                     return Stream.Null;
                 }
                 var buffer = new byte[4];
-                await stream.ReadFullyAsync(buffer, 0, 4, cancellationToken).ConfigureAwait(false);
+                if (
+                    !await stream
+                        .ReadFullyAsync(buffer, 0, 4, cancellationToken)
+                        .ConfigureAwait(false)
+                )
+                {
+                    throw new IncompleteArchiveException("Unexpected end of LZMA header.");
+                }
                 var propsSize = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(2, 2));
                 var props = new byte[propsSize];
-                await stream
-                    .ReadFullyAsync(props, 0, propsSize, cancellationToken)
-                    .ConfigureAwait(false);
+                if (
+                    !await stream
+                        .ReadFullyAsync(props, 0, propsSize, cancellationToken)
+                        .ConfigureAwait(false)
+                )
+                {
+                    throw new IncompleteArchiveException("Unexpected end of LZMA header.");
+                }
 
                 // When the uncompressed size is known to be zero, skip remaining compressed
                 // bytes (required for streaming reads) and return an empty stream.
@@ -192,6 +204,11 @@ internal abstract partial class ZipFilePart
                 {
                     await stream.SkipAsync(cancellationToken).ConfigureAwait(false);
                     return Stream.Null;
+                }
+
+                if (props.Length < 5)
+                {
+                    throw new InvalidFormatException("Invalid LZMA properties size in ZIP entry.");
                 }
 
                 context = context with

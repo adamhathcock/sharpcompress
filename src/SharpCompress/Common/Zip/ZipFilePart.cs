@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using SharpCompress.Common.Zip.Headers;
 using SharpCompress.IO;
@@ -113,14 +114,17 @@ internal abstract partial class ZipFilePart : FilePart
                     throw new NotSupportedException("LZMA with pkware encryption.");
                 }
 
-                using var reader = new BinaryReader(
-                    stream,
-                    System.Text.Encoding.Default,
-                    leaveOpen: true
-                );
-                reader.ReadUInt16(); // LZMA version
-                var propsLength = reader.ReadUInt16();
-                var props = reader.ReadBytes(propsLength);
+                // LZMA version (2 bytes), then the properties size (2 bytes) and properties.
+                Span<byte> lzmaHeader = stackalloc byte[4];
+                if (!stream.ReadFully(lzmaHeader))
+                {
+                    throw new IncompleteArchiveException("Unexpected end of LZMA header.");
+                }
+                var props = new byte[BinaryPrimitives.ReadUInt16LittleEndian(lzmaHeader.Slice(2))];
+                if (!stream.ReadFully(props))
+                {
+                    throw new IncompleteArchiveException("Unexpected end of LZMA header.");
+                }
 
                 // When the uncompressed size is known to be zero, skip remaining compressed
                 // bytes (required for streaming reads) and return an empty stream.
@@ -134,6 +138,11 @@ internal abstract partial class ZipFilePart : FilePart
                 {
                     stream.Skip();
                     return Stream.Null;
+                }
+
+                if (props.Length < 5)
+                {
+                    throw new InvalidFormatException("Invalid LZMA properties size in ZIP entry.");
                 }
 
                 context = context with
