@@ -50,6 +50,37 @@ public class ArcHeaderReadTests : TestBase
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Arc_Reader_Stops_At_End_Marker_Before_Padding(bool useAsync)
+    {
+        var archive = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Arc.uncompressed.arc"));
+        var padded = new byte[archive.Length + 128];
+        archive.CopyTo(padded, 0);
+        using var input = new MemoryStream(padded);
+        var count = 0;
+        if (useAsync)
+        {
+            var token = TestContext.Current.CancellationToken;
+            await using var reader = (IAsyncReader)ArcReader.OpenReader(input);
+            while (await reader.MoveToNextEntryAsync(token))
+            {
+                count++;
+            }
+        }
+        else
+        {
+            using var reader = ArcReader.OpenReader(input);
+            while (reader.MoveToNextEntry())
+            {
+                count++;
+            }
+        }
+
+        Assert.Equal(3, count);
+    }
+
+    [Theory]
     [InlineData(0, 0)]
     [InlineData(0x54, 0x5f)] // February 31
     public void Arc_Reader_Omits_Missing_Or_Invalid_Dates(byte high, byte low)
