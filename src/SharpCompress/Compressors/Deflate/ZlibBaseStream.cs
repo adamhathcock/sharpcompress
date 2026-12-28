@@ -313,7 +313,14 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
                 if (!_wantCompress)
                 {
                     // workitem 8501: handle edge case (decompress empty stream)
-                    if (_z.TotalBytesOut == 0L && !_readCompleted && !_isLaterGzipMember)
+                    // An input that ends right after the GZIP header is truncated, not empty:
+                    // it falls through to the trailer read below, which reports it.
+                    if (
+                        _z.TotalBytesOut == 0L
+                        && !_readCompleted
+                        && !_isLaterGzipMember
+                        && !nomoreinput
+                    )
                     {
                         return;
                     }
@@ -429,7 +436,14 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
                 if (!_wantCompress)
                 {
                     // workitem 8501: handle edge case (decompress empty stream)
-                    if (_z.TotalBytesOut == 0L && !_readCompleted && !_isLaterGzipMember)
+                    // An input that ends right after the GZIP header is truncated, not empty:
+                    // it falls through to the trailer read below, which reports it.
+                    if (
+                        _z.TotalBytesOut == 0L
+                        && !_readCompleted
+                        && !_isLaterGzipMember
+                        && !nomoreinput
+                    )
                     {
                         return;
                     }
