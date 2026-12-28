@@ -156,7 +156,7 @@ public sealed partial class XZBlock : XZReadOnlyStream
         if (bytes > 0)
         {
             var paddingBytes = new byte[4 - bytes];
-            BaseStream.Read(paddingBytes, 0, paddingBytes.Length);
+            BaseStream.ReadExact(paddingBytes, 0, paddingBytes.Length);
             if (paddingBytes.Any(b => b != 0))
             {
                 throw new InvalidFormatException("Padding bytes were non-null");
@@ -282,20 +282,36 @@ public sealed partial class XZBlock : XZReadOnlyStream
     {
         ReadHeaderSize();
         var headerCache = CacheHeader();
+        ParseCachedHeader(headerCache);
+        HeaderIsLoaded = true;
+    }
 
-        using (var cache = new MemoryStream(headerCache))
-        using (var cachedReader = new BinaryReader(cache))
+    private void ParseCachedHeader(byte[] headerCache)
+    {
+        using var cache = new MemoryStream(headerCache);
+        using var cachedReader = new BinaryReader(cache);
+        cachedReader.BaseStream.Position = 1; // skip the header size byte
+        try
         {
-            cachedReader.BaseStream.Position = 1; // skip the header size byte
             ReadBlockFlags(cachedReader);
             ReadFilters(cachedReader);
         }
-        HeaderIsLoaded = true;
+        catch (IncompleteArchiveException)
+        {
+            // The whole header was read and its CRC32 matched, so running out of bytes here
+            // means its fields overrun the size declared in the Block Header Size byte.
+            throw new InvalidFormatException("Block header corrupt");
+        }
     }
 
     private void ReadHeaderSize()
     {
-        _blockHeaderSizeByte = (byte)BaseStream.ReadByte();
+        var headerSizeByte = BaseStream.ReadByte();
+        if (headerSizeByte < 0)
+        {
+            throw new IncompleteArchiveException("Unexpected end of stream.");
+        }
+        _blockHeaderSizeByte = (byte)headerSizeByte;
         if (_blockHeaderSizeByte == 0)
         {
             throw new XZIndexMarkerReachedException();

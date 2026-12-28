@@ -85,7 +85,7 @@ public abstract partial class BlockFilter : ReadOnlyStream
             throw new InvalidFormatException("Block filter information too large");
         }
 
-        var properties = reader.ReadBytes((int)sizeOfProperties);
+        var properties = reader.ReadBytesExact((int)sizeOfProperties);
         filter.Init(properties);
         return filter;
     }

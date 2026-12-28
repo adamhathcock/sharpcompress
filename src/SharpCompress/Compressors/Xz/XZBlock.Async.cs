@@ -226,14 +226,7 @@ public sealed partial class XZBlock
     {
         await ReadHeaderSizeAsync(cancellationToken).ConfigureAwait(false);
         var headerCache = await CacheHeaderAsync(cancellationToken).ConfigureAwait(false);
-
-        using (var cache = new MemoryStream(headerCache))
-        using (var cachedReader = new BinaryReader(cache))
-        {
-            cachedReader.BaseStream.Position = 1; // skip the header size byte
-            ReadBlockFlags(cachedReader);
-            ReadFilters(cachedReader);
-        }
+        ParseCachedHeader(headerCache);
         HeaderIsLoaded = true;
     }
 

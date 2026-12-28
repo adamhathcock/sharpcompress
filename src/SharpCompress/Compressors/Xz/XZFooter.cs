@@ -32,7 +32,7 @@ public partial class XZFooter
     public void Process()
     {
         var crc = _reader.ReadLittleEndianUInt32();
-        var footerBytes = _reader.ReadBytes(6);
+        var footerBytes = _reader.ReadBytesExact(6);
         var myCrc = Crc32.Compute(footerBytes);
         if (crc != myCrc)
         {
@@ -45,7 +45,7 @@ public partial class XZFooter
             BackwardSize = (reader.ReadLittleEndianUInt32() + 1L) * 4;
             StreamFlags = reader.ReadBytes(2);
         }
-        var magBy = _reader.ReadBytes(2);
+        var magBy = _reader.ReadBytesExact(2);
         if (!magBy.AsSpan().SequenceEqual(_magicBytes))
         {
             throw new InvalidFormatException("Magic footer missing");
