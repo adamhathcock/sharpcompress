@@ -87,6 +87,40 @@ public class GZipEntryNameTests : TestBase
         Assert.Equal(Content, File.ReadAllText(Path.Combine(directory, expected)));
     }
 
+    [Fact]
+    public async Task GZipStream_Header_Name_With_Control_Characters_Is_Trimmed_Not_Rejected()
+    {
+        // Found by OSS-Fuzz: on .NET Framework, Path.GetFileName threw ArgumentException for
+        // the control characters in this FNAME field while the data was being read.
+        var plain = CreateGZip(null);
+        var name = new byte[] { (byte)'d', 0x07, (byte)'\\', (byte)'a', 0x03, (byte)'b' };
+        var gzip = new byte[plain.Length + name.Length + 1];
+        Array.Copy(plain, gzip, 10);
+        gzip[3] |= 0x08; // FNAME
+        Array.Copy(name, 0, gzip, 10, name.Length);
+        Array.Copy(plain, 10, gzip, 10 + name.Length + 1, plain.Length - 10);
+
+        using (
+            var decompressor = new GZipStream(new MemoryStream(gzip), CompressionMode.Decompress)
+        )
+        {
+            using var output = new MemoryStream();
+            decompressor.CopyTo(output);
+            Assert.Equal(Content, Encoding.ASCII.GetString(output.ToArray()));
+            Assert.Equal("a\u0003b", decompressor.FileName);
+        }
+
+        using (
+            var decompressor = new GZipStream(new MemoryStream(gzip), CompressionMode.Decompress)
+        )
+        {
+            using var output = new MemoryStream();
+            await decompressor.CopyToAsync(output);
+            Assert.Equal(Content, Encoding.ASCII.GetString(output.ToArray()));
+            Assert.Equal("a\u0003b", decompressor.FileName);
+        }
+    }
+
     private string CreateGZipFile(string fileName, string? entryName)
     {
         var path = GetScratch2Path(fileName);

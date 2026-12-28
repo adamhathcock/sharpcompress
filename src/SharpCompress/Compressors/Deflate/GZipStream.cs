@@ -350,8 +350,10 @@ public partial class GZipStream : Stream
             if (_fileName.Contains('\\', StringComparison.Ordinal))
 #endif
             {
-                // trim any leading path
-                _fileName = Path.GetFileName(_fileName);
+                // Trim any leading path. Not Path.GetFileName: on .NET Framework it throws
+                // ArgumentException for characters such as control codes, which a name read
+                // from a GZIP header may contain, and on Unix it does not split on '\'.
+                _fileName = _fileName.Substring(_fileName.LastIndexOf('\\') + 1);
             }
         }
     }
