@@ -123,6 +123,13 @@ internal static partial class IEntryExtensions
                         : DirectoryManagement.WriteFileOutsideDestinationMessage
                 );
 
+                // Directory entries can have a final name or end in a separator.
+                DirectoryManagement.EnsureDirectoryDepth(
+                    destdir,
+                    fullDestinationDirectoryPath,
+                    entry.IsDirectory && file is not ("" or "." or ".."),
+                    options.MaxDirectoryDepth
+                );
                 DirectoryManagement.CreateDirectory(destdir, fullDestinationDirectoryPath);
 
                 return Path.Combine(destdir, file);

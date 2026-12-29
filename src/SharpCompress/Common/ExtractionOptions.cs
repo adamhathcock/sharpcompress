@@ -28,6 +28,12 @@ public sealed record ExtractionOptions : IExtractionOptions
     public bool ExtractFullPath { get; set; } = true;
 
     /// <summary>
+    /// Maximum directory levels below the extraction root when preserving paths.
+    /// Defaults to 64. Zero permits only root files; null disables the limit.
+    /// </summary>
+    public int? MaxDirectoryDepth { get; set; } = 64;
+
+    /// <summary>
     /// Preserve file time.
     /// <para><b>Breaking change:</b> Default changed from false to true in version 0.40.0.</para>
     /// </summary>

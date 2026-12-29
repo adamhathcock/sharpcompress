@@ -119,7 +119,7 @@ using (var archive = RarArchive.OpenArchive("Test.rar", ReaderOptions.ForFilePat
 
 ### Limit output when extracting untrusted archives
 
-Set explicit limits based on how much output your application can accept. These limits are opt-in, and the total budget is reset for each extraction call.
+Full-path extraction limits directory depth to 64 levels by default. You can lower that limit and set optional byte limits based on how much output your application can accept. The total byte budget resets for each extraction call.
 
 ```csharp
 using var archive = ArchiveFactory.OpenArchive("upload.zip");
@@ -127,6 +127,7 @@ archive.WriteToDirectory(
     outputDirectory,
     new ExtractionOptions
     {
+        MaxDirectoryDepth = 16,
         MaxEntryBytes = 100L * 1024 * 1024,
         MaxTotalBytes = 500L * 1024 * 1024,
     }
