@@ -823,6 +823,24 @@ internal partial class ArchiveReader
         }
     }
 
+    // ValidateFileCount skips this check before 0.3, and the parser may then read the
+    // properties differently, so compare the stream count with what the parser read.
+    private static void ValidateStreamCount(BitVector emptyStreamVector, int numStreams)
+    {
+        var filesWithStreams = 0;
+        for (var i = 0; i < emptyStreamVector.Length; i++)
+        {
+            if (!emptyStreamVector[i])
+            {
+                filesWithStreams++;
+            }
+        }
+        if (filesWithStreams != numStreams)
+        {
+            throw new InvalidFormatException("7z file count does not match the stream count.");
+        }
+    }
+
     private sealed class DecodedMetadataStreams(int capacity)
         : List<PooledMemoryStream>(capacity),
             IDisposable
@@ -1150,6 +1168,8 @@ internal partial class ArchiveReader
                     throw new ArchiveOperationException();
                 }
             }
+
+            ValidateStreamCount(emptyStreamVector, unpackSizes.Count);
 
             var emptyFileIndex = 0;
             var sizeIndex = 0;
