@@ -26,6 +26,7 @@ internal static partial class DecoderRegistry
         CancellationToken cancellationToken
     )
     {
+        CheckInputCount(id, inStreams);
         switch (id._id)
         {
             case K_COPY:
