@@ -56,6 +56,23 @@ internal class ZipCentralDirectoryEntry
 
     internal byte[] EncodeFilename() => archiveEncoding.Encode(fileName);
 
+    internal void ValidateComment() =>
+        ValidateLength(
+            archiveEncoding.GetEncoding().GetByteCount(Comment ?? string.Empty),
+            "comment"
+        );
+
+    // The headers store these lengths in 16 bits. A longer value would corrupt the archive.
+    internal static void ValidateLength(int length, string field)
+    {
+        if (length > ushort.MaxValue)
+        {
+            throw new ArgumentException(
+                $"The ZIP {field} takes {length} bytes, but the format allows at most {ushort.MaxValue}."
+            );
+        }
+    }
+
     // Both headers must advertise the same encryption, encoding and descriptor flags.
     internal HeaderFlags Flags
     {

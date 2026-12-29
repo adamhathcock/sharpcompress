@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using SharpCompress.Common;
 using SharpCompress.Common.Zip;
@@ -26,7 +27,7 @@ public partial class ZipWriter : AbstractWriter
     public ZipWriter(Stream destination, ZipWriterOptions zipWriterOptions)
         : base(ArchiveType.Zip, zipWriterOptions)
     {
-        zipComment = zipWriterOptions.ArchiveComment ?? string.Empty;
+        SetArchiveComment(zipWriterOptions.ArchiveComment);
         isZip64 = zipWriterOptions.UseZip64;
         if (destination.CanSeek)
         {
@@ -67,7 +68,17 @@ public partial class ZipWriter : AbstractWriter
     }
 
     // The comment of an existing archive is only known once all its entries have been read.
-    internal void SetArchiveComment(string? comment) => zipComment = comment ?? string.Empty;
+    [MemberNotNull(nameof(zipComment))]
+    internal void SetArchiveComment(string? comment)
+    {
+        comment ??= string.Empty;
+        ZipCentralDirectoryEntry.ValidateLength(
+            WriterOptions.ArchiveEncoding.GetEncoding().GetByteCount(comment),
+            "archive comment"
+        );
+        // Dispose writes the end record even when SaveTo rejects a re-encoded comment.
+        zipComment = comment;
+    }
 
     private PpmdProperties PpmdProperties => ppmdProps ??= new PpmdProperties();
 
@@ -185,6 +196,8 @@ public partial class ZipWriter : AbstractWriter
         entry.UsesZip64 = useZip64;
 
         var encodedFilename = entry.EncodeFilename();
+        ZipCentralDirectoryEntry.ValidateLength(encodedFilename.Length, "entry name");
+        entry.ValidateComment();
 
         Span<byte> intBuf = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(intBuf, ZipHeaderFactory.ENTRY_HEADER_BYTES);
