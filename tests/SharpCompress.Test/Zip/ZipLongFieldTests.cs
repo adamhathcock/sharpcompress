@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
@@ -77,6 +78,11 @@ public class ZipLongFieldTests
         Assert.Equal(Longest, ((SharpCompress.Common.Zip.ZipEntry)entry).Comment);
     }
 
+    // The default encoding of .NET Framework is the ANSI code page.
     private static ZipWriterOptions Options =>
-        new(CompressionType.Deflate) { LeaveStreamOpen = true };
+        new(CompressionType.Deflate)
+        {
+            LeaveStreamOpen = true,
+            ArchiveEncoding = new ArchiveEncoding { Default = Encoding.UTF8 },
+        };
 }
