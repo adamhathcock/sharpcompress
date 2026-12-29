@@ -768,6 +768,12 @@ internal sealed partial class Unpack
                         AddBits(7);
                     }
 
+                    if (i == 0)
+                    {
+                        // unrar: "repeat previous" cannot be the first code
+                        return false;
+                    }
+
                     while (N-- > 0 && i < TableSize)
                     {
                         table.Span[i] = table.Span[i - 1];

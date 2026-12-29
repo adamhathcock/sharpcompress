@@ -1029,6 +1029,12 @@ internal sealed partial class Unpack : BitInput, IRarUnpack
                     AddBits(7);
                 }
 
+                if (i == 0)
+                {
+                    // unrar: "repeat previous" cannot be the first code
+                    return false;
+                }
+
                 while (N-- > 0 && i < TableSize)
                 {
                     table[i] = table[i - 1];

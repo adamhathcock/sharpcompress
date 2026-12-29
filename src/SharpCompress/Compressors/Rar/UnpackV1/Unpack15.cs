@@ -558,7 +558,7 @@ internal partial class Unpack
             }
         }
 
-        ChSetB[DistancePlace] = ChSetB[NewDistancePlace];
+        ChSetB[DistancePlace & 0xff] = ChSetB[NewDistancePlace];
         ChSetB[NewDistancePlace] = Distance;
 
         Distance = Utility.URShift(((Distance & 0xff00) | (Utility.URShift(GetBits(), 8))), 1);
@@ -710,6 +710,12 @@ internal partial class Unpack
         int Flags,
             NewFlagsPlace;
         var FlagsPlace = decodeNum(GetBits(), STARTHF2, DecHf2, PosHf2);
+
+        // unrar: corrupt data can decode to 256, one past the end of ChSetC
+        if (FlagsPlace >= ChSetC.Length)
+        {
+            return;
+        }
 
         while (true)
         {
