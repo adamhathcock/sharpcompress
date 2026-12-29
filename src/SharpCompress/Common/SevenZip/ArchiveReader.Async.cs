@@ -187,7 +187,7 @@ internal sealed partial class ArchiveReader
                 out var digests
             );
 
-            dataStartPos += baseOffset;
+            dataStartPos = GetPackStreamsStart(baseOffset, dataStartPos, packSizes);
 
             ReserveMetadataBytes(folders);
             dataVector = new DecodedMetadataStreams(folders.Count);
@@ -319,7 +319,11 @@ internal sealed partial class ArchiveReader
                     out digests
                 );
 
-                db._dataStartPosition += db._startPositionAfterHeader;
+                db._dataStartPosition = GetPackStreamsStart(
+                    db._startPositionAfterHeader,
+                    db._dataStartPosition,
+                    db._packSizes
+                );
                 type = ReadId();
             }
             else
