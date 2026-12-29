@@ -297,7 +297,8 @@ public class PpmdStream : Stream, IAsyncDisposable
         _decodeEnd switch
         {
             0 => true,
-            -1 => false,
+            // As in 7-Zip, an end mark is valid only when the range code is zero.
+            -1 when _decoder.IsFinished => false,
             _ => throw new LZMA.DataErrorException(),
         };
 
