@@ -182,5 +182,8 @@ public class ZipEntry : Entry
     // The high 16 bits hold the Unix mode.
     internal override int? WindowsAttributes => Attrib & 0x7FFF;
 
+    internal DirectoryEntryHeader? DirectoryEntryHeader =>
+        (_filePart as SeekableZipFilePart)?.DirectoryEntryHeader;
+
     public string? Comment => _filePart?.Header.Comment;
 }

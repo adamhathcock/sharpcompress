@@ -70,7 +70,8 @@ public partial class ZipArchive
                     case ZipHeaderType.DirectoryEnd:
                     {
                         var bytes = ((DirectoryEndHeader)h).Comment ?? Array.Empty<byte>();
-                        volsArray.Last().Comment = ReaderOptions.ArchiveEncoding.Decode(bytes);
+                        archiveComment = ReaderOptions.ArchiveEncoding.Decode(bytes);
+                        volsArray.Last().Comment = archiveComment;
                         yield break;
                     }
                 }
@@ -94,9 +95,9 @@ public partial class ZipArchive
             if (entry.IsDirectory)
             {
                 await writer
-                    .WriteDirectoryAsync(
+                    .WriteDirectoryEntryAsync(
                         entry.Key.NotNull("Entry Key is null"),
-                        entry.LastModifiedTime,
+                        CreateEntryOptions(entry),
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -113,7 +114,7 @@ public partial class ZipArchive
                     .WriteAsync(
                         entry.Key.NotNull("Entry Key is null"),
                         entryStream,
-                        entry.LastModifiedTime,
+                        CreateEntryOptions(entry),
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -124,9 +125,9 @@ public partial class ZipArchive
             if (entry.IsDirectory)
             {
                 await writer
-                    .WriteDirectoryAsync(
+                    .WriteDirectoryEntryAsync(
                         entry.Key.NotNull("Entry Key is null"),
-                        entry.LastModifiedTime,
+                        CreateEntryOptions(entry),
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -143,11 +144,15 @@ public partial class ZipArchive
                     .WriteAsync(
                         entry.Key.NotNull("Entry Key is null"),
                         entryStream,
-                        entry.LastModifiedTime,
+                        CreateEntryOptions(entry),
                         cancellationToken
                     )
                     .ConfigureAwait(false);
             }
+        }
+        if (options.ArchiveComment is null)
+        {
+            writer.SetArchiveComment(archiveComment);
         }
     }
 }

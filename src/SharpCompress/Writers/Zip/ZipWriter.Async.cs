@@ -131,6 +131,9 @@ public partial class ZipWriter
         )
         {
             Comment = options.EntryComment,
+            HostSystem = options.HostSystem,
+            ExternalAttributes = options.ExternalAttributes
+                ?? ZipCentralDirectoryEntry.DefaultExternalAttributes,
             ModificationTime = options.ModificationDateTime,
             EncryptionType = encryptionType,
         };
@@ -205,28 +208,28 @@ public partial class ZipWriter
         cancellationToken.ThrowIfCancellationRequested();
 #endif
 
+        var options = new ZipWriterEntryOptions
+        {
+            CompressionType = CompressionType.None,
+            ModificationDateTime = modificationTime,
+        };
+        await WriteDirectoryEntryAsync(directoryName, options, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    internal async ValueTask WriteDirectoryEntryAsync(
+        string directoryName,
+        ZipWriterEntryOptions options,
+        CancellationToken cancellationToken
+    )
+    {
         var normalizedName = NormalizeDirectoryName(directoryName);
         if (string.IsNullOrEmpty(normalizedName))
         {
             return;
         }
 
-        var options = new ZipWriterEntryOptions
-        {
-            CompressionType = CompressionType.None,
-            ModificationDateTime = modificationTime,
-        };
-        await WriteDirectoryEntryAsync(normalizedName, options, cancellationToken)
-            .ConfigureAwait(false);
-    }
-
-    [Zomp.SyncMethodGenerator.CreateSyncVersion]
-    private async ValueTask WriteDirectoryEntryAsync(
-        string directoryPath,
-        ZipWriterEntryOptions options,
-        CancellationToken cancellationToken
-    )
-    {
         var compression = ZipCompressionMethod.None;
 
         options.ModificationDateTime ??= LibraryDefaults.Time.GetLocalDateTime();
@@ -234,12 +237,15 @@ public partial class ZipWriter
 
         var entry = new ZipCentralDirectoryEntry(
             compression,
-            directoryPath,
+            normalizedName,
             (ulong)streamPosition,
             WriterOptions.ArchiveEncoding
         )
         {
             Comment = options.EntryComment,
+            HostSystem = options.HostSystem,
+            ExternalAttributes = options.ExternalAttributes
+                ?? ZipCentralDirectoryEntry.DefaultExternalAttributes,
             ModificationTime = options.ModificationDateTime,
             Crc = 0,
             Compressed = 0,

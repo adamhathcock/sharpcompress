@@ -56,6 +56,13 @@ public class ZipWriterEntryOptions
     /// </summary>
     public bool? EnableZip64 { get; set; }
 
+    /// <summary>
+    /// The system the external attributes belong to: the upper byte of "version made by".
+    /// </summary>
+    internal byte HostSystem { get; set; }
+
+    internal uint? ExternalAttributes { get; set; }
+
     internal void ValidateWithFallback(CompressionType fallbackCompressionType, int fallbackLevel)
     {
         CompressionLevelValidation.Validate(
