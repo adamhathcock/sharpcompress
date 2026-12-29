@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
 using SharpCompress.Compressors.BZip2;
 using SharpCompress.Compressors.Deflate;
@@ -42,6 +43,7 @@ internal static partial class DecoderRegistry
         long limit
     )
     {
+        CheckInputCount(id, inStreams);
         switch (id._id)
         {
             case K_COPY:
@@ -96,6 +98,17 @@ internal static partial class DecoderRegistry
                 return new DecompressionStream(inStreams.Single());
             default:
                 throw new NotSupportedException();
+        }
+    }
+
+    // The header sets each coder's input count. Every method except BCJ2 reads exactly one input.
+    private static void CheckInputCount(CMethodId id, Stream[] inStreams)
+    {
+        if (id._id != K_BCJ2 && inStreams.Length != 1)
+        {
+            throw new InvalidFormatException(
+                $"7z coder {id._id:X} must have one input stream, not {inStreams.Length}."
+            );
         }
     }
 }
