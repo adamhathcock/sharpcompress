@@ -147,6 +147,14 @@ using (var archive = RarArchive.OpenArchive("Test.rar"))
 }
 ```
 
+### Limit 7z entries
+
+By default, reading 7z metadata throws `InvalidFormatException` if the archive declares more than 250,000 entries, including directories and empty files. This can happen when you first enumerate entries. Set `ReaderOptions.MaxSevenZipEntries` to a lower value for smaller workloads, or raise it for trusted archives if memory permits. This limits the entry count, not total memory or extracted bytes.
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions { MaxSevenZipEntries = 10_000 });
+```
+
 ### Extract solid Rar or 7Zip archives with progress reporting
 
 For optimal performance with solid Rar and 7Zip archives, extract entries sequentially. `WriteToDirectory` handles that internally for simple extraction. Use `ExtractAllEntries` when you need to manually iterate in sequential order.

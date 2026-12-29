@@ -464,6 +464,7 @@ var options = new ReaderOptions
     DisableCheckIncomplete = false,
     BufferSize = 81920,
     RewindableBufferSize = 1_048_576,
+    MaxSevenZipEntries = 250_000, // Includes directories and empty files; zero permits only empty 7z archives.
     EnableParallelism = false,
 };
 

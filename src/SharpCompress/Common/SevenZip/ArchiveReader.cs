@@ -10,6 +10,7 @@ using SharpCompress.Compressors.Deflate64;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.IO;
+using SharpCompress.Readers;
 using SharpCompress.Services;
 using BlockType = SharpCompress.Compressors.LZMA.Utilities.BlockType;
 
@@ -20,8 +21,16 @@ internal partial class ArchiveReader
     private const int MetadataReadBufferSize = 8192;
     private readonly ArrayPool<byte> decoderBufferPool;
 
-    internal ArchiveReader(ArrayPool<byte>? decoderBufferPool = null) =>
+    private readonly int maxEntries;
+
+    internal ArchiveReader(
+        ArrayPool<byte>? decoderBufferPool = null,
+        int maxEntries = ReaderOptions.DefaultMaxSevenZipEntries
+    )
+    {
         this.decoderBufferPool = decoderBufferPool ?? ArrayPool<byte>.Shared;
+        this.maxEntries = maxEntries;
+    }
 
     internal Stream _stream = null!;
     internal Stack<DataReader> _readerStack = new();
@@ -764,6 +773,14 @@ internal partial class ArchiveReader
 
     private void ValidateFileCount(int numFiles, int numStreams, bool checkRecordsSize)
     {
+        // Even structurally valid metadata can require substantial per-entry storage.
+        if (numFiles > maxEntries)
+        {
+            throw new InvalidFormatException(
+                $"7z entry count {numFiles} exceeds the configured limit of {maxEntries} (MaxSevenZipEntries)."
+            );
+        }
+
         if (!checkRecordsSize)
         {
             // Before 0.3, known properties may have inaccurate sizes, so walking
