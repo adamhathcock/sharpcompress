@@ -113,6 +113,7 @@ internal static partial class IEntryExtensions
             {
                 var folder = Path.GetDirectoryName(entry.Key.NotNull("Entry Key is null"))
                     .NotNull("Directory is null");
+                folder = Utility.ReplaceInvalidDirectoryNameChars(folder);
                 var destdir = Path.GetFullPath(Path.Combine(fullDestinationDirectoryPath, folder));
 
                 DirectoryManagement.EnsurePathInDestinationDirectory(

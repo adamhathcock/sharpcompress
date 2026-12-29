@@ -370,4 +370,23 @@ internal static partial class Utility
 
         return sb.ToString();
     }
+
+    public static string ReplaceInvalidDirectoryNameChars(string directory)
+    {
+        // Replacing the colon of a drive would hide a path that has to be rejected.
+        if (Path.IsPathRooted(directory))
+        {
+            return directory;
+        }
+
+        var sb = new StringBuilder(directory.Length);
+        foreach (var c in directory)
+        {
+            var isSeparator =
+                c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar;
+            sb.Append(!isSeparator && invalidChars.Contains(c) ? '_' : c);
+        }
+
+        return sb.ToString();
+    }
 }
