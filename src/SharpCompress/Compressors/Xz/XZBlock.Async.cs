@@ -252,13 +252,9 @@ public sealed partial class XZBlock
     {
         var blockHeaderWithoutCrc = new byte[BlockHeaderSize - 4];
         blockHeaderWithoutCrc[0] = _blockHeaderSizeByte;
-        var read = await BaseStream
-            .ReadAsync(blockHeaderWithoutCrc, 1, BlockHeaderSize - 5, cancellationToken)
+        await BaseStream
+            .ReadExactAsync(blockHeaderWithoutCrc, 1, BlockHeaderSize - 5, cancellationToken)
             .ConfigureAwait(false);
-        if (read != BlockHeaderSize - 5)
-        {
-            throw new IncompleteArchiveException("Reached end of stream unexpectedly");
-        }
 
         var crc = await BaseStream
             .ReadLittleEndianUInt32Async(cancellationToken)

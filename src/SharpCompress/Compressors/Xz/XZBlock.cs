@@ -322,11 +322,7 @@ public sealed partial class XZBlock : XZReadOnlyStream
     {
         var blockHeaderWithoutCrc = new byte[BlockHeaderSize - 4];
         blockHeaderWithoutCrc[0] = _blockHeaderSizeByte;
-        var read = BaseStream.Read(blockHeaderWithoutCrc, 1, BlockHeaderSize - 5);
-        if (read != BlockHeaderSize - 5)
-        {
-            throw new IncompleteArchiveException("Reached end of stream unexpectedly");
-        }
+        BaseStream.ReadExact(blockHeaderWithoutCrc, 1, BlockHeaderSize - 5);
 
         var crc = BaseStream.ReadLittleEndianUInt32();
         var calcCrc = Crc32.Compute(blockHeaderWithoutCrc);
