@@ -50,8 +50,23 @@ public class PpmdProperties
             Version = PpmdVersion.H7Z;
             AllocatorSize = BinaryPrimitives.ReadInt32LittleEndian(properties.Slice(1));
             ModelOrder = properties[0];
+            // 7-Zip's PPMd7 limits (PPMD7_MIN_ORDER, PPMD7_MAX_ORDER, PPMD7_MIN_MEM_SIZE). A smaller
+            // model does not fit the initial contexts. DictionarySizeLimits.Ppmd bounds larger ones.
+            if (ModelOrder < 2 || ModelOrder > 64 || (uint)AllocatorSize < (1 << 11))
+            {
+                throw new InvalidFormatException(
+                    $"Invalid 7z PPMd properties: order {ModelOrder}, memory {(uint)AllocatorSize}."
+                );
+            }
         }
     }
+
+    // 7z stores the order and the memory size in 5 bytes. The 2 byte form is the ZIP encoding
+    // (PPMd var. I) and must not select another variant inside a 7z folder.
+    internal static PpmdProperties FromSevenZip(byte[]? properties) =>
+        properties is { Length: >= 5 }
+            ? new PpmdProperties(properties)
+            : throw new InvalidFormatException("7z PPMd properties must be at least 5 bytes.");
 
     public int AllocatorSize
     {

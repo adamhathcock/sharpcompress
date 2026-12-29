@@ -21,6 +21,7 @@ public class PpmdStream : Stream, IAsyncDisposable
     private Decoder _decoder;
     private long _position;
     private bool _isDisposed;
+    private int _decodeEnd;
 
     private PpmdStream(PpmdProperties properties, Stream stream, bool compress)
     {
@@ -274,9 +275,14 @@ public class PpmdStream : Stream, IAsyncDisposable
         }
         if (_properties.Version == PpmdVersion.H7Z)
         {
-            int c;
-            while (size < count && (c = _modelH.DecodeChar(_decoder)) >= 0)
+            while (size < count && CanDecode())
             {
+                var c = _modelH.DecodeChar(_decoder);
+                if (c < 0)
+                {
+                    _decodeEnd = c;
+                    continue;
+                }
                 buffer[offset++] = (byte)c;
                 size++;
             }
@@ -284,6 +290,17 @@ public class PpmdStream : Stream, IAsyncDisposable
         _position += size;
         return size;
     }
+
+    // DecodeChar returns -1 for the end mark and -2 for a data error. The model is not consistent
+    // after either, so never decode again: return the end, or repeat the error.
+    private bool CanDecode() =>
+        _decodeEnd switch
+        {
+            0 => true,
+            // As in 7-Zip, an end mark is valid only when the range code is zero.
+            -1 when _decoder.IsFinished => false,
+            _ => throw new LZMA.DataErrorException(),
+        };
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
@@ -325,16 +342,16 @@ public class PpmdStream : Stream, IAsyncDisposable
         }
         if (_properties.Version == PpmdVersion.H7Z)
         {
-            int c;
-            while (
-                size < count
-                && (
-                    c = await _modelH
-                        .DecodeCharAsync(_decoder, cancellationToken)
-                        .ConfigureAwait(false)
-                ) >= 0
-            )
+            while (size < count && CanDecode())
             {
+                var c = await _modelH
+                    .DecodeCharAsync(_decoder, cancellationToken)
+                    .ConfigureAwait(false);
+                if (c < 0)
+                {
+                    _decodeEnd = c;
+                    continue;
+                }
                 buffer[offset++] = (byte)c;
                 size++;
             }
@@ -381,16 +398,16 @@ public class PpmdStream : Stream, IAsyncDisposable
         }
         if (_properties.Version == PpmdVersion.H7Z)
         {
-            int c;
-            while (
-                size < count
-                && (
-                    c = await _modelH
-                        .DecodeCharAsync(_decoder, cancellationToken)
-                        .ConfigureAwait(false)
-                ) >= 0
-            )
+            while (size < count && CanDecode())
             {
+                var c = await _modelH
+                    .DecodeCharAsync(_decoder, cancellationToken)
+                    .ConfigureAwait(false);
+                if (c < 0)
+                {
+                    _decodeEnd = c;
+                    continue;
+                }
                 buffer.Span[offset++] = (byte)c;
                 size++;
             }

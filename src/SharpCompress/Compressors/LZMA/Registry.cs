@@ -82,11 +82,7 @@ internal static partial class DecoderRegistry
             case K_PPMD:
                 // 7z PPMd data has no end mark and filters read ahead, so stop at the unpacked size.
                 return new ReadOnlySubStream(
-                    PpmdStream.Create(
-                        new PpmdProperties(info.NotNull()),
-                        inStreams.Single(),
-                        false
-                    ),
+                    PpmdStream.Create(PpmdProperties.FromSevenZip(info), inStreams.Single(), false),
                     limit,
                     leaveOpen: false
                 );
