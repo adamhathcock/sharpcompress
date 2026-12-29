@@ -764,6 +764,29 @@ internal partial class ArchiveReader
         }
     }
 
+    // The pack position and sizes are 63-bit header values, so their sum can wrap negative.
+    // Every pack stream position computed later (here, in ArchiveDatabase and in DecoderStream)
+    // lies between the start returned here and the end of the last pack stream checked here.
+    private static long GetPackStreamsStart(
+        long baseOffset,
+        long packPosition,
+        List<long> packSizes
+    )
+    {
+        var start = AddPackPosition(baseOffset, packPosition);
+        var end = start;
+        foreach (var size in packSizes)
+        {
+            end = AddPackPosition(end, size);
+        }
+        return start;
+    }
+
+    private static long AddPackPosition(long position, long size) =>
+        size > 0 && position > long.MaxValue - size
+            ? throw new InvalidFormatException("7z pack stream position is out of range.")
+            : position + size;
+
     private void ReserveMetadataBytes(List<CFolder> folders)
     {
         // Check the entire group before decoding. The encoded header and additional
@@ -888,7 +911,7 @@ internal partial class ArchiveReader
                 out var digests
             );
 
-            dataStartPos += baseOffset;
+            dataStartPos = GetPackStreamsStart(baseOffset, dataStartPos, packSizes);
 
             ReserveMetadataBytes(folders);
             dataVector = new DecodedMetadataStreams(folders.Count);
@@ -1000,7 +1023,11 @@ internal partial class ArchiveReader
                     out digests
                 );
 
-                db._dataStartPosition += db._startPositionAfterHeader;
+                db._dataStartPosition = GetPackStreamsStart(
+                    db._startPositionAfterHeader,
+                    db._dataStartPosition,
+                    db._packSizes
+                );
                 type = ReadId();
             }
             else
