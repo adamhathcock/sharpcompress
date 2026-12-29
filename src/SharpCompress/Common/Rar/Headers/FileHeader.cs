@@ -469,6 +469,17 @@ internal partial class FileHeader : RarHeader
 
     public byte RedirType { get; private set; }
     public bool IsRedir => RedirType != 0;
+
+    // Junctions behave like symbolic links to a directory.
+    internal bool IsSymbolicLink =>
+        RedirType
+            is RedirTypeV5.UNIX_SYMLINK
+                or RedirTypeV5.WIN_SYMLINK
+                or RedirTypeV5.WIN_JUNCTION;
+
+    // The file has the content of an earlier entry, which the archive stores only once.
+    internal bool IsFileReference => RedirType is RedirTypeV5.HARD_LINK or RedirTypeV5.FILE_COPY;
+
     public byte RedirFlags { get; private set; }
     public bool IsRedirDirectory => (RedirFlags & RedirFlagV5.DIRECTORY) != 0;
     public string? RedirTargetName { get; private set; }
