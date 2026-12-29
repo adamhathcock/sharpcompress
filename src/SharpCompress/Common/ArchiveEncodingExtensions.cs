@@ -46,11 +46,11 @@ public static class ArchiveEncodingExtensions
             );
 
         /// <summary>
-        /// Encodes a string using the default encoding.
+        /// Encodes a string using the forced encoding, or the default encoding if none is forced.
         /// </summary>
         /// <param name="str">The string to encode.</param>
         /// <returns>The encoded bytes.</returns>
-        public byte[] Encode(string str) => encoding.Default.GetBytes(str);
+        public byte[] Encode(string str) => encoding.GetEncoding().GetBytes(str);
 
         /// <summary>
         /// Decodes bytes using the specified encoding type.
