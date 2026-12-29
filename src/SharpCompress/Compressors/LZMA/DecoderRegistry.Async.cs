@@ -83,7 +83,7 @@ internal static partial class DecoderRegistry
                 return new ReadOnlySubStream(
                     await PpmdStream
                         .CreateAsync(
-                            new PpmdProperties(info.NotNull()),
+                            PpmdProperties.FromSevenZip(info),
                             inStreams.Single(),
                             false,
                             cancellationToken
