@@ -14,6 +14,71 @@ namespace SharpCompress.Test.Security;
 
 public class ExtractionPathTraversalTests : TestBase
 {
+    [Fact]
+    public void DirectoryDepth_ShouldEnforceDefaultWithoutExplicitOptions()
+    {
+        var archivePath = Path.Combine(SCRATCH2_FILES_PATH, "default.zip");
+        BuildZip(archivePath, string.Concat(Enumerable.Repeat("a/", 65)) + "file.txt");
+        using var archive = ArchiveFactory.OpenArchive(archivePath);
+        var exception = Assert.Throws<ExtractionException>(() =>
+            archive.WriteToDirectory(SCRATCH_FILES_PATH)
+        );
+        Assert.Contains(nameof(ExtractionOptions.MaxDirectoryDepth), exception.Message);
+        Assert.False(Directory.Exists(Path.Combine(SCRATCH_FILES_PATH, "a")));
+    }
+
+    [Theory]
+    [InlineData("ReaderAll")]
+    [InlineData("ReaderEntry")]
+    [InlineData("Archive")]
+    [InlineData("ArchiveEntry")]
+    [InlineData("AsyncReaderAll")]
+    [InlineData("AsyncReaderEntry")]
+    [InlineData("AsyncArchive")]
+    [InlineData("AsyncArchiveEntry")]
+    public async Task DirectoryDepth_ShouldRejectBeforeCreatingParents(string api)
+    {
+        var archivePath = Path.Combine(SCRATCH2_FILES_PATH, "nested.zip");
+        BuildZip(archivePath, "one/two/file.txt");
+        var options = new ExtractionOptions { MaxDirectoryDepth = 1 };
+        var exception = await RecordExtractionExceptionAsync(
+            api,
+            archivePath,
+            SCRATCH_FILES_PATH,
+            options
+        );
+        Assert.Contains(
+            nameof(ExtractionOptions.MaxDirectoryDepth),
+            Assert.IsType<ExtractionException>(exception).Message
+        );
+        Assert.False(Directory.Exists(Path.Combine(SCRATCH_FILES_PATH, "one")));
+
+        options.MaxDirectoryDepth = 2;
+        Assert.Null(
+            await RecordExtractionExceptionAsync(api, archivePath, SCRATCH_FILES_PATH, options)
+        );
+        Assert.True(File.Exists(Path.Combine(SCRATCH_FILES_PATH, "one", "two", "file.txt")));
+    }
+
+    [Fact]
+    public void DirectoryDepth_ShouldCountDirectoryEntriesAndAllowFlatFiles()
+    {
+        var archivePath = Path.Combine(SCRATCH2_FILES_PATH, "directory.zip");
+        BuildZip(archivePath, "one/");
+        var options = new ExtractionOptions { MaxDirectoryDepth = 0 };
+        using var archive = ArchiveFactory.OpenArchive(archivePath);
+        Assert.Throws<ExtractionException>(() =>
+            archive.WriteToDirectory(SCRATCH_FILES_PATH, options)
+        );
+        Assert.False(Directory.Exists(Path.Combine(SCRATCH_FILES_PATH, "one")));
+
+        var filePath = Path.Combine(SCRATCH2_FILES_PATH, "file.zip");
+        BuildZip(filePath, "one/file.txt");
+        using var files = ArchiveFactory.OpenArchive(filePath);
+        files.WriteToDirectory(SCRATCH_FILES_PATH, options with { ExtractFullPath = false });
+        Assert.True(File.Exists(Path.Combine(SCRATCH_FILES_PATH, "file.txt")));
+    }
+
     [Theory]
     [InlineData("ReaderAll")]
     [InlineData("ReaderEntry")]
@@ -81,10 +146,11 @@ public class ExtractionPathTraversalTests : TestBase
     private static async Task<Exception?> RecordExtractionExceptionAsync(
         string api,
         string archivePath,
-        string extractDir
+        string extractDir,
+        ExtractionOptions? options = null
     )
     {
-        var options = new ExtractionOptions { ExtractFullPath = true, Overwrite = true };
+        options ??= new ExtractionOptions();
 
         return api switch
         {

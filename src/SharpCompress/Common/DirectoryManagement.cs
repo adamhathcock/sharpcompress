@@ -63,6 +63,40 @@ internal static class DirectoryManagement
         throw new ExtractionException(exceptionMessage);
     }
 
+    // Count only the normalized, contained path before any per-component filesystem checks.
+    internal static void EnsureDirectoryDepth(
+        string directory,
+        string fullDestinationDirectoryPath,
+        bool includeLeaf,
+        int? maxDirectoryDepth
+    )
+    {
+        if (maxDirectoryDepth is not int limit)
+        {
+            return;
+        }
+        if (limit < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxDirectoryDepth));
+        }
+
+        var depth = includeLeaf ? 1 : 0;
+        if (directory.Length > fullDestinationDirectoryPath.Length)
+        {
+            var remaining = directory.AsSpan(fullDestinationDirectoryPath.Length);
+            while (depth <= limit && TryReadPathComponent(ref remaining, out _))
+            {
+                depth++;
+            }
+        }
+        if (depth > limit)
+        {
+            throw new ExtractionException(
+                $"The entry exceeds the {nameof(ExtractionOptions.MaxDirectoryDepth)} limit of {limit}."
+            );
+        }
+    }
+
     internal static void EnsureNoReparsePointInDestinationDirectory(
         string destinationPath,
         string fullDestinationDirectoryPath

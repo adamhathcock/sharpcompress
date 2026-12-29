@@ -133,6 +133,11 @@ These `ArchiveFactory` methods remain available but emit obsolete warnings:
 
 ### Extraction output limits
 
+Full-path extraction now throws `ExtractionException` for entries nested more
+than 64 directory levels below the destination. For trusted archives with
+deeper paths, increase `ExtractionOptions.MaxDirectoryDepth` or set it to
+`null` to restore the previous unlimited behavior.
+
 `ExtractionOptions.MaxEntryBytes` and `MaxTotalBytes` are nullable `long`
 properties limiting output per entry and per extraction call. They apply to
 archive and reader extraction methods that accept `ExtractionOptions`. Both
