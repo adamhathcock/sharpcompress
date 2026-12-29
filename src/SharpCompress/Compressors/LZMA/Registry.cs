@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
 using SharpCompress.Compressors.BZip2;
 using SharpCompress.Compressors.Deflate;
@@ -34,6 +35,22 @@ internal static partial class DecoderRegistry
     private const uint K_B_ZIP2 = 0x040202;
     private const uint K_ZSTD = 0x4F71101;
 
+    // The header may omit a coder's properties or store fewer bytes than its decoder reads.
+    // LZMA reads lc/lp/pb and a 4 byte dictionary size, LZMA2 and Delta read one byte.
+    private static byte[] RequireProperties(byte[]? info, int minLength, string method) =>
+        info is not null && info.Length >= minLength
+            ? info
+            : throw new InvalidFormatException(
+                $"7z {method} properties must be at least {minLength} byte{(minLength == 1 ? "" : "s")}."
+            );
+
+    // LzmaStream picks LZMA2 for properties shorter than 5 bytes, so an LZMA coder with short
+    // properties must be rejected here rather than decoded as LZMA2.
+    internal static byte[] RequireLzmaProperties(CMethodId id, byte[]? info) =>
+        id._id == K_LZMA2
+            ? RequireProperties(info, 1, "LZMA2")
+            : RequireProperties(info, 5, "LZMA");
+
     internal static Stream CreateDecoderStream(
         CMethodId id,
         Stream[] inStreams,
@@ -51,12 +68,22 @@ internal static partial class DecoderRegistry
                 }
                 return inStreams.Single();
             case K_DELTA:
-                return new DeltaFilter(false, inStreams.Single(), info.NotNull());
+                return new DeltaFilter(
+                    false,
+                    inStreams.Single(),
+                    RequireProperties(info, 1, "Delta")
+                );
             case K_LZMA:
             case K_LZMA2:
-                return LzmaStream.Create(info.NotNull(), inStreams.Single(), -1, limit);
+                return LzmaStream.Create(
+                    RequireLzmaProperties(id, info),
+                    inStreams.Single(),
+                    -1,
+                    limit
+                );
             case CMethodId.K_AES_ID:
-                return new AesDecoderStream(inStreams.Single(), info.NotNull(), pass, limit);
+                // AesDecoderStream rejects empty properties after its password check.
+                return new AesDecoderStream(inStreams.Single(), info ?? [], pass, limit);
             case K_BCJ:
                 return new BCJFilter(false, inStreams.Single());
             case K_BCJ2:
