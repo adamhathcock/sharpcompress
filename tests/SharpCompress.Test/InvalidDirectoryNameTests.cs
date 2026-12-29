@@ -39,6 +39,40 @@ public class InvalidDirectoryNameTests : TestBase
         AssertExtracted();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Directory_Name_Collisions_Respect_Overwrite(bool overwrite)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = WriterFactory.OpenWriter(stream, ArchiveType.Tar, Options))
+        {
+            writer.Write("what_/a.txt", new MemoryStream(new byte[] { 1 }), DateTime.Now);
+            writer.Write($"{Question}/a.txt", new MemoryStream(new byte[] { 2 }), DateTime.Now);
+        }
+        stream.Position = 0;
+
+        using var reader = ReaderFactory.OpenReader(stream);
+        var options = new ExtractionOptions { Overwrite = overwrite };
+        var target = Path.Combine(SCRATCH_FILES_PATH, "what_", "a.txt");
+        if (Environment.OSVersion.IsWindows() && !overwrite)
+        {
+            Assert.Throws<IOException>(() =>
+                reader.WriteAllToDirectory(SCRATCH_FILES_PATH, options)
+            );
+            Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(target));
+            return;
+        }
+
+        reader.WriteAllToDirectory(SCRATCH_FILES_PATH, options);
+        if (!Environment.OSVersion.IsWindows())
+        {
+            Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(target));
+            target = Path.Combine(SCRATCH_FILES_PATH, Question, "a.txt");
+        }
+        Assert.Equal(new byte[] { 2 }, File.ReadAllBytes(target));
+    }
+
     [Fact]
     public void Parent_Directory_Is_Still_Rejected()
     {
