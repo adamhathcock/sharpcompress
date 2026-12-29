@@ -20,9 +20,10 @@ internal partial class ReadOnlySubStream
         {
             count = (int)BytesLeftToRead;
         }
-        var read = await _stream
-            .ReadAsync(buffer, offset, count, cancellationToken)
-            .ConfigureAwait(false);
+        var read = CheckEnd(
+            await _stream.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false),
+            count
+        );
         if (read > 0)
         {
             BytesLeftToRead -= read;
@@ -39,9 +40,12 @@ internal partial class ReadOnlySubStream
     )
     {
         var sliceLen = BytesLeftToRead < buffer.Length ? BytesLeftToRead : buffer.Length;
-        var read = await _stream
-            .ReadAsync(buffer.Slice(0, (int)sliceLen), cancellationToken)
-            .ConfigureAwait(false);
+        var read = CheckEnd(
+            await _stream
+                .ReadAsync(buffer.Slice(0, (int)sliceLen), cancellationToken)
+                .ConfigureAwait(false),
+            (int)sliceLen
+        );
         if (read > 0)
         {
             BytesLeftToRead -= read;

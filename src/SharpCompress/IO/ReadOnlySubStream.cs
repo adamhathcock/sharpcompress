@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using SharpCompress.Common;
 
 namespace SharpCompress.IO;
 
@@ -7,11 +8,13 @@ internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStrea
 {
     Stream IStreamStack.BaseStream() => _stream;
 
-    bool IFaultableStream.IsFaulted => _stream is IFaultableStream { IsFaulted: true };
+    bool IFaultableStream.IsFaulted =>
+        _endedEarly || _stream is IFaultableStream { IsFaulted: true };
 
     private readonly Stream _stream;
     private readonly bool _leaveOpen;
     private long _position;
+    private bool _endedEarly;
 
     public ReadOnlySubStream(Stream stream, long bytesToRead, bool leaveOpen = true)
         : this(stream, null, bytesToRead, leaveOpen) { }
@@ -32,6 +35,24 @@ internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStrea
     private long BytesLeftToRead { get; set; }
 
     internal bool IsFullyRead => BytesLeftToRead <= 0;
+
+    /// <summary>
+    /// Throw when the inner stream ends before <c>bytesToRead</c> bytes. Set this for entries
+    /// with a declared size, where a decoder that stops early means damaged data.
+    /// </summary>
+    internal bool ThrowOnEarlyEnd { get; init; }
+
+    private int CheckEnd(int read, int requested)
+    {
+        if (read == 0 && requested > 0 && BytesLeftToRead > 0 && ThrowOnEarlyEnd)
+        {
+            _endedEarly = true;
+            throw new IncompleteArchiveException(
+                $"Entry data ended {BytesLeftToRead} bytes before its declared size."
+            );
+        }
+        return read;
+    }
 
     public override bool CanRead => true;
 
@@ -61,6 +82,10 @@ internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStrea
             --BytesLeftToRead;
             _position++;
         }
+        else
+        {
+            CheckEnd(0, 1);
+        }
         return value;
     }
 
@@ -70,7 +95,7 @@ internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStrea
     public override int Read(Span<byte> buffer)
     {
         var sliceLen = BytesLeftToRead < buffer.Length ? BytesLeftToRead : buffer.Length;
-        var read = _stream.Read(buffer.Slice(0, (int)sliceLen));
+        var read = CheckEnd(_stream.Read(buffer.Slice(0, (int)sliceLen)), (int)sliceLen);
         if (read > 0)
         {
             BytesLeftToRead -= read;
