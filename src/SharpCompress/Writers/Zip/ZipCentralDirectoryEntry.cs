@@ -10,6 +10,8 @@ namespace SharpCompress.Writers.Zip;
 
 internal class ZipCentralDirectoryEntry
 {
+    internal const uint DefaultExternalAttributes = 0x81000000;
+
     private readonly ZipCompressionMethod compression;
     private readonly string fileName;
     private readonly IArchiveEncoding archiveEncoding;
@@ -29,6 +31,10 @@ internal class ZipCentralDirectoryEntry
 
     internal DateTime? ModificationTime { get; set; }
     internal string? Comment { get; set; }
+    internal byte HostSystem { get; set; }
+
+    // Normal/readable
+    internal uint ExternalAttributes { get; set; } = DefaultExternalAttributes;
     internal uint Crc { get; set; }
     internal ulong Compressed { get; set; }
     internal ulong Decompressed { get; set; }
@@ -161,7 +167,7 @@ internal class ZipCentralDirectoryEntry
             usedCompression = ZipCompressionMethod.None;
         }
 
-        Span<byte> intBuf = stackalloc byte[] { 80, 75, 1, 2, version, 0, version, 0 };
+        Span<byte> intBuf = stackalloc byte[] { 80, 75, 1, 2, version, HostSystem, version, 0 };
         //constant sig, then version made by, then version to extract
         outputStream.Write(intBuf);
 
@@ -204,12 +210,10 @@ internal class ZipCentralDirectoryEntry
         // Bit 3: Label
         // Bit 4: Directory
         // Bit 5: Archive
-        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, 0);
-        outputStream.Write(intBuf.Slice(0, 2)); // External file attributes
-        BinaryPrimitives.WriteUInt16LittleEndian(intBuf, 0x8100);
-        outputStream.Write(intBuf.Slice(0, 2));
+        // The upper half holds the Unix mode when the host system is Unix.
+        BinaryPrimitives.WriteUInt32LittleEndian(intBuf, ExternalAttributes);
+        outputStream.Write(intBuf.Slice(0, 4)); // External file attributes
 
-        // External file attributes (normal/readable)
         BinaryPrimitives.WriteUInt32LittleEndian(intBuf, headeroffsetvalue);
         outputStream.Write(intBuf.Slice(0, 4)); // Offset of header
 

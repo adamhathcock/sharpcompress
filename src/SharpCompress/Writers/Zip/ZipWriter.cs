@@ -15,7 +15,7 @@ public partial class ZipWriter : AbstractWriter
     private readonly CompressionType compressionType;
     private readonly int compressionLevel;
     private readonly List<ZipCentralDirectoryEntry> entries = new();
-    private readonly string zipComment;
+    private string zipComment;
     private long streamPosition;
     private byte[]? patchBuffer;
     private PpmdProperties? ppmdProps;
@@ -65,6 +65,9 @@ public partial class ZipWriter : AbstractWriter
         }
         InitializeStream(destination);
     }
+
+    // The comment of an existing archive is only known once all its entries have been read.
+    internal void SetArchiveComment(string? comment) => zipComment = comment ?? string.Empty;
 
     private PpmdProperties PpmdProperties => ppmdProps ??= new PpmdProperties();
 
@@ -119,6 +122,9 @@ public partial class ZipWriter : AbstractWriter
         )
         {
             Comment = options.EntryComment,
+            HostSystem = options.HostSystem,
+            ExternalAttributes = options.ExternalAttributes
+                ?? ZipCentralDirectoryEntry.DefaultExternalAttributes,
             ModificationTime = options.ModificationDateTime,
             EncryptionType = encryptionType,
         };

@@ -21,6 +21,7 @@ public partial class ZipArchive
     : AbstractWritableArchive<ZipArchiveEntry, ZipVolume, ZipWriterOptions>
 {
     private readonly SeekableZipHeaderFactory? headerFactory;
+    private string? archiveComment;
 
     public CompressionLevel DeflateCompressionLevel { get; set; }
 
@@ -111,7 +112,8 @@ public partial class ZipArchive
                     case ZipHeaderType.DirectoryEnd:
                     {
                         var bytes = ((DirectoryEndHeader)h).Comment ?? Array.Empty<byte>();
-                        vols.Last().Comment = ReaderOptions.ArchiveEncoding.Decode(bytes);
+                        archiveComment = ReaderOptions.ArchiveEncoding.Decode(bytes);
+                        vols.Last().Comment = archiveComment;
                         yield break;
                     }
                 }
@@ -148,9 +150,9 @@ public partial class ZipArchive
         {
             if (entry.IsDirectory)
             {
-                writer.WriteDirectory(
+                writer.WriteDirectoryEntry(
                     entry.Key.NotNull("Entry Key is null"),
-                    entry.LastModifiedTime
+                    CreateEntryOptions(entry)
                 );
             }
             else
@@ -159,10 +161,27 @@ public partial class ZipArchive
                 writer.Write(
                     entry.Key.NotNull("Entry Key is null"),
                     entryStream,
-                    entry.LastModifiedTime
+                    CreateEntryOptions(entry)
                 );
             }
         }
+        if (options.ArchiveComment is null)
+        {
+            writer.SetArchiveComment(archiveComment);
+        }
+    }
+
+    // Keep what the central directory says about an existing entry. New entries have no header.
+    private static ZipWriterEntryOptions CreateEntryOptions(ZipArchiveEntry entry)
+    {
+        var header = entry.DirectoryEntryHeader;
+        return new ZipWriterEntryOptions
+        {
+            ModificationDateTime = entry.LastModifiedTime,
+            EntryComment = header?.Comment,
+            HostSystem = (byte)((header?.Version ?? 0) >> 8),
+            ExternalAttributes = header?.ExternalFileAttributes,
+        };
     }
 
     protected override ZipArchiveEntry CreateEntryInternal(

@@ -22,6 +22,9 @@ internal partial class SeekableZipFilePart : ZipFilePart
         _directoryEntryHeader = header;
     }
 
+    // Header is replaced by the local header once the entry is opened.
+    internal DirectoryEntryHeader DirectoryEntryHeader => _directoryEntryHeader;
+
     internal bool HasDeferredSizes => _directoryEntryHeader.UsesDataDescriptor;
 
     protected override Stream CreateBaseStream()
