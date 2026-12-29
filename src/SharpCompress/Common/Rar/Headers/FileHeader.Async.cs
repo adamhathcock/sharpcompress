@@ -81,9 +81,12 @@ internal partial class FileHeader
         CompressionMethod = (byte)((compressionInfo >> 7) & 0x7);
         WindowSize = IsDirectory ? 0 : ((size_t)0x20000) << ((compressionInfo >> 10) & 0xf);
 
-        _ = await reader
-            .ReadRarVIntByteAsync(cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        IsUnixHost =
+            (
+                await reader
+                    .ReadRarVIntByteAsync(cancellationToken: cancellationToken)
+                    .ConfigureAwait(false)
+            ) == HostOsV5.UNIX;
 
         var nameSize = await reader
             .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
@@ -212,7 +215,8 @@ internal partial class FileHeader
             .ReadUInt32Async(cancellationToken)
             .ConfigureAwait(false);
 
-        _ = await reader.ReadByteAsync(cancellationToken).ConfigureAwait(false);
+        IsUnixHost =
+            (await reader.ReadByteAsync(cancellationToken).ConfigureAwait(false)) == HostOsV4.UNIX;
 
         FileCrc = await reader.ReadBytesAsync(4, cancellationToken).ConfigureAwait(false);
 

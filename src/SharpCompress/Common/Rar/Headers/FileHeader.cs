@@ -78,7 +78,7 @@ internal partial class FileHeader : RarHeader
         // Bits 11 - 14 (0x3c00) define the minimum size of dictionary size required to extract data. Value 0 means 128 KB, 1 - 256 KB, ..., 14 - 2048 MB, 15 - 4096 MB.
         WindowSize = IsDirectory ? 0 : ((size_t)0x20000) << ((compressionInfo >> 10) & 0xf);
 
-        _ = reader.ReadRarVIntByte();
+        IsUnixHost = reader.ReadRarVIntByte() == HostOsV5.UNIX;
 
         var nameSize = reader.ReadRarVIntUInt16();
 
@@ -261,7 +261,7 @@ internal partial class FileHeader : RarHeader
 
         var lowUncompressedSize = reader.ReadUInt32();
 
-        _ = reader.ReadByte();
+        IsUnixHost = reader.ReadByte() == HostOsV4.UNIX;
 
         FileCrc = reader.ReadBytes(4);
 
@@ -479,6 +479,9 @@ internal partial class FileHeader : RarHeader
     internal byte[]? R4Salt { get; private set; }
     internal Rar5CryptoInfo? Rar5CryptoInfo { get; private set; }
     internal uint FileAttributes { get; private set; }
+
+    // FileAttributes holds a Unix mode instead of Windows attributes.
+    internal bool IsUnixHost { get; private set; }
     internal long CompressedSize { get; private set; }
     internal long UncompressedSize { get; private set; }
     internal string? FileName { get; private set; }

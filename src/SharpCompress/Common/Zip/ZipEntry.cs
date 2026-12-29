@@ -179,5 +179,8 @@ public class ZipEntry : Entry
 
     public override int? Attrib => (int?)_filePart?.Header.ExternalFileAttributes;
 
+    // The high 16 bits hold the Unix mode.
+    internal override int? WindowsAttributes => Attrib & 0x7FFF;
+
     public string? Comment => _filePart?.Header.Comment;
 }
