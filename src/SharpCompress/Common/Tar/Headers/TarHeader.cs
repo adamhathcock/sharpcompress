@@ -373,7 +373,18 @@ internal sealed partial class TarHeader
             return false;
         }
 
+        DetectOldDirectory();
+
         return true;
+    }
+
+    // The V7 format has no type for directories. They are files whose name ends with a slash.
+    private void DetectOldDirectory()
+    {
+        if (EntryType == EntryType.File && Size == 0 && Name.NotNull().EndsWith('/'))
+        {
+            EntryType = EntryType.Directory;
+        }
     }
 
     // The magic and version of a GNU header are "ustar  ", those of a POSIX header "ustar", NUL
