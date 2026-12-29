@@ -481,6 +481,8 @@ internal sealed partial class ArchiveReader
                 }
             }
 
+            ValidateStreamCount(emptyStreamVector, unpackSizes.Count);
+
             var emptyFileIndex = 0;
             var sizeIndex = 0;
             for (var i = 0; i < numFiles; i++)
