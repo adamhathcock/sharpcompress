@@ -115,4 +115,7 @@ public abstract class Entry : IEntry
     {
         Options = readerOptions;
     }
+
+    // The Windows attributes to restore on extraction. Attrib can hold a Unix mode instead.
+    internal virtual int? WindowsAttributes => Attrib;
 }

@@ -218,10 +218,11 @@ internal static partial class IEntryExtensions
 
                 if (options.PreserveAttributes)
                 {
-                    if (entry.Attrib.HasValue)
+                    var attributes = entry is Entry typed ? typed.WindowsAttributes : entry.Attrib;
+                    if (attributes.HasValue)
                     {
                         nf.Attributes = (FileAttributes)
-                            Enum.ToObject(typeof(FileAttributes), entry.Attrib.Value);
+                            Enum.ToObject(typeof(FileAttributes), attributes.Value);
                     }
                 }
             }

@@ -93,6 +93,8 @@ public abstract class RarEntry : Entry
     /// </summary>
     public override int? Attrib => (int)FileHeader.FileAttributes;
 
+    internal override int? WindowsAttributes => FileHeader.IsUnixHost ? null : Attrib;
+
     /// <summary>
     /// Entry is a directory
     /// </summary>
