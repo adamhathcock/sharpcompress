@@ -72,7 +72,7 @@ public partial class XZIndex
 
     private void VerifyIndexMarker()
     {
-        var marker = _reader.ReadByte();
+        var marker = _reader.ReadByteExact();
         if (marker != 0)
         {
             throw new InvalidFormatException("Not an index block");
@@ -87,7 +87,7 @@ public partial class XZIndex
         var padding = GetPaddingSize(_reader.BaseStream.Position - StreamStartPosition);
         if (padding > 0)
         {
-            var paddingBytes = _reader.ReadBytes(padding);
+            var paddingBytes = _reader.ReadBytesExact(padding);
             if (paddingBytes.Any(b => b != 0))
             {
                 throw new InvalidFormatException("Padding bytes were non-null");

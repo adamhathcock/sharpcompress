@@ -58,13 +58,13 @@ public partial class XZHeader
 
     public void Process()
     {
-        CheckMagicBytes(_reader.ReadBytes(6));
+        CheckMagicBytes(_reader.ReadBytesExact(6));
         ProcessStreamFlags();
     }
 
     private void ProcessStreamFlags()
     {
-        var streamFlags = _reader.ReadBytes(2);
+        var streamFlags = _reader.ReadBytesExact(2);
         var crc = _reader.ReadLittleEndianUInt32();
         var calcCrc = Crc32.Compute(streamFlags);
         if (crc != calcCrc)

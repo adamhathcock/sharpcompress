@@ -17,7 +17,7 @@ internal static partial class MultiByteIntegers
             MaxBytes = 9;
         }
 
-        var LastByte = reader.ReadByte();
+        var LastByte = reader.ReadByteExact();
         var Output = (ulong)LastByte & 0x7F;
 
         var i = 0;
@@ -28,7 +28,7 @@ internal static partial class MultiByteIntegers
                 throw new InvalidFormatException();
             }
 
-            LastByte = reader.ReadByte();
+            LastByte = reader.ReadByteExact();
             if (LastByte == 0)
             {
                 throw new InvalidFormatException();

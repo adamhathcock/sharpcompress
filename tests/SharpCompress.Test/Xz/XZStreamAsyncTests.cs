@@ -28,6 +28,14 @@ public class XzStreamAsyncTests : XzTestsBase
     }
 
     [Fact]
+    public async ValueTask CanReadStreamWithShortReadsAsync()
+    {
+        using var xz = new XZStream(new ShortReadStream(CompressedStream));
+        using var sr = new StreamReader(new AsyncOnlyStream(xz));
+        Assert.Equal(Original, await sr.ReadToEndAsync().ConfigureAwait(false));
+    }
+
+    [Fact]
     public async ValueTask CanReadIndexedStreamAsync()
     {
         using var xz = new XZStream(CompressedIndexedStream);

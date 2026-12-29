@@ -28,6 +28,14 @@ public class XzStreamTests : XzTestsBase
     }
 
     [Fact]
+    public void CanReadStreamWithShortReads()
+    {
+        using var xz = new XZStream(new ShortReadStream(CompressedStream));
+        using var sr = new StreamReader(xz);
+        Assert.Equal(Original, sr.ReadToEnd());
+    }
+
+    [Fact]
     public void CanReadIndexedStream()
     {
         var xz = new XZStream(CompressedIndexedStream);
