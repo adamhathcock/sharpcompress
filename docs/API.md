@@ -465,6 +465,7 @@ var options = new ReaderOptions
     BufferSize = 81920,
     RewindableBufferSize = 1_048_576,
     MaxSevenZipEntries = 250_000, // Includes directories and empty files; zero permits only empty 7z archives.
+    MaxSevenZipDecodedMetadataBytes = 256L << 20, // 256 MiB across the encoded header and additional metadata streams.
     EnableParallelism = false,
 };
 

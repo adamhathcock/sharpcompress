@@ -189,11 +189,12 @@ internal sealed partial class ArchiveReader
 
             dataStartPos += baseOffset;
 
+            ReserveMetadataBytes(folders);
             dataVector = new DecodedMetadataStreams(folders.Count);
             var packIndex = 0;
             foreach (var folder in folders)
             {
-                var unpackSize = GetMetadataSize(folder);
+                var unpackSize = (int)folder.GetUnpackSize();
                 var oldDataStartPos = dataStartPos;
                 var myPackSizes = new long[folder._packStreams.Count];
                 for (var i = 0; i < myPackSizes.Length; i++)
