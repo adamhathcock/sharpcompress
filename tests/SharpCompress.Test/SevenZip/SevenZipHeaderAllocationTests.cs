@@ -9,6 +9,7 @@ using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Crypto;
+using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
@@ -220,6 +221,48 @@ public class SevenZipHeaderAllocationTests
         Assert.True(stream.CanRead);
     }
 
+    [Fact]
+    public void SevenZipEntryLimit_DefaultAndRange()
+    {
+        var options = new ReaderOptions();
+        Assert.Equal(250_000, options.MaxSevenZipEntries);
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxSevenZipEntries = -1);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 8)]
+    [InlineData(true, 8)]
+    public async Task SevenZipArchive_RejectsEntriesAboveLimit(bool async, int limit)
+    {
+        using var stream = CreateArchive([1, 5, 9, 14, 2, 0xFF, 0x80, 0, 0]);
+        var options = ReaderOptions.ForExternalStream with { MaxSevenZipEntries = limit };
+        if (async)
+        {
+            await using var archive = await ArchiveFactory.OpenAsyncArchive(
+                stream,
+                options,
+                CancellationToken.None
+            );
+            await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+            {
+                await foreach (
+                    var entry in archive.EntriesAsync.WithCancellation(CancellationToken.None)
+                )
+                {
+                    Assert.Fail("Unexpected entry.");
+                }
+            });
+        }
+        else
+        {
+            using var archive = ArchiveFactory.OpenArchive(stream, options);
+            Assert.Throws<InvalidFormatException>(() => archive.Entries.First());
+        }
+        Assert.True(stream.CanRead);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -228,10 +271,12 @@ public class SevenZipHeaderAllocationTests
         // Nine nameless directories need only two bitmap bytes. A byte-per-file
         // bound on the remaining header would incorrectly reject this archive.
         using var stream = CreateArchive([1, 5, 9, 14, 2, 0xFF, 0x80, 0, 0]);
+        var options = ReaderOptions.ForExternalStream with { MaxSevenZipEntries = 9 };
         if (async)
         {
             await using var archive = await ArchiveFactory.OpenAsyncArchive(
                 stream,
+                options,
                 cancellationToken: CancellationToken.None
             );
             var count = 0;
@@ -246,7 +291,7 @@ public class SevenZipHeaderAllocationTests
         }
         else
         {
-            using var archive = ArchiveFactory.OpenArchive(stream);
+            using var archive = ArchiveFactory.OpenArchive(stream, options);
             Assert.Equal(9, archive.Entries.Count());
             Assert.All(archive.Entries, entry => Assert.True(entry.IsDirectory));
         }

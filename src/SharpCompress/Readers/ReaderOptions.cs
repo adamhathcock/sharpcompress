@@ -68,6 +68,21 @@ public sealed record ReaderOptions : IReaderOptions
     /// </summary>
     public bool LookForHeader { get; set; }
 
+    internal const int DefaultMaxSevenZipEntries = 250_000;
+    private int maxSevenZipEntries = DefaultMaxSevenZipEntries;
+
+    /// <summary>
+    /// Maximum number of entries in a 7z archive, including directories and empty files.
+    /// Defaults to 250,000. Zero allows only empty archives.
+    /// </summary>
+    public int MaxSevenZipEntries
+    {
+        get => maxSevenZipEntries;
+        set =>
+            maxSevenZipEntries =
+                value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
+
     /// <summary>
     /// Password for encrypted archives.
     /// </summary>
