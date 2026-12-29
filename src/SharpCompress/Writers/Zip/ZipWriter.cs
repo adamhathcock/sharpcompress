@@ -71,11 +71,13 @@ public partial class ZipWriter : AbstractWriter
     [MemberNotNull(nameof(zipComment))]
     internal void SetArchiveComment(string? comment)
     {
-        zipComment = comment ?? string.Empty;
+        comment ??= string.Empty;
         ZipCentralDirectoryEntry.ValidateLength(
-            WriterOptions.ArchiveEncoding.GetEncoding().GetByteCount(zipComment),
+            WriterOptions.ArchiveEncoding.GetEncoding().GetByteCount(comment),
             "archive comment"
         );
+        // Dispose writes the end record even when SaveTo rejects a re-encoded comment.
+        zipComment = comment;
     }
 
     private PpmdProperties PpmdProperties => ppmdProps ??= new PpmdProperties();
