@@ -34,6 +34,7 @@ public sealed partial class GZipWriter : AbstractWriter
         // If using internal GZipStream, set the encoding for header filename
         if (compressionStream is GZipStream gzipStream)
         {
+            gzipStream.SetHeaderEncoding(WriterOptions.ArchiveEncoding.GetEncoding());
             // Note: FileName and LastModified will be set in Write()
         }
 
