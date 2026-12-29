@@ -4,10 +4,11 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
 
-internal class Bcj2DecoderStream : DecoderStream2
+internal class Bcj2DecoderStream : DecoderStream2, IFaultableStream
 {
     private const int K_NUM_TOP_BITS = 24;
     private const uint K_TOP_VALUE = (1 << K_NUM_TOP_BITS);
@@ -91,6 +92,10 @@ internal class Bcj2DecoderStream : DecoderStream2
     private int _addressBytes;
     private bool _mFinished;
     private bool _isDisposed;
+    private bool _faulted;
+
+    // A failure in any input leaves the others out of step, so the folder cannot resume.
+    bool IFaultableStream.IsFaulted => _faulted;
 
     public Bcj2DecoderStream(Stream[] streams)
     {
@@ -150,6 +155,19 @@ internal class Bcj2DecoderStream : DecoderStream2
 
     private int ReadCore(Span<byte> buffer)
     {
+        try
+        {
+            return Decode(buffer);
+        }
+        catch
+        {
+            _faulted = true;
+            throw;
+        }
+    }
+
+    private int Decode(Span<byte> buffer)
+    {
         if (buffer.IsEmpty || _mFinished)
         {
             return 0;
@@ -172,7 +190,7 @@ internal class Bcj2DecoderStream : DecoderStream2
             {
                 break;
             }
-            var value = ReadByte();
+            var value = DecodeByte();
             if (value < 0)
             {
                 break;
@@ -195,6 +213,19 @@ internal class Bcj2DecoderStream : DecoderStream2
     }
 
     public override int ReadByte()
+    {
+        try
+        {
+            return DecodeByte();
+        }
+        catch
+        {
+            _faulted = true;
+            throw;
+        }
+    }
+
+    private int DecodeByte()
     {
         if (_mFinished)
         {
