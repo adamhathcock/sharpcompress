@@ -49,10 +49,7 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
         get
         {
             CheckIncomplete();
-            return BitConverter.ToUInt32(
-                parts.Select(fp => fp.FileHeader).Single(fh => !fh.IsSplitAfter).FileCrc.NotNull(),
-                0
-            );
+            return ToCrc(parts.Select(fp => fp.FileHeader).Single(fh => !fh.IsSplitAfter).FileCrc);
         }
     }
 
