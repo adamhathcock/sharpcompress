@@ -232,6 +232,8 @@ internal sealed partial class TarHeader
             return false;
         }
 
+        DetectOldDirectory();
+
         return true;
     }
 
