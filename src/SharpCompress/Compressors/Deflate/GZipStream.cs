@@ -67,7 +67,7 @@ public partial class GZipStream : Stream
     private bool _firstReadDone;
     private int _headerByteCount;
 
-    private readonly Encoding _encoding;
+    private Encoding _encoding;
 
     public GZipStream(Stream stream, CompressionMode mode)
         : this(stream, mode, CompressionLevel.Default, Encoding.UTF8) { }
@@ -109,6 +109,9 @@ public partial class GZipStream : Stream
         );
         _encoding = encoding;
     }
+
+    // The header is written with the first data, so a writer can still set this before that.
+    internal void SetHeaderEncoding(Encoding encoding) => _encoding = encoding;
 
     #region Zlib properties
 
