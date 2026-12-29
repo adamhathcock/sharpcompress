@@ -33,6 +33,7 @@ SharpCompress reads when present. Writers accept a modification time only.
 | RAR5 Windows | Windows FILETIME, UTC | M, C, A | 100 ns | Read only |
 | ARC | Local DOS time | M | 2 seconds | Read only |
 | ACE | Local DOS time | M | 2 seconds | Read only |
+| CAB | Local DOS time | M | 2 seconds | Read only |
 | ARJ Unix / NeXT | Unsigned 32-bit Unix seconds, UTC | M, A, C | 1 second | Read only |
 | ARJ other hosts | Local DOS time | M, A, C | 2 seconds | Read only |
 | LZW, BZip2, LZip, XZ, Zstandard | No native file timestamp | None | — | No timestamp |

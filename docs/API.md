@@ -734,6 +734,7 @@ ArchiveType.Arc
 ArchiveType.Arj
 ArchiveType.Ace
 ArchiveType.Lzw
+ArchiveType.Cab
 ```
 
 ---

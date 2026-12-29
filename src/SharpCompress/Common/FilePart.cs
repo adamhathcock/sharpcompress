@@ -17,6 +17,11 @@ public abstract class FilePart
     internal abstract Stream? GetRawStream();
     internal bool Skipped { get; set; }
 
+    /// <summary>
+    /// False if a reader can move to the next entry without reading the data of this one.
+    /// </summary>
+    internal virtual bool NeedsSkip => true;
+
     internal virtual ValueTask<Stream?> GetCompressedStreamAsync(
         CancellationToken cancellationToken = default
     ) => new(GetCompressedStream());

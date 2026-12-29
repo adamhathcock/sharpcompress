@@ -11,4 +11,5 @@ public enum ArchiveType
     Arj,
     Ace,
     Lzw,
+    Cab,
 }

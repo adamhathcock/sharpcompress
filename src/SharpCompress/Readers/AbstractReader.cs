@@ -160,6 +160,10 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
     private void Skip()
     {
         var part = Entry.Parts.First();
+        if (!part.NeedsSkip)
+        {
+            return;
+        }
 
         if (!Entry.IsSplitAfter && !Entry.IsSolid && Entry.CompressedSize > 0)
         {

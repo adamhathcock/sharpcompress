@@ -674,6 +674,12 @@ internal sealed class ZlibCodec
         throw new ZlibException("No Inflate or Deflate state!");
     }
 
+    /// <summary>
+    /// Start a new raw DEFLATE stream that can refer to data from before its start.
+    /// </summary>
+    internal void RestartRawInflate(byte[] history, int count) =>
+        istate.NotNull().RestartRaw(history, count);
+
     // Flush as much pending output as possible. All deflate() output goes
     // through this function so some applications may wish to modify it
     // to avoid allocating a large strm->next_out buffer and copying into it.

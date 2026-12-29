@@ -14,6 +14,7 @@
 | Ace                | None                                                                | Decompress          | N/A             | AceReader  | N/A             |
 | Arc                | None, Packed, Squeezed, Crunched                                    | Decompress          | N/A             | ArcReader  | N/A             |
 | Arj                | None, ARJ methods 1–4                                                | Decompress          | N/A             | ArjReader  | N/A             |
+| Cab (5)            | None, MSZIP                                                         | Decompress          | N/A             | CabReader  | N/A             |
 | LZW (.Z)           | LZW                                                                 | Decompress          | N/A             | LzwReader  | N/A             |
 | Rar (1)            | Rar                                                                 | Decompress          | RarArchive      | RarReader  | N/A             |
 | Zip (2)            | None, Shrink, Reduce, Implode, DEFLATE, Deflate64, BZip2, LZMA, PPMd, ZStandard, XZ | Both                | ZipArchive      | ZipReader  | ZipWriter       |
@@ -31,8 +32,9 @@
 2. Zip format supports pkware and WinzipAES encryption. However, encrypted LZMA is not supported. Zip64 reading and writing are supported, including writing to non-seekable output streams using 64-bit data descriptors. Set `ZipWriterOptions.UseZip64 = true` (or `ZipWriterEntryOptions.EnableZip64 = true` for individual entries) before writing entries whose compressed or uncompressed sizes may reach 4 GiB. Deflate64, Shrink, Reduce, Implode, and XZ are only supported for reading. ZStandard is supported for reading and writing. See [Zip Format Notes](#zip-format-notes) for details on multi-volume archives and streaming behavior.
 3. TAR requires the size before writing file data. Supply the byte count for non-seekable inputs. See [TAR source sizes](TAR_SPEC.md#file-writing).
 4. The 7Zip format doesn't allow for reading as a forward-only stream, so 7Zip read support is only through the Archive API. Writing is supported through SevenZipWriter for non-solid archives with LZMA/LZMA2 and requires a seekable output stream. See [7Zip Format Notes](#7zip-format-notes) for details on async extraction behavior.
+5. Microsoft cabinets. See [Cab Format Notes](#cab-format-notes).
 
-`SharpCompress.Detection.ArchiveDetector.DetectArchive(...)` reports which APIs in this table are available through `SharpCompress.Detection.ArchiveDetection.SupportedApis`. Reader-only formats include Ace, Arc, Arj, and standalone LZW. Compressed TAR wrappers are detected as a TAR container with an outer compression type and support the Reader API, not the Archive API. Use `SharpCompress.Detection.ArchiveInspector.InspectArchive(...)` when complete archive metadata is required.
+`SharpCompress.Detection.ArchiveDetector.DetectArchive(...)` reports which APIs in this table are available through `SharpCompress.Detection.ArchiveDetection.SupportedApis`. Reader-only formats include Ace, Arc, Arj, Cab, and standalone LZW. Compressed TAR wrappers are detected as a TAR container with an outer compression type and support the Reader API, not the Archive API. Use `SharpCompress.Detection.ArchiveInspector.InspectArchive(...)` when complete archive metadata is required.
 
 ### Zip Format Notes
 
@@ -55,6 +57,16 @@
 - RAR companion filenames use the same exact-match-first, case-insensitive fallback as ZIP, with ambiguous fallback matches rejected.
 - Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on both synchronous and asynchronous reads. A file split across volumes is one ciphertext, so its parts can end inside a block.
 - For a file split across volumes, the header in the last volume can hold the whole-file CRC; checksums in earlier headers cover only the packed data in their own volume. When the whole-file CRC is present, `RarArchive` entries and the reader returned by `RarArchive.ExtractAllEntries()` report it immediately. A `RarReader` opened on the volume streams can report it once the entry has been extracted or skipped. Before then, or if the last header has no checksum, the reader uses the first part's header.
+
+### Cab Format Notes
+
+- Folders with LZX or Quantum compression are listed, but opening one of their entries throws `NotSupportedException`.
+- Files that are split over several cabinets throw `MultiVolumeExtractionException`. The other files of such a cabinet can be read.
+- Entries are returned in the order of their data, which can differ from the order in the file table.
+- Skipped entries are only decompressed if a later entry of the same folder is read.
+- Installers can store identical files once. Such data is kept in memory until its last entry was read.
+- Block checksums are always verified. Cabinets have no checksums for files, so `Crc` is zero. `CompressedSize` is zero because the files of a folder are compressed together.
+- InstallShield files with the extension `.cab` are a different format and are not supported.
 
 ### 7Zip Format Notes
 
@@ -130,4 +142,4 @@ Formats like Zip, 7Zip, Rar are archive formats only. They use other compression
 
 GZip, BZip2, LZip, XZ, LZW, and ZStandard are single file or compression wrapper formats. The overlap in the API happens because Tar uses these formats as "compression" methods and the API tries to hide this a bit.
 
-`ArchiveType` represents archive containers exposed by the high-level APIs (`Rar`, `Zip`, `Tar`, `SevenZip`, `GZip`, `Arc`, `Arj`, `Ace`, and `Lzw`). `XZ` and `ZStandard` are represented as `CompressionType` values rather than `ArchiveType` values.
+`ArchiveType` represents archive containers exposed by the high-level APIs (`Rar`, `Zip`, `Tar`, `SevenZip`, `GZip`, `Arc`, `Arj`, `Ace`, `Lzw`, and `Cab`). `XZ` and `ZStandard` are represented as `CompressionType` values rather than `ArchiveType` values.

@@ -22,6 +22,7 @@ public abstract class Factory : IFactory
         RegisterFactory(new ArcFactory());
         RegisterFactory(new ArjFactory());
         RegisterFactory(new AceFactory());
+        RegisterFactory(new CabFactory());
         RegisterFactory(new SevenZipFactory());
     }
 
