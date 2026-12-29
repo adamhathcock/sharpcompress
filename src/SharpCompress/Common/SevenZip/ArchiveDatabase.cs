@@ -388,7 +388,12 @@ internal partial class ArchiveDatabase
     private ReadOnlySubStream CacheEntryStream(Stream folderStream, long skipSize, long entrySize)
     {
         _cachedFolderStreamPosition = skipSize + entrySize;
-        var entryStream = new ReadOnlySubStream(folderStream, entrySize, leaveOpen: true);
+        // A folder decoder that stops early (Copy, BZip2, Deflate, zstd, PPMd) must not make
+        // the entry look complete: OpenEntryStream checks neither the size nor the CRC.
+        var entryStream = new ReadOnlySubStream(folderStream, entrySize, leaveOpen: true)
+        {
+            ThrowOnEarlyEnd = true,
+        };
         _cachedEntryStream = entryStream;
         return entryStream;
     }

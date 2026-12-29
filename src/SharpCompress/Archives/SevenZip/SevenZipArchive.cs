@@ -205,7 +205,10 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             // remain intact until the reader advances to another folder or is disposed.
             return new EntryStream(
                 this,
-                new ReadOnlySubStream(_currentFolderStream, entry.Size, leaveOpen: true),
+                new ReadOnlySubStream(_currentFolderStream, entry.Size, leaveOpen: true)
+                {
+                    ThrowOnEarlyEnd = true,
+                },
                 rewindDecoderOnDispose: false
             );
         }
