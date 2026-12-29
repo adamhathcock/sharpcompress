@@ -83,6 +83,21 @@ public sealed record ReaderOptions : IReaderOptions
                 value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
     }
 
+    internal const long DefaultMaxSevenZipDecodedMetadataBytes = 256L << 20;
+    private long maxSevenZipDecodedMetadataBytes = DefaultMaxSevenZipDecodedMetadataBytes;
+
+    /// <summary>
+    /// Maximum combined decoded size of the 7z encoded header and additional metadata
+    /// streams, in bytes. Defaults to 256 MiB. Zero permits no decoded metadata bytes.
+    /// </summary>
+    public long MaxSevenZipDecodedMetadataBytes
+    {
+        get => maxSevenZipDecodedMetadataBytes;
+        set =>
+            maxSevenZipDecodedMetadataBytes =
+                value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
+
     /// <summary>
     /// Password for encrypted archives.
     /// </summary>

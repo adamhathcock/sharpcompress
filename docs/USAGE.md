@@ -153,8 +153,14 @@ using (var archive = RarArchive.OpenArchive("Test.rar"))
 By default, reading 7z metadata throws `InvalidFormatException` if the archive declares more than 250,000 entries, including directories and empty files. This can happen when you first enumerate entries. Set `ReaderOptions.MaxSevenZipEntries` to a lower value for smaller workloads, or raise it for trusted archives if memory permits. This limits the entry count, not total memory or extracted bytes.
 
 ```csharp
-using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions { MaxSevenZipEntries = 10_000 });
+using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
+{
+    MaxSevenZipEntries = 10_000,
+    MaxSevenZipDecodedMetadataBytes = 32L << 20 // 32 MiB
+});
 ```
+
+`MaxSevenZipDecodedMetadataBytes` defaults to 256 MiB per archive. The encoded header and additional metadata streams share this limit. Exceeding it throws `InvalidFormatException`. Zero allows no decoded metadata bytes. Plain header bytes, decoder buffers and extracted file contents are outside this limit, so process memory can exceed it.
 
 ### Extract solid Rar or 7Zip archives with progress reporting
 

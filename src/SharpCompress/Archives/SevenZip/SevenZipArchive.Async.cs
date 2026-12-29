@@ -35,7 +35,10 @@ public partial class SevenZipArchive
         if (_database is null)
         {
             stream.Position = 0;
-            var reader = new ArchiveReader(maxEntries: ReaderOptions.MaxSevenZipEntries);
+            var reader = new ArchiveReader(
+                maxEntries: ReaderOptions.MaxSevenZipEntries,
+                maxDecodedMetadataBytes: ReaderOptions.MaxSevenZipDecodedMetadataBytes
+            );
             await reader
                 .OpenAsync(stream, lookForHeader: ReaderOptions.LookForHeader, cancellationToken)
                 .ConfigureAwait(false);

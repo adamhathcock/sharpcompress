@@ -22,14 +22,17 @@ internal partial class ArchiveReader
     private readonly ArrayPool<byte> decoderBufferPool;
 
     private readonly int maxEntries;
+    private long remainingDecodedMetadataBytes;
 
     internal ArchiveReader(
         ArrayPool<byte>? decoderBufferPool = null,
-        int maxEntries = ReaderOptions.DefaultMaxSevenZipEntries
+        int maxEntries = ReaderOptions.DefaultMaxSevenZipEntries,
+        long maxDecodedMetadataBytes = ReaderOptions.DefaultMaxSevenZipDecodedMetadataBytes
     )
     {
         this.decoderBufferPool = decoderBufferPool ?? ArrayPool<byte>.Shared;
         this.maxEntries = maxEntries;
+        remainingDecodedMetadataBytes = maxDecodedMetadataBytes;
     }
 
     internal Stream _stream = null!;
@@ -761,14 +764,25 @@ internal partial class ArchiveReader
         }
     }
 
-    private static int GetMetadataSize(CFolder folder)
+    private void ReserveMetadataBytes(List<CFolder> folders)
     {
-        var size = folder.GetUnpackSize();
-        if (size < 0 || size > int.MaxValue)
+        // Check the entire group before decoding. The encoded header and additional
+        // streams are read separately but share one budget for this archive.
+        foreach (var folder in folders)
         {
-            throw new InvalidFormatException("7z metadata is too large.");
+            var size = folder.GetUnpackSize();
+            if (size < 0 || size > int.MaxValue)
+            {
+                throw new InvalidFormatException("7z metadata is too large.");
+            }
+            if (size > remainingDecodedMetadataBytes)
+            {
+                throw new InvalidFormatException(
+                    "Decoded 7z metadata exceeds the configured limit (MaxSevenZipDecodedMetadataBytes)."
+                );
+            }
+            remainingDecodedMetadataBytes -= size;
         }
-        return (int)size;
     }
 
     private void ValidateFileCount(int numFiles, int numStreams, bool checkRecordsSize)
@@ -876,11 +890,12 @@ internal partial class ArchiveReader
 
             dataStartPos += baseOffset;
 
+            ReserveMetadataBytes(folders);
             dataVector = new DecodedMetadataStreams(folders.Count);
             var packIndex = 0;
             foreach (var folder in folders)
             {
-                var unpackSize = GetMetadataSize(folder);
+                var unpackSize = (int)folder.GetUnpackSize();
                 var oldDataStartPos = dataStartPos;
                 var myPackSizes = new long[folder._packStreams.Count];
                 for (var i = 0; i < myPackSizes.Length; i++)

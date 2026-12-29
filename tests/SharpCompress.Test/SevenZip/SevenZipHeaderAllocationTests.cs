@@ -222,6 +222,92 @@ public class SevenZipHeaderAllocationTests
     }
 
     [Fact]
+    public void SevenZipDecodedMetadataLimit_DefaultAndRange()
+    {
+        var options = new ReaderOptions();
+        Assert.Equal(256L << 20, options.MaxSevenZipDecodedMetadataBytes);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            options.MaxSevenZipDecodedMetadataBytes = -1
+        );
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SevenZipArchive_MetadataLimitIsCumulative(bool async, bool encoded)
+    {
+        // Two one-byte Copy folders, optionally followed by a Copy-encoded header.
+        byte[] decoded =
+        [
+            1,
+            3,
+            6,
+            0,
+            2,
+            9,
+            1,
+            1,
+            0,
+            7,
+            11,
+            2,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            12,
+            1,
+            1,
+            0,
+            0,
+            0,
+        ];
+        var size = (ulong)decoded.Length;
+        var header = encoded ? MetadataHeader(true, size, size, [1, 0], packPosition: 2) : decoded;
+        byte[] packed = encoded ? Join([0, 0], decoded) : [0, 0];
+
+        async Task ReadWithLimit(int limit)
+        {
+            using var stream = CreateArchive(header, packed);
+            var options = ReaderOptions.ForExternalStream with
+            {
+                MaxSevenZipDecodedMetadataBytes = limit,
+            };
+            if (async)
+            {
+                await using var archive = await ArchiveFactory.OpenAsyncArchive(
+                    stream,
+                    options,
+                    CancellationToken.None
+                );
+                await foreach (
+                    var entry in archive.EntriesAsync.WithCancellation(CancellationToken.None)
+                )
+                {
+                    Assert.Fail("Expected an empty archive.");
+                }
+            }
+            else
+            {
+                using var archive = ArchiveFactory.OpenArchive(stream, options);
+                Assert.Empty(archive.Entries);
+            }
+            Assert.True(stream.CanRead);
+        }
+
+        await ReadWithLimit(packed.Length);
+        var error = await Assert.ThrowsAsync<InvalidFormatException>(() =>
+            ReadWithLimit(packed.Length - 1)
+        );
+        Assert.Contains(nameof(ReaderOptions.MaxSevenZipDecodedMetadataBytes), error.Message);
+    }
+
+    [Fact]
     public void SevenZipEntryLimit_DefaultAndRange()
     {
         var options = new ReaderOptions();
@@ -501,11 +587,14 @@ public class SevenZipHeaderAllocationTests
         bool encoded,
         ulong unpackSize,
         ulong packSize,
-        byte[] coder
+        byte[] coder,
+        ulong packPosition = 0
     ) =>
         Join(
             encoded ? [23] : [1, 3],
-            [6, 0, 1, 9],
+            [6],
+            Number(packPosition),
+            [1, 9],
             Number(packSize),
             [0, 7, 11, 1, 0, 1],
             coder,
