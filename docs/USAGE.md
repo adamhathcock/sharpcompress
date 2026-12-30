@@ -117,6 +117,11 @@ using (var archive = RarArchive.OpenArchive("Test.rar", ReaderOptions.ForFilePat
 }
 ```
 
+On Windows, SharpCompress replaces invalid characters such as `?` in file and directory names with `_`.
+For example, `what?/a.txt` and `what_/a.txt` both extract to `what_\a.txt`.
+By default, the later file replaces the earlier one. Set `ExtractionOptions.Overwrite = false`
+to keep the first file and stop extraction with an `IOException` if the target already exists.
+
 ### Limit output when extracting untrusted archives
 
 Full-path extraction limits directory depth to 64 levels by default. You can lower that limit and set optional byte limits based on how much output your application can accept. The total byte budget resets for each extraction call.

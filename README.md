@@ -12,7 +12,11 @@ GitHub Actions Build -
 
 ## Need Help?
 
-Post Issues on Github!
+> [!WARNING]
+> **Do not use SharpCompress 1.0.0.** This older NuGet package is unlisted and deprecated for critical bugs.
+
+For security concerns, see the [security policy](SECURITY.md) and [report vulnerabilities privately](https://github.com/adamhathcock/sharpcompress/security/advisories/new).
+For other issues, [open a GitHub issue](https://github.com/adamhathcock/sharpcompress/issues/new).
 
 Check the [Supported Formats](docs/FORMATS.md), [API Reference](docs/API.md), and [Basic Usage](docs/USAGE.md).
 Upgrading from 0.50? See the [0.51 migration guide](docs/API_CHANGES_0.50_TO_0.51.md).

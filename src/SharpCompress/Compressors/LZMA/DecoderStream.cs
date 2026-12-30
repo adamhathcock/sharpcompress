@@ -303,7 +303,10 @@ internal static class DecoderStreamHelper
                     return packed;
                 }
 
-                var properties = coder._props.NotNull();
+                var properties = DecoderRegistry.RequireLzmaProperties(
+                    coder._methodId,
+                    coder._props
+                );
                 var size = folderInfo._unpackSizes[0];
                 return
                     reusableWindow is not null
@@ -389,7 +392,10 @@ internal static class DecoderStreamHelper
                     return packed;
                 }
 
-                var properties = coder._props.NotNull();
+                var properties = DecoderRegistry.RequireLzmaProperties(
+                    coder._methodId,
+                    coder._props
+                );
                 var size = folderInfo._unpackSizes[0];
                 return
                     reusableWindow is not null
