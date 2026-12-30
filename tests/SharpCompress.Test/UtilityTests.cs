@@ -776,9 +776,24 @@ public class UtilityTests
         const string file = "logo.png";
         Assert.Same(directory, Utility.ReplaceInvalidDirectoryNameChars(directory));
         Assert.Same(file, Utility.ReplaceInvalidFileNameChars(file));
+    }
+
+    [Fact]
+    public void Invalid_Characters_Are_Replaced_In_Relative_Names()
+    {
         Assert.Equal("a_b_/c", Utility.ReplaceInvalidDirectoryNameChars("a\0b\0/c"));
         Assert.Equal("a_b__c", Utility.ReplaceInvalidFileNameChars("a\0b\0/c"));
     }
+
+    [Theory]
+    [InlineData("/a\0b")]
+#if WINDOWS
+    [InlineData("\\a\0b")]
+    [InlineData("C:\\a\0b")]
+    [InlineData("C:a\0b")]
+#endif
+    public void Rooted_Directories_Are_Preserved_For_Validation(string directory) =>
+        Assert.Same(directory, Utility.ReplaceInvalidDirectoryNameChars(directory));
 
 #if WINDOWS
     [Theory]
