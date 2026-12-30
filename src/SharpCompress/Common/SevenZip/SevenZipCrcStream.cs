@@ -82,23 +82,9 @@ internal sealed partial class SevenZipCrcStream
     }
 #endif
 
-    public override int ReadByte()
-    {
-        var value = _stream.ReadByte();
-        if (_checking)
-        {
-            if (value >= 0)
-            {
-                _seed = Crc32Stream.CalculateCrc(_crc32Table, _seed, (byte)value);
-                Advance(1);
-            }
-            else
-            {
-                Validate();
-            }
-        }
-        return value;
-    }
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 

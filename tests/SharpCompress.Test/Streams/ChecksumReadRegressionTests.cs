@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.GZip;
+using SharpCompress.Common.SevenZip;
 using SharpCompress.Crypto;
 using Xunit;
 
@@ -11,6 +12,31 @@ namespace SharpCompress.Test.Streams;
 
 public class ChecksumReadRegressionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReadByte_Uses_Array_Read_And_Preserves_Crc_Validation_Point(bool gzip)
+    {
+        byte[] payload = [0, 255];
+        var badCrc = Crc32Stream.Compute(payload) ^ 1u;
+        using var input = new ArrayReadStream(payload);
+        using Stream stream = gzip
+            ? new GZipChecksumValidationStream(input, Stream.Null, "test", badCrc, 2)
+            : new SevenZipCrcStream(input, badCrc, 2, "test", false);
+        Assert.Equal(0, stream.ReadByte());
+        // GZip checks at EOF; 7z checks as soon as the declared size is reached.
+        if (gzip)
+        {
+            Assert.Equal(255, stream.ReadByte());
+        }
+        Assert.Throws<InvalidFormatException>(() => stream.ReadByte());
+    }
+
+    private sealed class ArrayReadStream(byte[] data) : MemoryStream(data)
+    {
+        public override int ReadByte() => throw new NotSupportedException();
+    }
+
 #if NET8_0_OR_GREATER
     [Fact]
     public void ReadByte_Reuses_Buffer_And_Checks_Last_Byte()

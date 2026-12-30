@@ -138,21 +138,9 @@ internal sealed partial class GZipChecksumValidationStream
     }
 #endif
 
-    public override int ReadByte()
-    {
-        var value = _source.ReadByte();
-        if (value == -1)
-        {
-            Validate();
-        }
-        else
-        {
-            _seed = Crc32Stream.CalculateCrc(_crc32Table, _seed, (byte)value);
-            _size++;
-        }
+    private byte[]? _singleByte;
 
-        return value;
-    }
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
