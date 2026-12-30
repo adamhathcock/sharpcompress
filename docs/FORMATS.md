@@ -65,6 +65,10 @@ the same folder. Finish each entry before advancing. Moving to a different
 folder or disposing the reader releases that stream. See
 [7z decoder lifetime](API.md#7z-decoder-lifetime).
 
+Entry streams check each entry's stored CRC once the entry has been read to
+its end, unless `ReaderOptions.CheckCrc` is `false`. Extraction then
+doesn't compute the CRC again. See [7z entry integrity](API.md#7z-entry-integrity).
+
 ### XZ Format Notes
 
 - XZ is a container format around LZMA2-compressed blocks, not just raw LZMA/LZMA2 data.

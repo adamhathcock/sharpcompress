@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using SharpCompress.Common.Options;
 
 namespace SharpCompress.Common.SevenZip;
@@ -39,6 +40,10 @@ public class SevenZipEntry : Entry
             );
         }
     }
+
+    // The stream owns validation. Respect the reader's opt-out during extraction too.
+    internal override Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options) =>
+        source;
 
     public override string? Key => FilePart.Header.Name;
 
