@@ -57,19 +57,12 @@ internal sealed class WriterFileOperations : IWriterFileOperations
             throw new ArgumentException("Directory does not exist: " + directory);
         }
         fileSearchFunc ??= n => true;
-        foreach (
-            var file in Directory
-                .EnumerateFiles(directory, searchPattern, option)
-                .Where(fileSearchFunc)
-        )
+        var tree = new SourceTree(writer.Type, directory, searchPattern, option);
+        foreach (var file in tree.Files().Where(fileSearchFunc))
         {
             Write(writer, file.Substring(directory.Length), new FileInfo(file));
         }
-        foreach (
-            var emptyDirectory in EmptyDirectories
-                .Enumerate(writer.Type, directory, searchPattern, option)
-                .Where(fileSearchFunc)
-        )
+        foreach (var emptyDirectory in tree.EmptyDirectories().Where(fileSearchFunc))
         {
             writer.WriteDirectory(
                 emptyDirectory.Substring(directory.Length),
@@ -92,11 +85,8 @@ internal sealed class WriterFileOperations : IWriterFileOperations
             throw new ArgumentException("Directory does not exist: " + directory);
         }
         fileSearchFunc ??= n => true;
-        foreach (
-            var file in Directory
-                .EnumerateFiles(directory, searchPattern, option)
-                .Where(fileSearchFunc)
-        )
+        var tree = new SourceTree(writer.Type, directory, searchPattern, option);
+        foreach (var file in tree.Files().Where(fileSearchFunc))
         {
             await WriteAsync(
                     writer,
@@ -106,11 +96,7 @@ internal sealed class WriterFileOperations : IWriterFileOperations
                 )
                 .ConfigureAwait(false);
         }
-        foreach (
-            var emptyDirectory in EmptyDirectories
-                .Enumerate(writer.Type, directory, searchPattern, option)
-                .Where(fileSearchFunc)
-        )
+        foreach (var emptyDirectory in tree.EmptyDirectories().Where(fileSearchFunc))
         {
             await writer
                 .WriteDirectoryAsync(
