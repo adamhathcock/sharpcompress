@@ -82,6 +82,9 @@ public sealed partial class XZStream : XZReadOnlyStream
     private readonly List<(ulong UnpaddedSize, ulong UncompressedSize)> _blockSizes = new();
 
     private bool _endOfStream;
+    private byte[] _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public override int Read(byte[] buffer, int offset, int count)
     {

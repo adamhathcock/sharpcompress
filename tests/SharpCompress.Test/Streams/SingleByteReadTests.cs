@@ -4,6 +4,7 @@ using System.Linq;
 using SharpCompress.Archives;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Compressors.Xz;
 using SharpCompress.Readers;
 using Xunit;
 
@@ -37,6 +38,15 @@ public class SingleByteReadTests : TestBase
             read(stream);
         });
     }
+
+    [Fact]
+    public void XZ_ReadByte_Matches_Buffered_Reads() =>
+        CheckReads(read =>
+        {
+            using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar.xz"));
+            using var stream = new XZStream(file);
+            read(stream);
+        });
 
     [Fact]
     public void GZip_ReadByte_Matches_Buffered_Reads() =>
