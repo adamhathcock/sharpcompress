@@ -13,7 +13,20 @@ internal static partial class IEntryExtensions
     )
     {
         options ??= new ExtractionOptions();
-        if (options.CheckCrc && entry is Entry typedEntry)
+        if (!options.CheckCrc)
+        {
+            // A 7z stream can already be checking the CRC before extraction starts.
+            if (source is EntryStream readerStream)
+            {
+                readerStream.DisableCrcCheck();
+            }
+            else if (source is SevenZip.SevenZipCrcStream archiveStream)
+            {
+                archiveStream.DisableCheck();
+            }
+            return source;
+        }
+        if (entry is Entry typedEntry)
         {
             return typedEntry.WrapWithChecksumValidation(source, options);
         }
