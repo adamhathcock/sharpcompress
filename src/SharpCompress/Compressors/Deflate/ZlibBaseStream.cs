@@ -768,7 +768,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
     //_outStream.Seek(offset, origin);
     public override void SetLength(Int64 value) => _stream.SetLength(value);
 
-    public override int ReadByte() => Read(_buf1, 0, 1) == 0 ? -1 : _buf1[0];
+    public override int ReadByte() => this.ReadSingleByte(ref _buf1);
 
     private bool nomoreinput;
     private bool _readCompleted;

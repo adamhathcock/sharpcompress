@@ -101,16 +101,7 @@ public partial class LzwStream : Stream
     /// See <see cref="System.IO.Stream.ReadByte"/>
     /// </summary>
     /// <returns></returns>
-    public override int ReadByte()
-    {
-        int b = Read(one, 0, 1);
-        if (b == 1)
-        {
-            return (one[0] & 0xff);
-        }
-
-        return -1;
-    }
+    public override int ReadByte() => this.ReadSingleByte(ref singleByte);
 
     /// <summary>
     /// Reads decompressed data into the provided buffer byte array
@@ -601,7 +592,7 @@ public partial class LzwStream : Stream
     /// </summary>
     private bool isClosed;
 
-    private readonly byte[] one = new byte[1];
+    private byte[]? singleByte;
     private bool headerParsed;
 
     // string table stuff

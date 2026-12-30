@@ -338,11 +338,7 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
 
     private byte[]? singleByte;
 
-    public override int ReadByte()
-    {
-        singleByte ??= new byte[1];
-        return Read(singleByte, 0, 1) == 0 ? -1 : singleByte[0];
-    }
+    public override int ReadByte() => this.ReadSingleByte(ref singleByte);
 
     public override int Read(byte[] buffer, int offset, int count)
     {

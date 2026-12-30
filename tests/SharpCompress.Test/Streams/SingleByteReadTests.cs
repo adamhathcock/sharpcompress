@@ -48,6 +48,7 @@ public class SingleByteReadTests : TestBase
     [InlineData("Rar.rar", false)]
     [InlineData("Rar.solid.rar", true)]
     [InlineData("Zip.deflate.zip", false)]
+    [InlineData("Zip.deflate.zip", true)]
     [InlineData("7Zip.BCJ.7z", true)]
     [InlineData("7Zip.delta.7z", false)]
     [InlineData("7Zip.PPMd.7z", true)]
