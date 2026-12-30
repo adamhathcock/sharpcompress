@@ -101,7 +101,7 @@ internal class SevenZipFilePart : FilePart
 
     /// <summary>
     /// True when this entry's stream checks the stored CRC itself
-    /// (<c>ReaderOptions.CheckSevenZipCrc</c>). Extraction then doesn't check it again.
+    /// (<c>ReaderOptions.CheckCrc</c>). Extraction then doesn't check it again.
     /// </summary>
     internal bool ChecksCrc => _checkCrc && Header.HasStream && Header.Crc.HasValue;
 

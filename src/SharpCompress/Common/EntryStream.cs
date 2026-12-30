@@ -88,7 +88,7 @@ public partial class EntryStream : AsyncDisposableStream
     }
 
     // Skipped data is not returned to the caller, so its 7z CRC is not checked.
-    private void DisableCrcCheck() => (_stream as SevenZip.SevenZipCrcStream)?.DisableCheck();
+    internal void DisableCrcCheck() => (_stream as SevenZip.SevenZipCrcStream)?.DisableCheck();
 
     private Stream? DecoderToRewind()
     {

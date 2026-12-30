@@ -113,10 +113,10 @@ Entries without data or without a stored CRC are not checked. Partly read
 entries are not checked, and neither are entries the reader skips or drains on
 disposal. After a mismatch, disposing the entry stream does not throw again,
 and a reader can continue with the next entry unless the entry is solid.
-Set `ReaderOptions.CheckSevenZipCrc = false` to turn the check off. The setting
-is captured when the archive is opened. While it is on, extraction does not
-compute the CRC a second time, and `ExtractionOptions.CheckCrc = false` does not
-turn the entry stream check off.
+Set `ReaderOptions.CheckCrc = false` to turn the check off. The setting
+is captured when the archive is opened. `ExtractionOptions.CheckCrc = false`
+disables the check just for that extraction. Both options default to `true`,
+and the CRC is computed only once.
 
 ### RAR5 Archive Comments
 
@@ -487,7 +487,7 @@ var options = new ReaderOptions
     RewindableBufferSize = 1_048_576,
     MaxSevenZipEntries = 250_000, // Includes directories and empty files; zero permits only empty 7z archives.
     MaxSevenZipDecodedMetadataBytes = 256L << 20, // 256 MiB across the encoded header and additional metadata streams.
-    CheckSevenZipCrc = true, // Check each 7z entry's CRC when its stream is read to the end.
+    CheckCrc = true, // Check each 7z entry's CRC when its stream is read to the end.
     EnableParallelism = false,
 };
 
@@ -610,7 +610,7 @@ using (var archive = ZipArchive.OpenArchive("file.zip"))
 }
 ```
 
-`CheckCrc` validates archive-level payload checksums when the format stores reliable metadata, such as ZIP CRC32 values. Formats without payload checksums skip this validation. Decompressor integrity checks that are required to decode a stream may still fail even when `CheckCrc` is disabled. 7z entry streams check their own CRC while `ReaderOptions.CheckSevenZipCrc` is on (see [7z entry integrity](#7z-entry-integrity)), so extraction does not compute it again and `CheckCrc = false` does not skip that check.
+`CheckCrc` validates archive-level payload checksums when the format stores reliable metadata, such as ZIP CRC32 values. Formats without payload checksums skip this validation. Decompressor integrity checks that are required to decode a stream may still fail even when `CheckCrc` is disabled. For [7z entry integrity](#7z-entry-integrity), both reader and extraction settings must be enabled.
 
 For compressed TAR, the final `MoveToNextEntry` or `MoveToNextEntryAsync` can
 report a wrapper integrity error. See [compressed TAR extraction](USAGE.md#extract-a-compressed-tar-archive)

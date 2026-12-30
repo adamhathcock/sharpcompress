@@ -174,11 +174,12 @@ using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
 ```csharp
 using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
 {
-    CheckSevenZipCrc = false
+    CheckCrc = false
 });
 ```
 
-`ExtractionOptions.CheckCrc = false` does not turn this check off.
+To skip validation for just one extraction, set `ExtractionOptions.CheckCrc = false`.
+Both options default to `true`.
 
 ### Extract solid Rar or 7Zip archives with progress reporting
 

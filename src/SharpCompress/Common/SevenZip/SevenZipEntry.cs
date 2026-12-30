@@ -41,9 +41,9 @@ public class SevenZipEntry : Entry
         }
     }
 
-    // The entry stream already checks the CRC, so extraction computes it only once.
+    // The stream owns validation. Respect the reader's opt-out during extraction too.
     internal override Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options) =>
-        FilePart.ChecksCrc ? source : base.WrapWithChecksumValidation(source, options);
+        source;
 
     public override string? Key => FilePart.Header.Name;
 

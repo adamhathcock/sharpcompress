@@ -106,7 +106,7 @@ public sealed record ReaderOptions : IReaderOptions
     /// Extraction doesn't check the CRC a second time. The value is read when the archive
     /// is opened.
     /// </summary>
-    public bool CheckSevenZipCrc { get; set; } = true;
+    public bool CheckCrc { get; set; } = true;
 
     /// <summary>
     /// Password for encrypted archives.

@@ -106,9 +106,10 @@ RAR can leave the reader usable when it has fully consumed the entry.
 damaged entry throws `InvalidFormatException` (`CryptographicException` for
 AES-encrypted entries) instead of returning wrong data. This includes
 `OpenEntryStream`, `WriteTo` and `WriteEntryTo` without extraction options.
-`ExtractionOptions.CheckCrc = false` no longer skips the check for 7z. Set the
-new `ReaderOptions.CheckSevenZipCrc` to `false` when opening the archive to
-read entries without it. See [7z entry integrity](API.md#7z-entry-integrity).
+`ReaderOptions.CheckCrc` and `ExtractionOptions.CheckCrc` both default to `true`.
+For 7z, setting either to `false` disables CRC validation during extraction.
+Use the reader option to also disable validation on direct entry reads.
+See [7z entry integrity](API.md#7z-entry-integrity).
 
 ### Custom options implementations
 

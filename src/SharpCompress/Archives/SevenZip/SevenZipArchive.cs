@@ -62,7 +62,7 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
                 i,
                 ReaderOptions.ArchiveEncoding,
                 ReaderOptions.EnableParallelism,
-                ReaderOptions.CheckSevenZipCrc
+                ReaderOptions.CheckCrc
             );
             var entry = new SevenZipArchiveEntry(this, part, ReaderOptions);
             if (!entry.IsDirectory)
