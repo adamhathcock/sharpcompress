@@ -20,9 +20,13 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
     {
         using (writableArchive.PauseEntryRebuilding())
         {
-            foreach (
-                var filePath in Directory.EnumerateFiles(directoryPath, searchPattern, searchOption)
-            )
+            var tree = new SourceTree(
+                writableArchive.Type,
+                directoryPath,
+                searchPattern,
+                searchOption
+            );
+            foreach (var filePath in tree.Files())
             {
                 var fileInfo = new FileInfo(filePath);
                 // The stream follows a symlink; FileInfo.Length is the link's own size on Unix
@@ -36,14 +40,7 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
                 );
             }
 
-            foreach (
-                var emptyDirectory in EmptyDirectories.Enumerate(
-                    writableArchive.Type,
-                    directoryPath,
-                    searchPattern,
-                    searchOption
-                )
-            )
+            foreach (var emptyDirectory in tree.EmptyDirectories())
             {
                 var key = emptyDirectory.Substring(directoryPath.Length);
                 // Merging trees that share an empty directory must not fail as a duplicate.
@@ -69,9 +66,13 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
     {
         using (writableArchive.PauseEntryRebuilding())
         {
-            foreach (
-                var filePath in Directory.EnumerateFiles(directoryPath, searchPattern, searchOption)
-            )
+            var tree = new SourceTree(
+                writableArchive.Type,
+                directoryPath,
+                searchPattern,
+                searchOption
+            );
+            foreach (var filePath in tree.Files())
             {
                 var fileInfo = new FileInfo(filePath);
                 var stream = fileInfo.OpenRead();
@@ -87,14 +88,7 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
                     .ConfigureAwait(false);
             }
 
-            foreach (
-                var emptyDirectory in EmptyDirectories.Enumerate(
-                    writableArchive.Type,
-                    directoryPath,
-                    searchPattern,
-                    searchOption
-                )
-            )
+            foreach (var emptyDirectory in tree.EmptyDirectories())
             {
                 var key = emptyDirectory.Substring(directoryPath.Length);
                 if (
