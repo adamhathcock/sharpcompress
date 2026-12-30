@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using SharpCompress.Archives;
+using SharpCompress.Compressors;
+using SharpCompress.Compressors.Deflate;
 using SharpCompress.Readers;
 using Xunit;
 
@@ -13,6 +15,7 @@ public class SingleByteReadTests : TestBase
     [InlineData("Rar.rar", true)]
     [InlineData("Rar.rar", false)]
     [InlineData("Rar.solid.rar", true)]
+    [InlineData("Zip.deflate.zip", false)]
     public void Entry_ReadByte_Matches_Buffered_Reads(string name, bool checkCrc, int index = 0)
     {
         var path = Path.Combine(TEST_ARCHIVES_PATH, name);
@@ -26,6 +29,34 @@ public class SingleByteReadTests : TestBase
                 .Entries.Where(e => !e.IsDirectory && e.Size > 8192)
                 .ElementAt(index)
                 .OpenEntryStream();
+            read(stream);
+        });
+    }
+
+    [Fact]
+    public void GZip_ReadByte_Matches_Buffered_Reads() =>
+        CheckReads(read =>
+        {
+            using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar.gz"));
+            using var stream = new GZipStream(file, CompressionMode.Decompress);
+            read(stream);
+        });
+
+    [Fact]
+    public void Zlib_ReadByte_Matches_Buffered_Reads()
+    {
+        using var output = new MemoryStream();
+        using (var writer = new ZlibStream(output, CompressionMode.Compress))
+        {
+            var data = new byte[8192];
+            new Random(42).NextBytes(data);
+            writer.Write(data, 0, data.Length);
+        }
+        var compressed = output.ToArray();
+        CheckReads(read =>
+        {
+            using var input = new MemoryStream(compressed);
+            using var stream = new ZlibStream(input, CompressionMode.Decompress);
             read(stream);
         });
     }

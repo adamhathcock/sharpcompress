@@ -65,9 +65,12 @@ public partial class GZipStream : Stream
     internal ZlibBaseStream BaseStream;
     private bool _disposed;
     private bool _firstReadDone;
+    private byte[]? _singleByte;
     private int _headerByteCount;
-
     private Encoding _encoding;
+
+    // Go through Read so the first byte also populates this member's metadata.
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public GZipStream(Stream stream, CompressionMode mode)
         : this(stream, mode, CompressionLevel.Default, Encoding.UTF8) { }
