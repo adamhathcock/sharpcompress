@@ -14,6 +14,7 @@ internal abstract partial class Filter : Stream, IFaultableStream
 
     private readonly byte[] _tail;
     private readonly byte[] _window;
+    private byte[]? _singleByte;
     private int _transformed;
     private int _read;
     private bool _endReached;
@@ -39,6 +40,8 @@ internal abstract partial class Filter : Stream, IFaultableStream
     }
 
     public override bool CanRead => !_isEncoder;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public override bool CanSeek => false;
 

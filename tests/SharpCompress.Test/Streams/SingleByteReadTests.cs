@@ -16,6 +16,8 @@ public class SingleByteReadTests : TestBase
     [InlineData("Rar.rar", false)]
     [InlineData("Rar.solid.rar", true)]
     [InlineData("Zip.deflate.zip", false)]
+    [InlineData("7Zip.BCJ.7z", true)]
+    [InlineData("7Zip.delta.7z", false)]
     public void Entry_ReadByte_Matches_Buffered_Reads(string name, bool checkCrc, int index = 0)
     {
         var path = Path.Combine(TEST_ARCHIVES_PATH, name);
