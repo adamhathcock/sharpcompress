@@ -722,7 +722,8 @@ internal sealed class InflateBlocks
     internal void SetDictionary(byte[] d, int start, int n)
     {
         d.AsSpan(start, n).CopyTo(window.Memory.Span.Slice(0, n));
-        readAt = writeAt = n;
+        // A full window continues at its start, like after a wrap.
+        readAt = writeAt = n == end ? 0 : n;
         historyBytes = n;
     }
 
@@ -2018,6 +2019,15 @@ internal sealed class InflateManager
         blocks.SetDictionary(dictionary, index, length);
         mode = InflateManagerMode.BLOCKS;
         return ZlibConstants.Z_OK;
+    }
+
+    /// <summary>
+    /// Start a new raw DEFLATE stream that can refer to data from before its start.
+    /// </summary>
+    internal void RestartRaw(byte[] history, int count)
+    {
+        Reset();
+        blocks.SetDictionary(history, 0, count);
     }
 
     internal int Sync()

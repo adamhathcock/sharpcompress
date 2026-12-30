@@ -107,6 +107,10 @@ public abstract partial class AbstractReader<TEntry, TVolume>
     private async ValueTask SkipAsync(CancellationToken cancellationToken)
     {
         var part = Entry.Parts.First();
+        if (!part.NeedsSkip)
+        {
+            return;
+        }
 
         if (!Entry.IsSplitAfter && !Entry.IsSolid && Entry.CompressedSize > 0)
         {

@@ -112,7 +112,7 @@ partially read entry does not verify the unread tail.
 | RAR | CRC32 or BLAKE2sp for unencrypted entries with checksums. |
 | Standalone GZip | Member CRC32 and size with the built-in decoder. |
 | ARC, ARJ, ACE | ARC CRC16, ARJ CRC32 or ACE CRC32 where supported. |
-| TAR, LZW | No entry payload CRC. |
+| TAR, LZW, CAB | No entry payload CRC. CAB verifies nonzero block checksums independently of `CheckCrc`. |
 
 `CheckCrc = false` disables these optional checks. WinZip AES authentication,
 header checks and decoder integrity checks, including compressed TAR wrappers,
@@ -775,6 +775,7 @@ ArchiveType.Arc
 ArchiveType.Arj
 ArchiveType.Ace
 ArchiveType.Lzw
+ArchiveType.Cab
 ```
 
 ---
