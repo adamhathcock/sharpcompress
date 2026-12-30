@@ -36,22 +36,28 @@ internal static partial class DecoderRegistry
                 }
                 return inStreams.Single();
             case K_DELTA:
-                return new DeltaFilter(false, inStreams.Single(), info.NotNull());
+                return new DeltaFilter(
+                    false,
+                    inStreams.Single(),
+                    RequireProperties(info, 1, "Delta")
+                );
             case K_LZMA:
             case K_LZMA2:
+                var lzmaProperties = RequireLzmaProperties(id, info);
                 return await LzmaStream
                     .CreateAsync(
-                        info.NotNull(),
+                        lzmaProperties,
                         inStreams.Single(),
                         -1,
                         limit,
                         null,
-                        info.NotNull().Length < 5,
+                        lzmaProperties.Length < 5,
                         false
                     )
                     .ConfigureAwait(false);
             case CMethodId.K_AES_ID:
-                return new AesDecoderStream(inStreams.Single(), info.NotNull(), pass, limit);
+                // AesDecoderStream rejects empty properties after its password check.
+                return new AesDecoderStream(inStreams.Single(), info ?? [], pass, limit);
             case K_BCJ:
                 return new BCJFilter(false, inStreams.Single());
             case K_BCJ2:
