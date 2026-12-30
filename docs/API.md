@@ -102,6 +102,22 @@ disposal can validate the checksum and throw on a mismatch.
 Encrypted entries retain the existing checksum-checking
 limitations; this does not add authentication for encrypted RAR data.
 
+### 7z Entry Integrity
+
+7z Archive and Reader entry streams check the entry's stored CRC32 on both
+synchronous and asynchronous paths, including `WriteTo` and `WriteEntryTo`
+without extraction options. The check runs once the entry's declared size has
+been read; a mismatch throws `InvalidFormatException`, or `CryptographicException`
+for AES-encrypted entries (see [7z encrypted decoding errors](#7z-encrypted-decoding-errors)).
+Entries without data or without a stored CRC are not checked. Partly read
+entries are not checked, and neither are entries the reader skips or drains on
+disposal. After a mismatch, disposing the entry stream does not throw again,
+and a reader can continue with the next entry unless the entry is solid.
+Set `ReaderOptions.CheckSevenZipCrc = false` to turn the check off. The setting
+is captured when the archive is opened. While it is on, extraction does not
+compute the CRC a second time, and `ExtractionOptions.CheckCrc = false` does not
+turn the entry stream check off.
+
 ### RAR5 Archive Comments
 
 `SharpCompress.Common.Rar.RarVolume.Comment` exposes UTF-8 archive comments, including encrypted comments when `ReaderOptions.Password` is supplied. Comments are loaded while entries are enumerated; the property can be `null` before enumeration or when no comment is present.
@@ -471,6 +487,7 @@ var options = new ReaderOptions
     RewindableBufferSize = 1_048_576,
     MaxSevenZipEntries = 250_000, // Includes directories and empty files; zero permits only empty 7z archives.
     MaxSevenZipDecodedMetadataBytes = 256L << 20, // 256 MiB across the encoded header and additional metadata streams.
+    CheckSevenZipCrc = true, // Check each 7z entry's CRC when its stream is read to the end.
     EnableParallelism = false,
 };
 
@@ -593,7 +610,7 @@ using (var archive = ZipArchive.OpenArchive("file.zip"))
 }
 ```
 
-`CheckCrc` validates archive-level payload checksums when the format stores reliable metadata, such as ZIP CRC32 values. Formats without payload checksums skip this validation. Decompressor integrity checks that are required to decode a stream may still fail even when `CheckCrc` is disabled.
+`CheckCrc` validates archive-level payload checksums when the format stores reliable metadata, such as ZIP CRC32 values. Formats without payload checksums skip this validation. Decompressor integrity checks that are required to decode a stream may still fail even when `CheckCrc` is disabled. 7z entry streams check their own CRC while `ReaderOptions.CheckSevenZipCrc` is on (see [7z entry integrity](#7z-entry-integrity)), so extraction does not compute it again and `CheckCrc = false` does not skip that check.
 
 For compressed TAR, the final `MoveToNextEntry` or `MoveToNextEntryAsync` can
 report a wrapper integrity error. See [compressed TAR extraction](USAGE.md#extract-a-compressed-tar-archive)
@@ -998,7 +1015,7 @@ while consuming the reader. Disposing the 7z reader leaves the archive's source 
 
 ## 7z Encrypted Decoding Errors
 
-AES-encrypted 7z codec data errors and encrypted-header CRC failures throw `SharpCompress.Common.CryptographicException`,
+AES-encrypted 7z codec data errors, encrypted-header CRC failures and entry CRC mismatches throw `SharpCompress.Common.CryptographicException`,
 with the original decoder error in `InnerException`. The exception can indicate either an
 incorrect password or corrupt encrypted data; 7z AES has no independent password verifier.
 `CryptographicException(string message, Exception inner)` preserves an underlying failure.

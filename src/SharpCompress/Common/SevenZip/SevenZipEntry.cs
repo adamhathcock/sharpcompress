@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using SharpCompress.Common.Options;
 
 namespace SharpCompress.Common.SevenZip;
@@ -39,6 +40,10 @@ public class SevenZipEntry : Entry
             );
         }
     }
+
+    // The entry stream already checks the CRC, so extraction computes it only once.
+    internal override Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options) =>
+        FilePart.ChecksCrc ? source : base.WrapWithChecksumValidation(source, options);
 
     public override string? Key => FilePart.Header.Name;
 

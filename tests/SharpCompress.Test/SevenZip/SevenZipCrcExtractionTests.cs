@@ -6,6 +6,7 @@ using SharpCompress.Archives;
 using SharpCompress.Archives.SevenZip;
 using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
+using SharpCompress.Readers;
 using Xunit;
 
 namespace SharpCompress.Test.SevenZip;
@@ -35,8 +36,10 @@ public class SevenZipCrcExtractionTests : ArchiveTests
     [InlineData("7Zip.solid.7z")]
     public void SevenZip_Archive_WriteToFile_Skips_Crc_Mismatch_When_Disabled(string archiveName)
     {
+        // The entry stream checks the CRC too, so both checks are switched off.
         using var archive = SevenZipArchive.OpenArchive(
-            Path.Combine(TEST_ARCHIVES_PATH, archiveName)
+            Path.Combine(TEST_ARCHIVES_PATH, archiveName),
+            new ReaderOptions { CheckSevenZipCrc = false }
         );
         var entry = CorruptFirstFileCrc(archive);
         var destination = Path.Combine(SCRATCH_FILES_PATH, "7zip-crc-disabled.txt");
@@ -77,7 +80,8 @@ public class SevenZipCrcExtractionTests : ArchiveTests
     {
         await using var archive = await SevenZipArchive.OpenAsyncArchive(
             Path.Combine(TEST_ARCHIVES_PATH, archiveName),
-            cancellationToken: CancellationToken.None
+            new ReaderOptions { CheckSevenZipCrc = false },
+            CancellationToken.None
         );
         var entries = await archive.EntriesAsync.ToListAsync();
         var entry = CorruptFirstFileCrc(entries);

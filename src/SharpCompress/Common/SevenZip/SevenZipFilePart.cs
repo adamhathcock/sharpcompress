@@ -11,19 +11,22 @@ internal class SevenZipFilePart : FilePart
     private readonly Stream _stream;
     private readonly ArchiveDatabase _database;
     private readonly bool _enableParallelism;
+    private readonly bool _checkCrc;
 
     internal SevenZipFilePart(
         Stream stream,
         ArchiveDatabase database,
         int index,
         IArchiveEncoding archiveEncoding,
-        bool enableParallelism = false
+        bool enableParallelism = false,
+        bool checkCrc = true
     )
         : base(archiveEncoding)
     {
         _stream = stream;
         _database = database;
         _enableParallelism = enableParallelism;
+        _checkCrc = checkCrc;
         Index = index;
         if (Header.HasStream)
         {
@@ -53,13 +56,15 @@ internal class SevenZipFilePart : FilePart
             skipSize += _database._files[firstFileIndex + i].Size;
         }
 
-        return _database.GetFolderStream(
-            _stream,
-            Folder!,
-            _database.PasswordProvider,
-            skipSize,
-            Header.Size,
-            _enableParallelism
+        return WrapWithCrcCheck(
+            _database.GetFolderStream(
+                _stream,
+                Folder!,
+                _database.PasswordProvider,
+                skipSize,
+                Header.Size,
+                _enableParallelism
+            )
         );
     }
 
@@ -80,17 +85,40 @@ internal class SevenZipFilePart : FilePart
             skipSize += _database._files[firstFileIndex + i].Size;
         }
 
-        return await _database
-            .GetFolderStreamAsync(
-                _stream,
-                Folder!,
-                _database.PasswordProvider,
-                skipSize,
-                Header.Size,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        return WrapWithCrcCheck(
+            await _database
+                .GetFolderStreamAsync(
+                    _stream,
+                    Folder!,
+                    _database.PasswordProvider,
+                    skipSize,
+                    Header.Size,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+        );
     }
+
+    /// <summary>
+    /// True when this entry's stream checks the stored CRC itself
+    /// (<c>ReaderOptions.CheckSevenZipCrc</c>). Extraction then doesn't check it again.
+    /// </summary>
+    internal bool ChecksCrc => _checkCrc && Header.HasStream && Header.Crc.HasValue;
+
+    /// <summary>
+    /// Wraps the decoded data of a stream-bearing entry so that the stored CRC is checked when
+    /// the entry is read to its end.
+    /// </summary>
+    internal Stream WrapWithCrcCheck(Stream entryStream) =>
+        ChecksCrc
+            ? new SevenZipCrcStream(
+                entryStream,
+                Header.Crc!.Value,
+                Header.Size,
+                Header.Name,
+                IsEncrypted
+            )
+            : entryStream;
 
     public CompressionType CompressionType
     {

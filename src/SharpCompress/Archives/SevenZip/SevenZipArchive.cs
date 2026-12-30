@@ -61,7 +61,8 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
                 database,
                 i,
                 ReaderOptions.ArchiveEncoding,
-                ReaderOptions.EnableParallelism
+                ReaderOptions.EnableParallelism,
+                ReaderOptions.CheckSevenZipCrc
             );
             var entry = new SevenZipArchiveEntry(this, part, ReaderOptions);
             if (!entry.IsDirectory)
@@ -204,7 +205,7 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
                 );
             }
 
-            return CreateFolderEntryStream(_currentFolderStream, entry.Size);
+            return CreateFolderEntryStream(_currentFolderStream, entry);
         }
 
         protected override async ValueTask<EntryStream> GetEntryStreamAsync(
@@ -256,18 +257,20 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
                     .ConfigureAwait(false);
             }
 
-            return CreateFolderEntryStream(_currentFolderStream, entry.Size);
+            return CreateFolderEntryStream(_currentFolderStream, entry);
         }
 
         // Entry boundaries do not end a solid folder's decoder. Its buffered input must
         // remain intact until the reader advances to another folder or is disposed.
-        private EntryStream CreateFolderEntryStream(Stream folderStream, long size) =>
+        private EntryStream CreateFolderEntryStream(Stream folderStream, SevenZipEntry entry) =>
             new(
                 this,
-                new ReadOnlySubStream(folderStream, size, leaveOpen: true)
-                {
-                    ThrowOnEarlyEnd = true,
-                },
+                entry.FilePart.WrapWithCrcCheck(
+                    new ReadOnlySubStream(folderStream, entry.Size, leaveOpen: true)
+                    {
+                        ThrowOnEarlyEnd = true,
+                    }
+                ),
                 rewindDecoderOnDispose: false
             );
 

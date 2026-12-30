@@ -100,6 +100,16 @@ check `reader.Cancelled` before continuing. If it is `true`, stop reading:
 advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
 RAR can leave the reader usable when it has fully consumed the entry.
 
+### 7z entry CRC checks
+
+7z entry streams now check the stored CRC when they are read to the end, so a
+damaged entry throws `InvalidFormatException` (`CryptographicException` for
+AES-encrypted entries) instead of returning wrong data. This includes
+`OpenEntryStream`, `WriteTo` and `WriteEntryTo` without extraction options.
+`ExtractionOptions.CheckCrc = false` no longer skips the check for 7z. Set the
+new `ReaderOptions.CheckSevenZipCrc` to `false` when opening the archive to
+read entries without it. See [7z entry integrity](API.md#7z-entry-integrity).
+
 ### Custom options implementations
 
 `IReaderOptions` and `IWriterOptions` now inherit `IParallelismOptions`. Custom

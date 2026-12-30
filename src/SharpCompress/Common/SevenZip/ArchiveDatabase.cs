@@ -389,7 +389,7 @@ internal partial class ArchiveDatabase
     {
         _cachedFolderStreamPosition = skipSize + entrySize;
         // A folder decoder that stops early (Copy, BZip2, Deflate, zstd, PPMd) must not make
-        // the entry look complete: OpenEntryStream checks neither the size nor the CRC.
+        // the entry look complete: OpenEntryStream checks the CRC only if CheckSevenZipCrc is on.
         var entryStream = new ReadOnlySubStream(folderStream, entrySize, leaveOpen: true)
         {
             ThrowOnEarlyEnd = true,

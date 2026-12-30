@@ -13,6 +13,7 @@ public partial class EntryStream
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public async ValueTask SkipEntryAsync(CancellationToken cancellationToken = default)
     {
+        DisableCrcCheck();
         await this.SkipAsync(cancellationToken).ConfigureAwait(false);
         _completed = true;
     }

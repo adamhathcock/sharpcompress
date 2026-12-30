@@ -162,6 +162,19 @@ using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
 
 `MaxSevenZipDecodedMetadataBytes` defaults to 256 MiB per archive. The encoded header and additional metadata streams share this limit. Exceeding it throws `InvalidFormatException`. Zero allows no decoded metadata bytes. Plain header bytes, decoder buffers and extracted file contents are outside this limit, so process memory can exceed it.
 
+### Check 7z entry CRCs
+
+7z entry streams check each entry's stored CRC when the entry is read to its end. A mismatch throws `InvalidFormatException`, or `CryptographicException` for AES-encrypted entries. Entries that are only partly read or skipped are not checked. To read damaged entries without the check, turn it off when opening the archive:
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
+{
+    CheckSevenZipCrc = false
+});
+```
+
+`ExtractionOptions.CheckCrc = false` does not turn this check off.
+
 ### Extract solid Rar or 7Zip archives with progress reporting
 
 For optimal performance with solid Rar and 7Zip archives, extract entries sequentially. `WriteToDirectory` handles that internally for simple extraction. Use `ExtractAllEntries` when you need to manually iterate in sequential order.
