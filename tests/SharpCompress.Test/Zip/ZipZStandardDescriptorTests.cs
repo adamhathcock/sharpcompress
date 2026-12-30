@@ -207,10 +207,11 @@ public class ZipZStandardDescriptorTests
         zip.Position = 0;
         using var archive = ZipArchive.OpenArchive(zip);
 
+        var input = archive.Entries.Single().OpenEntryStream();
         var decoder = Assert.IsType<DecompressionStream>(
-            archive.Entries.Single().OpenEntryStream()
+            Assert.IsAssignableFrom<IStreamStack>(input).GetStream<DecompressionStream>()
         );
-        decoder.Dispose();
+        input.Dispose();
 
         Assert.Throws<ObjectDisposedException>(() =>
             decoder.GetParameter(ZSTD_dParameter.ZSTD_d_windowLogMax)

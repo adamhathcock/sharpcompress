@@ -39,11 +39,8 @@ internal sealed partial class ArchiveEntryExtractor : IArchiveEntryExtractor
             .ConfigureAwait(false);
         await using var entryStreamScope = entryStream.DisposeAsyncScope().ConfigureAwait(false);
 #endif
-        var checkedStream = options is null
-            ? entryStream
-            : IEntryExtensions.WrapWithChecksumValidation(archiveEntry, entryStream, options);
         var sourceStream = ExtractionStreamHelper.WrapWithProgress(
-            checkedStream,
+            entryStream,
             archiveEntry,
             progress
         );

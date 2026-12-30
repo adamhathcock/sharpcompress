@@ -87,6 +87,8 @@ public partial class EntryStream : AsyncDisposableStream
         }
     }
 
+    private void DisableCrcCheck() => (_stream as IEntryChecksum)?.DisableCheck();
+
     private Stream? DecoderToRewind()
     {
         // Deflate and LZMA can read past the entry. Only rewind at a valid boundary.

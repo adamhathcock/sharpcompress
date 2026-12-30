@@ -5,10 +5,15 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Crypto;
+using SharpCompress.IO;
 
 namespace SharpCompress.Common.GZip;
 
-internal sealed partial class GZipChecksumValidationStream : Stream
+internal sealed partial class GZipChecksumValidationStream
+    : AsyncDisposableStream,
+        IEntryChecksum,
+        IFaultableStream,
+        IStreamStack
 {
     private readonly Stream _source;
     private readonly Stream _rawStream;
@@ -19,6 +24,35 @@ internal sealed partial class GZipChecksumValidationStream : Stream
     private uint _seed = Crc32Stream.DEFAULT_SEED;
     private uint _size;
     private bool _validated;
+    private bool _validating;
+    private bool _disposed;
+
+    Stream IStreamStack.BaseStream() => _source;
+
+    bool IFaultableStream.IsFaulted =>
+        _validating || _source is IFaultableStream { IsFaulted: true };
+
+    void IEntryChecksum.DisableCheck() => _validated = true;
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_disposed)
+        {
+            _disposed = true;
+            _source.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            await _source.DisposeAsync().ConfigureAwait(false);
+        }
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 
     internal GZipChecksumValidationStream(
         Stream source,
@@ -146,10 +180,13 @@ internal sealed partial class GZipChecksumValidationStream : Stream
         {
             return;
         }
+        // A failed trailer read cannot be retried by draining on disposal.
+        _validating = true;
         if (_expectedCrc.HasValue && _expectedSize.HasValue)
         {
             ValidateValues(_expectedCrc.Value, _expectedSize.Value);
             _validated = true;
+            _validating = false;
             return;
         }
 
@@ -185,6 +222,7 @@ internal sealed partial class GZipChecksumValidationStream : Stream
             );
         }
         _validated = true;
+        _validating = false;
     }
 
     private void ValidateValues(uint expectedCrc, uint expectedSize)

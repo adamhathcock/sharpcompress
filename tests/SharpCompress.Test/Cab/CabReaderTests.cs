@@ -6,6 +6,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.Common.Cab;
+using SharpCompress.Detection;
 using SharpCompress.Factories;
 using SharpCompress.Readers;
 using SharpCompress.Readers.Cab;
@@ -64,6 +66,31 @@ public class CabReaderTests : ReaderTests
         await asyncReader.WriteEntryToAsync(asyncOutput);
         Assert.Equal(expected, asyncOutput.ToArray());
         Assert.False(await asyncReader.MoveToNextEntryAsync());
+    }
+
+    [Fact]
+    public async Task Cab_Detection_ReaderOnly_MsZipIsDeflate()
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, "Cab.mszip.cab");
+        foreach (
+            var info in new[]
+            {
+                ArchiveDetector.DetectArchive(path),
+                await ArchiveDetector.DetectArchiveAsync(path),
+            }
+        )
+        {
+            Assert.NotNull(info);
+            Assert.Equal(ArchiveType.Cab, info.ContainerType);
+            Assert.Equal(ArchiveAccessMode.Reader, info.SupportedApis);
+            Assert.Null(info.OuterCompressionType);
+        }
+
+        using var reader = ReaderFactory.OpenReader(path);
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal(ArchiveType.Cab, reader.Type);
+        Assert.Equal(CompressionType.Deflate, reader.Entry.CompressionType);
+        Assert.Null(reader.Entry.Crc);
     }
 
     [Fact]
@@ -185,6 +212,29 @@ public class CabReaderTests : ReaderTests
             ("third", third),
             ("next", "e")
         );
+
+    [Fact]
+    public Task Cab_LargeSharedFile_ReplaysAndAdvances()
+    {
+        var block = new string('a', 32768);
+        var blocks = Enumerable
+            .Repeat(block, CabSharedData.MemoryLimit / block.Length)
+            .Append("bc")
+            .ToArray();
+        var expected = new string('a', CabSharedData.MemoryLimit) + "b";
+        return AssertEntriesAsync(
+            new CabTestArchive()
+                .MsZip(blocks)
+                .File("first", expected.Length)
+                .File("second", expected.Length)
+                .File("next", 1, expected.Length)
+                .Build(),
+            null,
+            ("first", expected),
+            ("second", expected),
+            ("next", "c")
+        );
+    }
 
     [Fact]
     public Task Cab_OnlyEmptyFiles() =>

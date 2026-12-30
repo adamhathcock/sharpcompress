@@ -4,10 +4,15 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Crypto;
+using SharpCompress.IO;
 
 namespace SharpCompress.Common;
 
-internal sealed class ChecksumValidationStream : Stream
+internal sealed partial class ChecksumValidationStream
+    : AsyncDisposableStream,
+        IStreamStack,
+        IFaultableStream,
+        IEntryChecksum
 {
     private readonly Stream _stream;
     private readonly ChecksumDescriptor _checksum;
@@ -16,10 +21,26 @@ internal sealed class ChecksumValidationStream : Stream
     private uint _seed = Crc32Stream.DEFAULT_SEED;
     private ushort _crc16;
     private bool _validated;
+    private bool _disabled;
+    private long _remaining;
+    private bool _mismatch;
+    private bool _disposed;
 
-    internal ChecksumValidationStream(Stream stream, ChecksumDescriptor checksum, string? entryName)
+    Stream IStreamStack.BaseStream() => _stream;
+
+    bool IFaultableStream.IsFaulted => _mismatch || _stream is IFaultableStream { IsFaulted: true };
+
+    void IEntryChecksum.DisableCheck() => _disabled = true;
+
+    internal ChecksumValidationStream(
+        Stream stream,
+        ChecksumDescriptor checksum,
+        string? entryName,
+        long size = -1
+    )
     {
         _stream = stream;
+        _remaining = size;
         _checksum = checksum;
         _entryName = string.IsNullOrEmpty(entryName) ? "Entry" : entryName!;
         _crc32Table = Crc32Stream.InitializeTable(Crc32Stream.DEFAULT_POLYNOMIAL);
@@ -41,30 +62,7 @@ internal sealed class ChecksumValidationStream : Stream
     public override Task FlushAsync(CancellationToken cancellationToken) =>
         _stream.FlushAsync(cancellationToken);
 
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        var read = _stream.Read(buffer, offset, count);
-        if (count != 0)
-        {
-            UpdateAndValidateAtEof(buffer.AsSpan(offset, read), read);
-        }
-        return read;
-    }
-
-#if !LEGACY_DOTNET
-    public override int Read(Span<byte> buffer)
-    {
-        var read = _stream.Read(buffer);
-        if (!buffer.IsEmpty)
-        {
-            UpdateAndValidateAtEof(buffer[..read], read);
-        }
-        return read;
-    }
-#endif
-
-    public override int ReadByte() => throw new NotSupportedException();
-
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async Task<int> ReadAsync(
         byte[] buffer,
         int offset,
@@ -77,12 +75,13 @@ internal sealed class ChecksumValidationStream : Stream
             .ConfigureAwait(false);
         if (count != 0)
         {
-            UpdateAndValidateAtEof(buffer.AsSpan(offset, read), read);
+            UpdateAndValidate(buffer.AsSpan(offset, read));
         }
         return read;
     }
 
 #if !LEGACY_DOTNET
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
@@ -92,7 +91,11 @@ internal sealed class ChecksumValidationStream : Stream
         var read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         if (!buffer.IsEmpty)
         {
-            UpdateAndValidateAtEof(buffer.Span[..read], read);
+#if SYNC_ONLY
+            UpdateAndValidate(buffer[..read]);
+#else
+            UpdateAndValidate(buffer.Span[..read]);
+#endif
         }
         return read;
     }
@@ -105,12 +108,23 @@ internal sealed class ChecksumValidationStream : Stream
     public override void Write(byte[] buffer, int offset, int count) =>
         throw new NotSupportedException();
 
-    private void UpdateAndValidateAtEof(ReadOnlySpan<byte> buffer, int read)
+    private void UpdateAndValidate(ReadOnlySpan<byte> buffer)
     {
-        if (read > 0)
+        if (_disabled)
         {
-            UpdateChecksum(buffer);
             return;
+        }
+        if (!buffer.IsEmpty)
+        {
+            // Check exact-size reads, but keep hashing if a decoder produces more
+            // than the advertised size. EOF must cover every byte returned.
+            _validated = false;
+            UpdateChecksum(buffer);
+            _remaining -= buffer.Length;
+            if (_remaining != 0)
+            {
+                return;
+            }
         }
 
         Validate();
@@ -159,6 +173,7 @@ internal sealed class ChecksumValidationStream : Stream
         var expected = unchecked((uint)_checksum.ExpectedValue);
         if (actual != expected)
         {
+            _mismatch = true;
             throw new InvalidFormatException(
                 $"CRC mismatch for entry '{_entryName}'. Expected 0x{expected:X8}, actual 0x{actual:X8}."
             );
@@ -170,6 +185,7 @@ internal sealed class ChecksumValidationStream : Stream
         var expected = unchecked((ushort)_checksum.ExpectedValue);
         if (_crc16 != expected)
         {
+            _mismatch = true;
             throw new InvalidFormatException(
                 $"CRC mismatch for entry '{_entryName}'. Expected 0x{expected:X4}, actual 0x{_crc16:X4}."
             );
@@ -188,5 +204,25 @@ internal sealed class ChecksumValidationStream : Stream
         }
 
         return crc;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_disposed)
+        {
+            _disposed = true;
+            _stream.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            await _stream.DisposeAsync().ConfigureAwait(false);
+        }
+        await base.DisposeAsync().ConfigureAwait(false);
     }
 }

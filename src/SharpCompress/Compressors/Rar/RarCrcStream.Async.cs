@@ -9,17 +9,6 @@ namespace SharpCompress.Compressors.Rar;
 
 internal partial class RarCrcStream : RarStream
 {
-    public static ValueTask<RarCrcStream> CreateAsync(
-        IRarUnpack unpack,
-        FileHeader fileHeader,
-        MultiVolumeReadOnlyStreamBase readStream,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var stream = new RarCrcStream(unpack, fileHeader, readStream);
-        return new ValueTask<RarCrcStream>(stream);
-    }
-
     public override async Task<int> ReadAsync(
         byte[] buffer,
         int offset,

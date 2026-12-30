@@ -25,17 +25,7 @@ public class ArcEntry : Entry
         }
     }
 
-    public override long Crc
-    {
-        get
-        {
-            if (_filePart == null)
-            {
-                return 0;
-            }
-            return _filePart.Header.Crc16;
-        }
-    }
+    public override uint? Crc => (uint?)_filePart?.Header.Crc16;
 
     internal override ChecksumDescriptor Checksum =>
         _filePart is not null && _filePart.Header.CompressionMethod != CompressionType.Unknown

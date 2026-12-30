@@ -21,9 +21,9 @@ public class CabEntry : Entry
     private CabFileHeader Header => _filePart.Header;
 
     /// <summary>
-    /// Always zero. Cabinets have checksums for blocks of data, but not for files.
+    /// Always null. Cabinets have checksums for blocks of data, but not for files.
     /// </summary>
-    public override long Crc => 0;
+    public override uint? Crc => null;
 
     public override string? Key => Header.Name;
 

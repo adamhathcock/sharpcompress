@@ -336,7 +336,7 @@ public class OptionsUsabilityTests : TestBase
         Assert.True(preserveMetadata.PreserveAttributes);
 
         Assert.Equal(Constants.BufferSize, new ExtractionOptions().BufferSize);
-        Assert.True(new ExtractionOptions().CheckCrc);
+        Assert.True(new ReaderOptions().CheckCrc);
     }
 
     [Fact]
@@ -457,7 +457,7 @@ public class OptionsUsabilityTests : TestBase
         public CompressionType CompressionType => CompressionType.None;
         public DateTime? ArchivedTime => null;
         public long CompressedSize => source.Length;
-        public long Crc => 0;
+        public uint? Crc => null;
         public DateTime? CreatedTime => null;
         public string? Key => "buffer-size.txt";
         public string? LinkTarget => null;

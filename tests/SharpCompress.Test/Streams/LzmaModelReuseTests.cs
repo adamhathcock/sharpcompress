@@ -58,7 +58,7 @@ public class LzmaModelReuseTests
                 var input = await entry.OpenEntryStreamAsync(CancellationToken.None);
                 await using var scope = input.DisposeAsyncScope();
                 await input.CopyToAsync(actual, 65536, CancellationToken.None);
-                Assert.Equal(unchecked((uint)entry.Crc), Crc32Stream.Compute(actual.ToArray()));
+                Assert.Equal(entry.Crc, Crc32Stream.Compute(actual.ToArray()));
             }
         }
         else
@@ -71,7 +71,7 @@ public class LzmaModelReuseTests
             {
                 using var input = entry.OpenEntryStream();
                 input.CopyTo(actual);
-                Assert.Equal(unchecked((uint)entry.Crc), Crc32Stream.Compute(actual.ToArray()));
+                Assert.Equal(entry.Crc, Crc32Stream.Compute(actual.ToArray()));
             }
         }
         Assert.Equal(expected, actual.ToArray());

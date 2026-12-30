@@ -24,7 +24,7 @@ public class GZipReaderTests : ReaderTests
         while (reader.MoveToNextEntry()) // Crash here
         {
             Assert.NotEqual(0, reader.Entry.Size);
-            Assert.NotEqual(0, reader.Entry.Crc);
+            Assert.Equal(0x8E2E1275u, reader.Entry.Crc);
         }
     }
 

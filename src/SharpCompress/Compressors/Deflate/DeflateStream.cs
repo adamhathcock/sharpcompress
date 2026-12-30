@@ -32,7 +32,7 @@ using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Deflate;
 
-public partial class DeflateStream : Stream, IStreamStack
+public partial class DeflateStream : Stream, IStreamStack, IEntryChecksum
 #if LEGACY_DOTNET
         , IAsyncDisposable
 #endif
@@ -69,6 +69,8 @@ public partial class DeflateStream : Stream, IStreamStack
     internal void ContinueAfterGzipHeader() => _baseStream.ContinueAfterGzipHeader();
 
     internal void ValidateGzipEntry(string entryName) => _baseStream.ValidateGzipEntry(entryName);
+
+    void IEntryChecksum.DisableCheck() => _baseStream.SkipGzipEntryCheck();
 
     #region Zlib properties
 

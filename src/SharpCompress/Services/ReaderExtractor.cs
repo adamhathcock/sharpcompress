@@ -96,13 +96,8 @@ internal sealed partial class ReaderExtractor : IReaderExtractor
         using var entryStream = reader.OpenEntryStream();
         try
         {
-            var checkedStream = IEntryExtensions.WrapWithChecksumValidation(
-                reader.Entry,
-                entryStream,
-                options
-            );
             var sourceStream = ExtractionStreamHelper.WrapWithProgress(
-                checkedStream,
+                entryStream,
                 reader.Entry,
                 reader.Entry.Options.Progress
             );

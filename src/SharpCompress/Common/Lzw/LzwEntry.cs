@@ -18,7 +18,7 @@ public partial class LzwEntry : Entry
 
     public override CompressionType CompressionType => CompressionType.Lzw;
 
-    public override long Crc => 0;
+    public override uint? Crc => null;
 
     public override string? Key => _filePart?.FilePartName;
 

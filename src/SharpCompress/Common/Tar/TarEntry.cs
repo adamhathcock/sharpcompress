@@ -20,7 +20,7 @@ public partial class TarEntry : Entry
 
     public override CompressionType CompressionType { get; }
 
-    public override long Crc => 0;
+    public override uint? Crc => null;
 
     public override string? Key => _filePart?.Header.Name;
 

@@ -99,6 +99,12 @@ public sealed record ReaderOptions : IReaderOptions
     }
 
     /// <summary>
+    /// Validate available entry checksums on full reads and extraction. Defaults to true.
+    /// Disabling this does not disable authentication or integrity checks required by a decoder.
+    /// </summary>
+    public bool CheckCrc { get; set; } = true;
+
+    /// <summary>
     /// Password for encrypted archives.
     /// </summary>
     public string? Password { get; set; }

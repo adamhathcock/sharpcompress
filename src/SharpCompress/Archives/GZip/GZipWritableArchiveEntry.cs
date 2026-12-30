@@ -31,7 +31,7 @@ internal sealed class GZipWritableArchiveEntry : GZipArchiveEntry, IWritableArch
         this.closeStream = closeStream;
     }
 
-    public override long Crc => 0;
+    public override uint? Crc => null;
 
     public override string? Key { get; }
 

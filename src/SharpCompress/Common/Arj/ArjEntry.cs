@@ -19,7 +19,8 @@ public class ArjEntry : Entry
         _filePart = filePart;
     }
 
-    public override long Crc => _filePart.Header.OriginalCrc32;
+    public override uint? Crc =>
+        Checksum.IsAvailable ? unchecked((uint)_filePart.Header.OriginalCrc32) : null;
 
     internal override ChecksumDescriptor Checksum =>
         !IsDirectory

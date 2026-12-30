@@ -3,15 +3,16 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using SharpCompress.Common.Options;
+using SharpCompress.Readers;
 
 namespace SharpCompress.Common;
 
 public abstract class Entry : IEntry
 {
     /// <summary>
-    /// The File's 32 bit CRC Hash
+    /// Stored entry CRC, including zero, or null when unavailable.
     /// </summary>
-    public abstract long Crc { get; }
+    public abstract uint? Crc { get; }
 
     /// <summary>
     /// The string key of the file internal to the Archive.
@@ -90,7 +91,10 @@ public abstract class Entry : IEntry
 
     internal virtual ChecksumDescriptor Checksum => default;
 
-    internal virtual Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options)
+    internal Stream OpenCheckedStream(Stream source) =>
+        Options is ReaderOptions { CheckCrc: false } ? source : WrapWithChecksumValidation(source);
+
+    internal virtual Stream WrapWithChecksumValidation(Stream source)
     {
         var checksum = Checksum;
         if (!checksum.IsAvailable)
@@ -98,7 +102,7 @@ public abstract class Entry : IEntry
             return source;
         }
 
-        return new ChecksumValidationStream(source, checksum, Key);
+        return new ChecksumValidationStream(source, checksum, Key, Size);
     }
 
     /// <summary>

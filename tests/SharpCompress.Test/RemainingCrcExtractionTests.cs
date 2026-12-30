@@ -36,11 +36,17 @@ public class RemainingCrcExtractionTests : TestBase
     )
     {
         using var stream = new MemoryStream(ReadCorruptedArchive(archiveName, payloadMarker));
-        using var reader = ReaderFactory.OpenReader(stream);
+        using var reader = ReaderFactory.OpenReader(
+            stream,
+            ReaderOptions.ForExternalStream with
+            {
+                CheckCrc = false,
+            }
+        );
         var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
         Directory.CreateDirectory(destination);
 
-        reader.WriteAllToDirectory(destination, new ExtractionOptions { CheckCrc = false });
+        reader.WriteAllToDirectory(destination);
 
         Assert.True(Directory.GetFiles(destination, "*", SearchOption.AllDirectories).Length > 0);
     }

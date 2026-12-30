@@ -56,11 +56,13 @@ public class SevenZipLifetimeTests : TestBase
             Assert.Equal(42, first.ReadByte());
         }
 
-        var firstDecoder = Assert.IsType<LzmaStream>(((IStreamStack)first).BaseStream());
+        var firstDecoder = Assert.IsType<LzmaStream>(((IStreamStack)first).GetStream<LzmaStream>());
         using var second = asyncRead
             ? await entries[1].OpenEntryStreamAsync()
             : entries[1].OpenEntryStream();
-        var secondDecoder = Assert.IsType<LzmaStream>(((IStreamStack)second).BaseStream());
+        var secondDecoder = Assert.IsType<LzmaStream>(
+            ((IStreamStack)second).GetStream<LzmaStream>()
+        );
         Assert.NotSame(firstDecoder, secondDecoder);
         Assert.Same(GetField(firstDecoder, "_outWindow"), GetField(secondDecoder, "_outWindow"));
         Assert.Throws<ObjectDisposedException>(() => first.ReadByte());

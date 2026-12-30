@@ -56,16 +56,17 @@
 - RAR5 encrypted headers and data accept KDF counts from 0 through 24 (the binary logarithm of the PBKDF2 iteration count), matching UnRAR's acceptance limit. Larger counts are rejected before key derivation.
 - RAR companion filenames use the same exact-match-first, case-insensitive fallback as ZIP, with ambiguous fallback matches rejected.
 - Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on both synchronous and asynchronous reads. A file split across volumes is one ciphertext, so its parts can end inside a block.
-- For a file split across volumes, the header in the last volume can hold the whole-file CRC; checksums in earlier headers cover only the packed data in their own volume. When the whole-file CRC is present, `RarArchive` entries and the reader returned by `RarArchive.ExtractAllEntries()` report it immediately. A `RarReader` opened on the volume streams can report it once the entry has been extracted or skipped. Before then, or if the last header has no checksum, the reader uses the first part's header.
+- For a file split across volumes, the header in the last volume can hold the whole-file CRC; checksums in earlier headers cover only the packed data in their own volume. When the whole-file CRC is present, `RarArchive` entries and the reader returned by `RarArchive.ExtractAllEntries()` report it immediately. A `RarReader` opened on the volume streams can report it once the entry has been extracted or skipped. Before then, or if the last header has no CRC, `Entry.Crc` is `null`.
 
 ### Cab Format Notes
 
 - Folders with LZX or Quantum compression are listed, but opening one of their entries throws `NotSupportedException`.
-- Files that are split over several cabinets throw `MultiVolumeExtractionException`. The other files of such a cabinet can be read.
+- The reader opens one cabinet at a time. Split files and blocks that continue into another cabinet throw `MultiVolumeExtractionException`. Even a complete file can depend on data or compression history from an earlier cabinet. Only extract files whose folder data is available in the current cabinet.
+- MSZIP uses DEFLATE with history shared across blocks. Entries report `CompressionType.Deflate`.
 - Entries are returned in the order of their data, which can differ from the order in the file table.
 - Skipped entries are only decompressed if a later entry of the same folder is read.
-- Installers can store identical files once. Such data is kept in memory until its last entry was read.
-- Block checksums are always verified. Cabinets have no checksums for files, so `Crc` is zero. `CompressedSize` is zero because the files of a folder are compressed together.
+- When multiple entries share data, opening one caches the uncompressed file for replay. Files up to 1 MiB use memory. Larger shared files require writable temporary storage and enough disk space for one copy. The reader deletes the temporary file when it advances past the group or is disposed.
+- The decoder verifies nonzero block checksums even when `CheckCrc` is disabled. Cabinets have no per-file checksum, so `Crc` is `null`. `CompressedSize` is zero because the files of a folder are compressed together.
 - InstallShield files with the extension `.cab` are a different format and are not supported.
 
 ### 7Zip Format Notes
@@ -76,6 +77,10 @@ The sequential readers returned by `ExtractAllEntries()` and
 the same folder. Finish each entry before advancing. Moving to a different
 folder or disposing the reader releases that stream. See
 [7z decoder lifetime](API.md#7z-decoder-lifetime).
+
+Entry streams check each entry's stored CRC once the entry has been read to
+its end, unless `ReaderOptions.CheckCrc` is `false`. Extraction then
+doesn't compute the CRC again. See [7z entry integrity](API.md#7z-entry-integrity).
 
 ### XZ Format Notes
 
@@ -103,8 +108,8 @@ larger `ReaderOptions.RewindableBufferSize`. See [TAR detection](TAR_SPEC.md).
 
 A GZip file can consist of several members, one after another, for example when files are joined with `cat` or written by `bgzip`. `GZipStream` and the reader and archive APIs read all members as one stream, and a flat `.gz` file still has a single entry. Data after the last member, such as padding, is ignored unless it starts with the GZip magic bytes `1F 8B`.
 
-- On seekable input, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. When the file ends at a member trailer, these give that member's size modulo 2³² and CRC. Trailing padding can make both values misleading. They are zero on non-seekable input.
-- `GZipStream` checks each member's CRC and size. Read to the end and dispose the stream to check the final trailer. For flat `.gz` files, file extraction with `ExtractionOptions.CheckCrc` enabled (the default) checks each member. `WriteEntryTo(Stream)` and `WriteEntryToAsync(Stream, ...)` skip these checks.
+- On seekable input, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. When the file ends at a member trailer, these give that member's size modulo 2³² and CRC. Trailing padding can make both values misleading. On non-seekable input, `Entry.Size` is zero and `Entry.Crc` is `null`.
+- `GZipStream` checks each member's CRC and size. Read to the end and dispose the stream to check the final trailer. For flat `.gz` files, `ReaderOptions.CheckCrc` (enabled by default) checks each member during direct reads and extraction.
 - For flat `.gz` files, SharpCompress uses its built-in DEFLATE decoder even when `SystemDeflateCompressionProvider` is configured. This lets it find each member's trailer on both seekable and forward-only streams.
 - Other custom DEFLATE decoders may return only the first member. Even checked extraction can silently return partial data if the first and last members have the same CRC and size. Use the built-in decoder for concatenated files.
 

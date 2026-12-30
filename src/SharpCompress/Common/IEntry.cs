@@ -10,7 +10,9 @@ public interface IEntry
     /// <summary>Local archive time, or null when unavailable.</summary>
     DateTime? ArchivedTime { get; }
     long CompressedSize { get; }
-    long Crc { get; }
+
+    /// <summary>Stored entry CRC, including zero, or null when unavailable.</summary>
+    uint? Crc { get; }
 
     /// <summary>Local creation time, or null when unavailable.</summary>
     DateTime? CreatedTime { get; }

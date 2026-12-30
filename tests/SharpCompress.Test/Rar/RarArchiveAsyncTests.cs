@@ -280,7 +280,7 @@ public class RarArchiveAsyncTests : ArchiveTests
 
         foreach (var entry in archive.Entries.Where(entry => !entry.IsDirectory))
         {
-            using (var crcStream = new CrcCheckStream((uint)entry.Crc))
+            using (var crcStream = new CrcCheckStream(entry.Crc!.Value))
             {
                 using var eStream = await entry.OpenEntryStreamAsync();
                 await eStream.CopyToAsync(crcStream);
@@ -380,7 +380,7 @@ public class RarArchiveAsyncTests : ArchiveTests
                 .ToArray(),
             cancellationToken: cancellationToken
         );
-        var expected = new List<(string?, long)>();
+        var expected = new List<(string?, uint?)>();
         var hasSplitEntry = false;
         await foreach (var entry in archive.EntriesAsync.WithCancellation(cancellationToken))
         {
@@ -393,7 +393,7 @@ public class RarArchiveAsyncTests : ArchiveTests
         Assert.True(hasSplitEntry);
 
         // The archive has already read every volume, so the CRC is right before extraction too.
-        var beforeExtraction = new List<(string?, long)>();
+        var beforeExtraction = new List<(string?, uint?)>();
         var entries = new List<IEntry>();
         await using (var reader = await archive.ExtractAllEntriesAsync())
         {

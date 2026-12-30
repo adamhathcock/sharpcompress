@@ -5,6 +5,17 @@ upgrading from 0.50.0, see [changes in the 0.50 patch releases](#changes-in-the-
 
 ## Breaking changes
 
+### Nullable entry CRCs
+
+`IEntry.Crc` and `Entry.Crc` changed from `long` to `uint?`. Rebuild consumers
+and update custom implementations to return `uint?`. A stored zero is valid.
+An absent or unavailable CRC is `null`, including a split RAR file whose
+whole-file CRC is not yet known. ARC reports its 16-bit CRC as a `uint`.
+
+Use `if (entry.Crc is uint crc)` to handle a known value. For callers that
+intentionally treat missing values as zero, use `long value = entry.Crc ?? 0u;`.
+This metadata change does not disable checksum validation.
+
 ### Target frameworks
 
 SharpCompress no longer ships a `net6.0` assembly. NuGet selects the
@@ -99,6 +110,24 @@ Discard partial output. After disposing a forward-only reader's entry stream,
 check `reader.Cancelled` before continuing. If it is `true`, stop reading:
 advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
 RAR can leave the reader usable when it has fully consumed the entry.
+
+### Entry checksum validation
+
+`ReaderOptions.CheckCrc` replaces `ExtractionOptions.CheckCrc` and defaults
+to `true`. Remove `CheckCrc = true` from extraction options. To opt out,
+set `CheckCrc = false` when opening the archive or reader:
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive(path, new ReaderOptions { CheckCrc = false });
+archive.WriteToDirectory(destination);
+```
+
+The setting applies to all entries opened through that instance. Full reads
+through `OpenEntryStream`, `WriteTo`, `WriteEntryTo` and their async variants
+can now report a checksum mismatch even without extraction options. Read to
+EOF to complete validation. Disposing a partially read reader entry skips
+optional validation of its unread tail, including for RAR. Authentication
+and required decoder checks still run. See [entry checksums](API.md#entry-checksums).
 
 ### Custom options implementations
 

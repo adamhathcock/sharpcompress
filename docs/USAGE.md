@@ -39,9 +39,9 @@ and dispose the wrapper and codec normally.
 
 For a standalone GZip entry with a missing or empty header filename, the Archive and Reader APIs derive `Entry.Key` from the source filename. `sample.txt.gz` becomes `sample.txt`, `sample.tgz` becomes `sample.tar`, and other filenames get an `.out` suffix so you can extract beside the source. If the stream has no filename or stripping `.gz` leaves no usable name, the key is `data`.
 
-Standalone GZip files expose one entry containing all members. On seekable streams, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. On forward-only streams, both return zero. Reading to the end checks for another GZip member, which can require waiting for end of input.
+Standalone GZip files expose one entry containing all members. On seekable streams, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. On forward-only streams, `Entry.Size` returns zero and `Entry.Crc` returns `null`. Reading to the end checks for another GZip member, which can require waiting for end of input.
 
-Use `WriteEntryToFile` or `WriteToFile` with the default `CheckCrc` setting to validate each member's CRC and size. `WriteEntryTo(Stream)` skips trailer validation. See [GZip Members](FORMATS.md#gzip-members) for custom DEFLATE provider limitations.
+With `ReaderOptions.CheckCrc` enabled (the default), full reads and extraction validate each member's CRC and size. See [GZip Members](FORMATS.md#gzip-members) for custom DEFLATE provider limitations.
 
 When extracting several unnamed streams into one directory, set `ExtractionOptions.Overwrite = false` to avoid replacing an existing `data` file.
 
@@ -111,7 +111,6 @@ using (var archive = RarArchive.OpenArchive("Test.rar", ReaderOptions.ForFilePat
             ExtractFullPath = true,
             Overwrite = true,
             BufferSize = 131072,
-            CheckCrc = true, // Default: validate payload checksums when available
         }
     );
 }
@@ -167,6 +166,20 @@ using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
 
 `MaxSevenZipDecodedMetadataBytes` defaults to 256 MiB per archive. The encoded header and additional metadata streams share this limit. Exceeding it throws `InvalidFormatException`. Zero allows no decoded metadata bytes. Plain header bytes, decoder buffers and extracted file contents are outside this limit, so process memory can exceed it.
 
+### Check 7z entry CRCs
+
+7z entry streams check each entry's stored CRC when the entry is read to its end. A mismatch throws `InvalidFormatException`, or `CryptographicException` for AES-encrypted entries. Entries that are only partly read or skipped are not checked. To read damaged entries without the check, turn it off when opening the archive:
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
+{
+    CheckCrc = false
+});
+```
+
+This setting applies to direct reads and extraction for the lifetime of the archive.
+See [entry checksums](API.md#entry-checksums) for other formats.
+
 ### Extract solid Rar or 7Zip archives with progress reporting
 
 For optimal performance with solid Rar and 7Zip archives, extract entries sequentially. `WriteToDirectory` handles that internally for simple extraction. Use `ExtractAllEntries` when you need to manually iterate in sequential order.
@@ -186,7 +199,7 @@ using (var archive = RarArchive.OpenArchive("archive.rar",
 {
     archive.WriteToDirectory(
         @"D:\output",
-        new ExtractionOptions { ExtractFullPath = true, Overwrite = true, CheckCrc = true }
+        new ExtractionOptions { ExtractFullPath = true, Overwrite = true }
     );
 }
 ```

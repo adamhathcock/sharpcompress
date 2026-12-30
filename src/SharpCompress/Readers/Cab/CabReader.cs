@@ -54,6 +54,7 @@ public partial class CabReader : AbstractReader<CabEntry, CabVolume>
                 }
                 if (i == 0 || !file.HasSameData(files[i - 1]))
                 {
+                    sharedData?.Dispose();
                     var isShared = i + 1 < files.Count && file.HasSameData(files[i + 1]);
                     sharedData = isShared ? new CabSharedData() : null;
                 }
@@ -65,6 +66,7 @@ public partial class CabReader : AbstractReader<CabEntry, CabVolume>
         }
         finally
         {
+            sharedData?.Dispose();
             decoder?.Dispose();
         }
     }
