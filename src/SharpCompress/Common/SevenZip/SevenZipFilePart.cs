@@ -48,20 +48,12 @@ internal class SevenZipFilePart : FilePart
             return Stream.Null;
         }
 
-        var firstFileIndex = _database._folderStartFileIndex[_database._folders.IndexOf(Folder!)];
-        var skipCount = Index - firstFileIndex;
-        long skipSize = 0;
-        for (var i = 0; i < skipCount; i++)
-        {
-            skipSize += _database._files[firstFileIndex + i].Size;
-        }
-
         return WrapWithCrcCheck(
             _database.GetFolderStream(
                 _stream,
                 Folder!,
                 _database.PasswordProvider,
-                skipSize,
+                Header.OffsetInFolder,
                 Header.Size,
                 _enableParallelism
             )
@@ -77,21 +69,13 @@ internal class SevenZipFilePart : FilePart
             return Stream.Null;
         }
 
-        var firstFileIndex = _database._folderStartFileIndex[_database._folders.IndexOf(Folder!)];
-        var skipCount = Index - firstFileIndex;
-        long skipSize = 0;
-        for (var i = 0; i < skipCount; i++)
-        {
-            skipSize += _database._files[firstFileIndex + i].Size;
-        }
-
         return WrapWithCrcCheck(
             await _database
                 .GetFolderStreamAsync(
                     _stream,
                     Folder!,
                     _database.PasswordProvider,
-                    skipSize,
+                    Header.OffsetInFolder,
                     Header.Size,
                     cancellationToken
                 )

@@ -769,6 +769,17 @@ public class UtilityTests
 
     #region ReplaceInvalidFileNameChars Tests
 
+    [Fact]
+    public void Valid_Names_Keep_Original_Strings()
+    {
+        var directory = Path.Combine("project", "assets", "images");
+        const string file = "logo.png";
+        Assert.Same(directory, Utility.ReplaceInvalidDirectoryNameChars(directory));
+        Assert.Same(file, Utility.ReplaceInvalidFileNameChars(file));
+        Assert.Equal("a_b_/c", Utility.ReplaceInvalidDirectoryNameChars("a\0b\0/c"));
+        Assert.Equal("a_b__c", Utility.ReplaceInvalidFileNameChars("a\0b\0/c"));
+    }
+
 #if WINDOWS
     [Theory]
     [InlineData("valid_filename.txt", "valid_filename.txt")]

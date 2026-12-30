@@ -8,6 +8,7 @@ internal struct CFileItem
     private bool _emptyStream;
 
     public long Size { readonly get; internal set; }
+    internal long OffsetInFolder { readonly get; set; }
     public uint? Attrib { readonly get; internal set; }
     public uint? ExtendedAttrib { readonly get; internal set; }
     public uint? Crc { readonly get; internal set; }

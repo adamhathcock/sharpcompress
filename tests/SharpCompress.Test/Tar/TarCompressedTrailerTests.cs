@@ -261,6 +261,7 @@ public class TarCompressedTrailerTests : TestBase
         }
         Assert.Equal(1, decoder.Disposals);
         Assert.Equal(Math.Min(tail, (1 << 20) + 1), decoder.TailBytes);
+        Assert.InRange(decoder.MaxTailRequest, 1, 16 * 1024);
         Assert.Equal(tail == 1 << 20, decoder.SawEof);
     }
 
@@ -399,6 +400,7 @@ public class TarCompressedTrailerTests : TestBase
     {
         public int Disposals { get; private set; }
         public int TailBytes { get; private set; }
+        public int MaxTailRequest { get; private set; }
         public bool SawEof { get; private set; }
         public bool FailReadAndDispose { get; set; }
         public CancellationTokenSource? CancelDuringRead { get; set; }
@@ -414,6 +416,7 @@ public class TarCompressedTrailerTests : TestBase
             {
                 throw new IOException("Trailer read failed.");
             }
+            MaxTailRequest = Math.Max(MaxTailRequest, count);
             var read = base.Read(buffer, offset, count);
             TailBytes += read;
             SawEof = read == 0;

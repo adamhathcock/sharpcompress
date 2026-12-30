@@ -10,6 +10,34 @@ namespace SharpCompress.Test.SevenZip;
 
 public class SevenZipCompressionLookupTests
 {
+    [Fact]
+    public void FolderOffsets_SkipEmptyEntries_AndResetAcrossFolders()
+    {
+        const long large = (long)uint.MaxValue + 1;
+        var db = new ArchiveDatabase(new PasswordProvider())
+        {
+            _folders = [new CFolder(), new CFolder(), new CFolder()],
+            _numUnpackStreamsVector = [2, 0, 2],
+            _files =
+            [
+                new CFileItem { HasStream = false },
+                new CFileItem { Size = large },
+                new CFileItem { HasStream = false },
+                new CFileItem { Size = 12 },
+                new CFileItem { Size = 5 },
+                new CFileItem { Size = 3 },
+            ],
+        };
+        db.Fill();
+        Assert.Equal(0L, db._files[1].OffsetInFolder);
+        Assert.Equal(large, db._files[3].OffsetInFolder);
+        Assert.Equal(0L, db._files[4].OffsetInFolder);
+        Assert.Equal(5L, db._files[5].OffsetInFolder);
+        db._files[1].Size = 7;
+        db.Fill();
+        Assert.Equal(7L, db._files[3].OffsetInFolder);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -67,22 +68,30 @@ public partial class TarReader
         CancellationToken cancellationToken
     )
     {
-        var buffer = new byte[16384];
-        // One extra byte distinguishes EOF exactly at the limit from a longer tail.
-        var remaining = MaxTrailingBytes + 1;
-        while (remaining > 0)
+        const int chunkSize = 16 * 1024;
+        var buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var read = await stream
-                .ReadAsync(buffer, 0, Math.Min(remaining, buffer.Length), cancellationToken)
-                .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (read == 0)
+            // One extra byte distinguishes EOF exactly at the limit from a longer tail.
+            var remaining = MaxTrailingBytes + 1;
+            while (remaining > 0)
             {
-                return true;
+                cancellationToken.ThrowIfCancellationRequested();
+                var read = await stream
+                    .ReadAsync(buffer, 0, Math.Min(remaining, chunkSize), cancellationToken)
+                    .ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (read == 0)
+                {
+                    return true;
+                }
+                remaining -= read;
             }
-            remaining -= read;
+            return false;
         }
-        return false;
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 }

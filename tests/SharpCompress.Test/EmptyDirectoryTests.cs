@@ -11,6 +11,7 @@ using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
 using SharpCompress.Readers;
+using SharpCompress.Services;
 using SharpCompress.Writers;
 using SharpCompress.Writers.GZip;
 using SharpCompress.Writers.Tar;
@@ -21,6 +22,35 @@ namespace SharpCompress.Test;
 
 public class EmptyDirectoryTests : TestBase
 {
+    [Theory]
+    [InlineData("*")]
+    [InlineData("*.*")]
+    public void Recursive_Search_Preserves_Relative_Paths_And_Empty_Leaves(string pattern)
+    {
+        var source = CreateSourceTree();
+        Directory.CreateDirectory(Path.Combine(source, "parent", "leaf"));
+        File.WriteAllText(Path.Combine(source, "parent", ".hidden"), "data");
+        var root = Path.Combine(source, ".") + Path.DirectorySeparatorChar;
+        var tree = new SourceTree(ArchiveType.Zip, root, pattern, SearchOption.AllDirectories);
+        Assert.Equal(
+            Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories),
+            tree.Files()
+        );
+        var expected = Directory
+            .EnumerateDirectories(root, pattern, SearchOption.AllDirectories)
+            .Where(path => !Directory.EnumerateFileSystemEntries(path).Any());
+        Assert.Equal(expected, tree.EmptyDirectories());
+    }
+
+    [Fact]
+    public void Recursive_Search_Does_Not_Include_Empty_Root()
+    {
+        var root = CreateScratchDirectory("root") + Path.DirectorySeparatorChar;
+        var tree = new SourceTree(ArchiveType.Zip, root, "*", SearchOption.AllDirectories);
+        Assert.Empty(tree.Files());
+        Assert.Empty(tree.EmptyDirectories());
+    }
+
     [Theory]
     [InlineData(ArchiveType.Zip, false)]
     [InlineData(ArchiveType.Zip, true)]
