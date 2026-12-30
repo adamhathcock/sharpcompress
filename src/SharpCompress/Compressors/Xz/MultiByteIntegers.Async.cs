@@ -1,15 +1,17 @@
 using System;
-using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Xz;
 
 internal static partial class MultiByteIntegers
 {
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<ulong> ReadXZIntegerAsync(
-        this BinaryReader reader,
+        this AsyncBinaryReader reader,
         int maxBytes = 9,
         CancellationToken cancellationToken = default
     )

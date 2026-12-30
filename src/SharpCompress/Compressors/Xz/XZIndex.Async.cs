@@ -28,33 +28,30 @@ public partial class XZIndex
 
     public async ValueTask ProcessAsync(CancellationToken cancellationToken = default)
     {
+        // Share one scalar buffer across all variable-length integers in this index.
+        using var reader = new AsyncBinaryReader(_reader.BaseStream, leaveOpen: true);
         if (!_indexMarkerAlreadyVerified)
         {
-            await VerifyIndexMarkerAsync(cancellationToken).ConfigureAwait(false);
+            var marker = await reader.ReadByteAsync(cancellationToken).ConfigureAwait(false);
+            if (marker != 0)
+            {
+                throw new InvalidFormatException("Not an index block");
+            }
         }
 
-        NumberOfRecords = await _reader
+        NumberOfRecords = await reader
             .ReadXZIntegerAsync(cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         for (ulong i = 0; i < NumberOfRecords; i++)
         {
             var record = await XZIndexRecord
-                .FromBinaryReaderAsync(_reader, cancellationToken)
+                .ReadRecordAsync(reader, cancellationToken)
                 .ConfigureAwait(false);
             ValidateRecord(record);
             Records.Add(record);
         }
         await SkipPaddingAsync(cancellationToken).ConfigureAwait(false);
         await VerifyCrc32Async(cancellationToken).ConfigureAwait(false);
-    }
-
-    private async ValueTask VerifyIndexMarkerAsync(CancellationToken cancellationToken = default)
-    {
-        var marker = await _reader.ReadByteAsync(cancellationToken).ConfigureAwait(false);
-        if (marker != 0)
-        {
-            throw new InvalidFormatException("Not an index block");
-        }
     }
 
     private async ValueTask SkipPaddingAsync(CancellationToken cancellationToken = default)

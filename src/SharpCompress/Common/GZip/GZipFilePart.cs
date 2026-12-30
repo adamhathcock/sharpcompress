@@ -1,6 +1,5 @@
 using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.IO;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
@@ -121,7 +120,7 @@ internal sealed partial class GZipFilePart : FilePart
 
     private void ReadAndValidateGzipHeader()
     {
-        // Keep this sync implementation for stackalloc and ReadByte-based header parsing.
+        // Keep this sync implementation for its stack-allocated fixed header.
         // read the header on the first read
         Span<byte> header = stackalloc byte[10];
         var n = _stream.Read(header);
@@ -177,32 +176,5 @@ internal sealed partial class GZipFilePart : FilePart
                 throw new ZlibException("Unexpected end-of-file reading GZIP header CRC.");
             }
         }
-    }
-
-    private string ReadZeroTerminatedString(Stream stream)
-    {
-        // Keep this sync implementation for its one-byte stack allocation.
-        Span<byte> buf1 = stackalloc byte[1];
-        var list = new List<byte>();
-        var done = false;
-        do
-        {
-            // workitem 7740
-            var n = stream.Read(buf1);
-            if (n != 1)
-            {
-                throw new ZlibException("Unexpected EOF reading GZIP header.");
-            }
-            if (buf1[0] == 0)
-            {
-                done = true;
-            }
-            else
-            {
-                list.Add(buf1[0]);
-            }
-        } while (!done);
-        var buffer = list.ToArray();
-        return ArchiveEncoding.Decode(buffer);
     }
 }
