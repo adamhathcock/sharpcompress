@@ -27,7 +27,7 @@ public class GZipReaderAsyncTests : ReaderTests
         while (await reader.MoveToNextEntryAsync())
         {
             Assert.NotEqual(0, reader.Entry.Size);
-            Assert.NotEqual(0, reader.Entry.Crc);
+            Assert.Equal(0x8E2E1275u, reader.Entry.Crc);
 
             // Use async overload for reading the entry
             if (!reader.Entry.IsDirectory)

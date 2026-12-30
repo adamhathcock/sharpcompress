@@ -24,9 +24,8 @@ public partial class GZipArchiveEntry : GZipEntry, IArchiveEntry
         {
             rawStream.Position = part.EntryStartPosition;
         }
-        return (
-            await Parts.Single().GetCompressedStreamAsync(cancellationToken).ConfigureAwait(false)
-        ).NotNull();
+        var stream = await part.GetCompressedStreamAsync(cancellationToken).ConfigureAwait(false);
+        return OpenCheckedStream(stream.NotNull());
     }
 
     #region IArchiveEntry Members

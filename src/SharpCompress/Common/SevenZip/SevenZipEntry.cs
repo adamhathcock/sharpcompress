@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using SharpCompress.Common.Options;
 
 namespace SharpCompress.Common.SevenZip;
@@ -17,33 +16,7 @@ public class SevenZipEntry : Entry
 
     public override CompressionType CompressionType => FilePart.CompressionType;
 
-    public override long Crc => FilePart.Header.Crc ?? 0;
-
-    internal override ChecksumDescriptor Checksum
-    {
-        get
-        {
-            if (
-                IsDirectory
-                || FilePart.Header.IsAnti
-                || !FilePart.Header.HasStream
-                || !FilePart.Header.Crc.HasValue
-            )
-            {
-                return default;
-            }
-
-            return new ChecksumDescriptor(
-                ChecksumKind.Crc32,
-                FilePart.Header.Crc.Value,
-                IsAvailable: true
-            );
-        }
-    }
-
-    // The stream owns validation. Respect the reader's opt-out during extraction too.
-    internal override Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options) =>
-        source;
+    public override uint? Crc => FilePart.Header.Crc;
 
     public override string? Key => FilePart.Header.Name;
 

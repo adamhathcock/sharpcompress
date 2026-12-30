@@ -245,7 +245,7 @@ public class RarArchiveTests : ArchiveTests
         //process all entries in solid archive until the one we want to test
         foreach (var entry in archive.Entries.Where(entry => !entry.IsDirectory))
         {
-            using (var crcStream = new CrcCheckStream((uint)entry.Crc)) //use the 7zip CRC stream for convenience (required a bug fix)
+            using (var crcStream = new CrcCheckStream(entry.Crc!.Value)) //use the 7zip CRC stream for convenience (required a bug fix)
             {
                 using var eStream = entry.OpenEntryStream(); //bug fix in RarStream to report the correct Position
                 eStream.CopyTo(crcStream);
@@ -348,7 +348,7 @@ public class RarArchiveTests : ArchiveTests
             .ToList();
 
         // The archive has already read every volume, so the CRC is right before extraction too.
-        var beforeExtraction = new List<(string?, long)>();
+        var beforeExtraction = new List<(string?, uint?)>();
         var entries = new List<IEntry>();
         using (var reader = archive.ExtractAllEntries())
         {

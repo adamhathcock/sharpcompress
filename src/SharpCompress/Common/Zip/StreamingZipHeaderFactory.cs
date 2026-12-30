@@ -217,12 +217,13 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
                         && localHeader.IsDirectory == false
                     );
 
-                    if (dirHeader != null)
+                    if (dirHeader is not null)
                     {
                         localHeader.UncompressedSize = dirHeader.Size;
                         localHeader.CompressedSize = dirHeader.CompressedSize;
-                        localHeader.Crc = (uint)dirHeader.Crc;
-                        localHeader.IsCrcAvailable = true;
+                        var crc = dirHeader.Crc;
+                        localHeader.Crc = crc.GetValueOrDefault();
+                        localHeader.IsCrcAvailable = crc.HasValue;
                     }
 
                     if (IsDirectoryWithoutData(localHeader))

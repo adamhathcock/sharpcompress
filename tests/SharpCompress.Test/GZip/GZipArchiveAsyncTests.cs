@@ -169,7 +169,7 @@ public class GZipArchiveAsyncTests : ArchiveTests
         await using var archive = await GZipArchive.OpenAsyncArchive(new AsyncOnlyStream(stream));
         await foreach (var entry in archive.EntriesAsync.Where(entry => !entry.IsDirectory))
         {
-            Assert.InRange(entry.Crc, 0L, 0xFFFFFFFFL);
+            Assert.Equal(0x8E2E1275u, entry.Crc);
         }
     }
 

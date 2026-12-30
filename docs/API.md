@@ -89,6 +89,35 @@ The stream overloads of `DetectArchive` and `InspectArchive` preserve the suppli
 | `ZipDataDescriptorEntryCount` | `Zip.HasEntriesWithDeferredSizes` |
 | `SolidStreamCount` | `SolidStreamCount` |
 
+### Entry CRC metadata
+
+`IEntry.Crc` is a `uint?`. A stored CRC of zero is valid. The value is `null`
+when no CRC is available, including when a forward-only reader has not yet
+reached the metadata. ARC reports CRC16; other supported CRCs fit in 32 bits.
+Reading the property does not validate the payload. A format may verify other
+integrity data even when `Crc` is `null`, such as RAR5 BLAKE2sp or WinZip AE-2
+authentication.
+
+### Entry checksums
+
+`ReaderOptions.CheckCrc` defaults to `true` for both archive and reader APIs.
+Read through EOF to complete validation. File extraction uses the same entry
+streams, so each optional checksum is computed once. Skipping or disposing a
+partially read entry does not verify the unread tail.
+
+| Format | Optional payload check |
+| --- | --- |
+| ZIP | CRC32 when reliable metadata is available at stream open. A forward-only data descriptor may arrive too late. |
+| 7z | Stored CRC32 for entries with data. |
+| RAR | CRC32 or BLAKE2sp for unencrypted entries with checksums. |
+| Standalone GZip | Member CRC32 and size with the built-in decoder. |
+| ARC, ARJ, ACE | ARC CRC16, ARJ CRC32 or ACE CRC32 where supported. |
+| TAR, LZW | No entry payload CRC. |
+
+`CheckCrc = false` disables these optional checks. WinZip AES authentication,
+header checks and decoder integrity checks, including compressed TAR wrappers,
+remain independent.
+
 ### RAR Entry Integrity
 
 RAR Archive and Reader entry streams validate CRC32 (or RAR5 BLAKE2sp when
@@ -97,8 +126,8 @@ stream to the end to perform validation; a mismatch throws
 `InvalidFormatException`. Entries without a checksum are extracted without
 checksum validation. Disposing a partially read Archive entry stream does not
 validate the unread payload. Reader entry streams normally drain unread data
-on disposal (synchronous or asynchronous) unless the reader is cancelled, so
-disposal can validate the checksum and throw on a mismatch.
+on disposal (synchronous or asynchronous) unless the reader is cancelled.
+The drain skips the optional checksum but can still report decoding errors.
 Encrypted entries retain the existing checksum-checking
 limitations; this does not add authentication for encrypted RAR data.
 
@@ -113,10 +142,7 @@ Entries without data or without a stored CRC are not checked. Partly read
 entries are not checked, and neither are entries the reader skips or drains on
 disposal. After a mismatch, disposing the entry stream does not throw again,
 and a reader can continue with the next entry unless the entry is solid.
-Set `ReaderOptions.CheckCrc = false` to turn the check off. The setting
-is captured when the archive is opened. `ExtractionOptions.CheckCrc = false`
-disables the check just for that extraction. Both options default to `true`,
-and the CRC is computed only once.
+Set `ReaderOptions.CheckCrc = false` when opening the archive to turn the check off.
 
 ### RAR5 Archive Comments
 
@@ -458,7 +484,6 @@ var metadataOptions = ExtractionOptions.PreserveMetadata; // Keep timestamps and
 var extractionOptions = new ExtractionOptions
 {
     BufferSize = 131072,
-    CheckCrc = true, // Default: validate entry checksums when archive metadata provides one
 };
 
 // ReaderFactory.OpenReader and ArchiveFactory.OpenArchive without options:
@@ -487,7 +512,7 @@ var options = new ReaderOptions
     RewindableBufferSize = 1_048_576,
     MaxSevenZipEntries = 250_000, // Includes directories and empty files; zero permits only empty 7z archives.
     MaxSevenZipDecodedMetadataBytes = 256L << 20, // 256 MiB across the encoded header and additional metadata streams.
-    CheckCrc = true, // Check each 7z entry's CRC when its stream is read to the end.
+    CheckCrc = true, // Default: validate available entry checksums.
     EnableParallelism = false,
 };
 
@@ -601,7 +626,6 @@ var options = new ExtractionOptions
     ExtractFullPath = true,                         // Recreate directory structure
     Overwrite = true,                               // Overwrite existing files
     PreserveFileTime = true,                        // Keep original timestamps
-    CheckCrc = true                                 // Validate payload checksums when available
 };
 
 using (var archive = ZipArchive.OpenArchive("file.zip"))
@@ -610,7 +634,7 @@ using (var archive = ZipArchive.OpenArchive("file.zip"))
 }
 ```
 
-`CheckCrc` validates archive-level payload checksums when the format stores reliable metadata, such as ZIP CRC32 values. Formats without payload checksums skip this validation. Decompressor integrity checks that are required to decode a stream may still fail even when `CheckCrc` is disabled. For [7z entry integrity](#7z-entry-integrity), both reader and extraction settings must be enabled.
+Configure [entry checksums](#entry-checksums) on `ReaderOptions` when opening the archive or reader.
 
 For compressed TAR, the final `MoveToNextEntry` or `MoveToNextEntryAsync` can
 report a wrapper integrity error. See [compressed TAR extraction](USAGE.md#extract-a-compressed-tar-archive)

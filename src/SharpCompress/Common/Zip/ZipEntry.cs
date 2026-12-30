@@ -106,27 +106,21 @@ public class ZipEntry : Entry
             );
     }
 
-    public override long Crc => _filePart?.Header.Crc ?? 0;
+    public override uint? Crc =>
+        _filePart?.Header is { IsCrcAvailable: true } header && IsReliableCrcMetadata(header)
+            ? header.Crc
+            : null;
 
     internal override ChecksumDescriptor Checksum
     {
         get
         {
-            if (
-                _filePart is null
-                || IsDirectory
-                || !_filePart.Header.IsCrcAvailable
-                || !IsReliableCrcMetadata(_filePart.Header)
-            )
+            if (IsDirectory || Crc is not { } crc)
             {
                 return default;
             }
 
-            return new ChecksumDescriptor(
-                ChecksumKind.Crc32,
-                _filePart.Header.Crc,
-                IsAvailable: true
-            );
+            return new ChecksumDescriptor(ChecksumKind.Crc32, crc, IsAvailable: true);
         }
     }
 

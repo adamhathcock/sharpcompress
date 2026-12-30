@@ -164,7 +164,7 @@ public class GZipArchiveTests : ArchiveTests
         //process all entries in solid archive until the one we want to test
         foreach (var entry in archive.Entries.Where(entry => !entry.IsDirectory))
         {
-            Assert.InRange(entry.Crc, 0L, 0xFFFFFFFFL);
+            Assert.Equal(0x8E2E1275u, entry.Crc);
         }
     }
 

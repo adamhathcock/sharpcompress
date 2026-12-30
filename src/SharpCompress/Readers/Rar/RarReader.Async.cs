@@ -47,28 +47,8 @@ public abstract partial class RarReader
         var stream = await MultiVolumeReadOnlyAsyncStream
             .Create(CreateFilePartEnumerableForCurrentEntryAsync().CastAsync<RarFilePart>())
             .ConfigureAwait(false);
-        if (Entry.IsRarV3)
-        {
-            return CreateEntryStream(
-                await RarCrcStream
-                    .CreateAsync(UnpackV1.Value, Entry.FileHeader, stream, cancellationToken)
-                    .ConfigureAwait(false)
-            );
-        }
-
-        if (Entry.FileHeader.FileCrc?.Length > 5)
-        {
-            return CreateEntryStream(
-                await RarBLAKE2spStream
-                    .CreateAsync(UnpackV2017.Value, Entry.FileHeader, stream, cancellationToken)
-                    .ConfigureAwait(false)
-            );
-        }
-
         return CreateEntryStream(
-            await RarCrcStream
-                .CreateAsync(UnpackV2017.Value, Entry.FileHeader, stream, cancellationToken)
-                .ConfigureAwait(false)
+            Entry.CreateDecoder(Entry.IsRarV3 ? UnpackV1.Value : UnpackV2017.Value, stream)
         );
     }
 }

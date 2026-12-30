@@ -99,12 +99,8 @@ public sealed record ReaderOptions : IReaderOptions
     }
 
     /// <summary>
-    /// Check the CRC of each 7z entry while its stream is read. Defaults to true.
-    /// A mismatch throws <see cref="InvalidFormatException"/>, or
-    /// <see cref="CryptographicException"/> for AES-encrypted entries, once the entry has been
-    /// read to its end. Entries that are read only in part or skipped are not checked.
-    /// Extraction doesn't check the CRC a second time. The value is read when the archive
-    /// is opened.
+    /// Validate available entry checksums on full reads and extraction. Defaults to true.
+    /// Disabling this does not disable authentication or integrity checks required by a decoder.
     /// </summary>
     public bool CheckCrc { get; set; } = true;
 

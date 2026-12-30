@@ -11,6 +11,22 @@ namespace SharpCompress.Test.Streams;
 
 public class ChecksumReadRegressionTests
 {
+    [Fact]
+    public void Crc_Includes_Data_Beyond_The_Declared_Size()
+    {
+        byte[] payload = [1, 2, 3];
+        var crc = Crc32Stream.Compute(payload);
+        using var stream = new ChecksumValidationStream(
+            new MemoryStream([1, 2, 3, 4]),
+            new ChecksumDescriptor(ChecksumKind.Crc32, crc, true),
+            "test",
+            payload.Length
+        );
+        Assert.Equal(payload.Length, stream.Read(new byte[3], 0, 3));
+        Assert.Equal(4, stream.ReadByte());
+        Assert.Throws<InvalidFormatException>(() => stream.ReadByte());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

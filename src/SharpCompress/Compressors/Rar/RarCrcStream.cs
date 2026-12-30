@@ -4,14 +4,16 @@ using SharpCompress.Common.Rar.Headers;
 
 namespace SharpCompress.Compressors.Rar;
 
-internal partial class RarCrcStream : RarStream
+internal partial class RarCrcStream : RarStream, IEntryChecksum
 {
     private readonly string? _key;
     private readonly MultiVolumeReadOnlyStreamBase _readStream;
     private uint _currentCrc;
-    private readonly bool _disableCrc;
+    private bool _disableCrc;
 
-    private RarCrcStream(
+    void IEntryChecksum.DisableCheck() => _disableCrc = true;
+
+    internal RarCrcStream(
         IRarUnpack unpack,
         FileHeader fileHeader,
         MultiVolumeReadOnlyStreamBase readStream
@@ -22,16 +24,6 @@ internal partial class RarCrcStream : RarStream
         _key = fileHeader.FileName;
         _disableCrc = fileHeader.IsEncrypted;
         ResetCrc();
-    }
-
-    public static RarCrcStream Create(
-        IRarUnpack unpack,
-        FileHeader fileHeader,
-        MultiVolumeReadOnlyStream readStream
-    )
-    {
-        var stream = new RarCrcStream(unpack, fileHeader, readStream);
-        return stream;
     }
 
     // Async methods moved to RarCrcStream.Async.cs

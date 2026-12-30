@@ -442,10 +442,15 @@ internal partial class FileHeader : RarHeader
 
     private bool HasFlag(ushort flag) => (Flags & flag) == flag;
 
+    // A RAR5 BLAKE2 extra record replaces the validation hash, but is not a CRC.
+    private byte[]? _crc32;
+    internal uint? StoredCrc =>
+        _crc32 is null ? null : BinaryPrimitives.ReadUInt32LittleEndian(_crc32);
+
     internal byte[]? FileCrc
     {
         get => _hash;
-        private set => _hash = value;
+        private set => _hash = _crc32 = value;
     }
 
     // 0 - storing

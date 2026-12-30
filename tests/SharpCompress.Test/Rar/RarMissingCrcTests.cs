@@ -9,34 +9,33 @@ using Xunit;
 namespace SharpCompress.Test.Rar;
 
 /// <summary>
-/// A RAR5 header can omit the CRC, as RAR 7 does for directories. <see cref="IEntry.Crc"/> is 0
-/// then, as for the directories of other formats.
+/// A RAR5 header can omit the CRC, as RAR 7 does for directories.
 /// </summary>
 public class RarMissingCrcTests
 {
-    private const long FileCrc = 0x3610A686;
+    private const uint FileCrc = 0x3610A686;
 
     [Fact]
-    public void Archive_Crc_Is_Zero_When_The_Header_Has_None()
+    public void Archive_Crc_Is_Null_When_The_Header_Has_None()
     {
         using var archive = RarArchive.OpenArchive(new MemoryStream(_directoryWithFile));
         foreach (var entry in archive.Entries)
         {
-            Assert.Equal(entry.IsDirectory ? 0 : FileCrc, entry.Crc);
+            Assert.Equal(entry.IsDirectory ? null : FileCrc, entry.Crc);
         }
         var directory = Assert.Single(archive.Entries, entry => entry.IsDirectory);
-        Assert.EndsWith("CRC: 0", directory.ToString());
+        Assert.EndsWith("CRC: unavailable", directory.ToString());
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Reader_Crc_Is_Zero_When_The_Header_Has_None(bool async)
+    public async Task Reader_Crc_Is_Null_When_The_Header_Has_None(bool async)
     {
         var directories = 0;
         void Check(IEntry entry)
         {
-            Assert.Equal(entry.IsDirectory ? 0 : FileCrc, entry.Crc);
+            Assert.Equal(entry.IsDirectory ? null : FileCrc, entry.Crc);
             directories += entry.IsDirectory ? 1 : 0;
         }
 

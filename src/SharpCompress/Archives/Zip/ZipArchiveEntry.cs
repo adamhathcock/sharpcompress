@@ -16,7 +16,8 @@ public partial class ZipArchiveEntry : ZipEntry, IArchiveEntry
     )
         : base(part, readerOptions) => Archive = archive;
 
-    public virtual Stream OpenEntryStream() => Parts.Single().GetCompressedStream().NotNull();
+    public virtual Stream OpenEntryStream() =>
+        OpenCheckedStream(Parts.Single().GetCompressedStream().NotNull());
 
     #region IArchiveEntry Members
 

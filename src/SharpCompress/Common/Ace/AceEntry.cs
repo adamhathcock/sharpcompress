@@ -19,17 +19,7 @@ public class AceEntry : Entry
         _filePart = filePart;
     }
 
-    public override long Crc
-    {
-        get
-        {
-            if (_filePart == null)
-            {
-                return 0;
-            }
-            return _filePart.Header.Crc32;
-        }
-    }
+    public override uint? Crc => _filePart.Header.Crc32;
 
     internal override ChecksumDescriptor Checksum =>
         !IsDirectory

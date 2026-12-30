@@ -39,17 +39,14 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
 
     internal override FileHeader FileHeader => parts.First().FileHeader;
 
-    internal long? WholeFileCrc =>
-        IsComplete && parts.Last().FileHeader.FileCrc is { } crc
-            ? BitConverter.ToUInt32(crc, 0)
-            : null;
+    internal uint? WholeFileCrc => IsComplete ? parts.Last().FileHeader.StoredCrc : null;
 
-    public override long Crc
+    public override uint? Crc
     {
         get
         {
             CheckIncomplete();
-            return ToCrc(parts.Select(fp => fp.FileHeader).Single(fh => !fh.IsSplitAfter).FileCrc);
+            return parts.Select(fp => fp.FileHeader).Single(fh => !fh.IsSplitAfter).StoredCrc;
         }
     }
 
@@ -75,22 +72,20 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
     {
         ThrowIfCannotDecrypt();
         var readStream = new MultiVolumeReadOnlyStream(Parts.Cast<RarFilePart>());
-        RarStream stream;
-        if (IsRarV3)
+        var stream = CreateDecoder(
+            IsRarV3 ? archive.UnpackV1.Value : archive.UnpackV2017.Value,
+            readStream
+        );
+        try
         {
-            stream = RarCrcStream.Create(archive.UnpackV1.Value, FileHeader, readStream);
+            stream.Initialize();
+            return stream;
         }
-        else if (FileHeader.FileCrc?.Length > 5)
+        catch
         {
-            stream = RarBLAKE2spStream.Create(archive.UnpackV2017.Value, FileHeader, readStream);
+            stream.Dispose();
+            throw;
         }
-        else
-        {
-            stream = RarCrcStream.Create(archive.UnpackV2017.Value, FileHeader, readStream);
-        }
-
-        stream.Initialize();
-        return stream;
     }
 
     public bool IsComplete

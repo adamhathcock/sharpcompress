@@ -109,7 +109,7 @@ public partial class RarArchive
 
     // Only the last part's header can hold the whole-file CRC. Keep an item in the queue even
     // when the checksum is absent so the following split files stay in archive order.
-    private static Queue<(string? Key, long? Crc)> GetSplitFileCrcs(
+    private static Queue<(string? Key, uint? Crc)> GetSplitFileCrcs(
         IEnumerable<RarArchiveEntry> entries
     ) =>
         new(

@@ -1,6 +1,8 @@
 using System;
 using SharpCompress.Common.Options;
 using SharpCompress.Common.Rar.Headers;
+using SharpCompress.Compressors.Rar;
+using SharpCompress.Readers;
 using SharpCompress.Services;
 
 namespace SharpCompress.Common.Rar;
@@ -25,12 +27,20 @@ public abstract class RarEntry : Entry
         || FileHeader.CompressionAlgorithm == 36; //Nanook - Added 20+26 as Test arc from WinRar2.8 (algo 20) was failing with 2017 code
 
     /// <summary>
-    /// The File's 32 bit CRC Hash, or 0 if the header has none. RAR 7 omits it for directories.
+    /// The file's CRC32, or null if absent.
     /// </summary>
-    public override long Crc => ToCrc(FileHeader.FileCrc);
+    public override uint? Crc => FileHeader.StoredCrc;
 
-    private protected static long ToCrc(byte[]? hash) =>
-        hash is null ? 0 : BitConverter.ToUInt32(hash, 0);
+    internal RarStream CreateDecoder(IRarUnpack unpack, MultiVolumeReadOnlyStreamBase input)
+    {
+        if (Options is ReaderOptions { CheckCrc: false })
+        {
+            return new RarStream(unpack, FileHeader, input);
+        }
+        return !IsRarV3 && FileHeader.FileCrc?.Length > 5
+            ? new RarBLAKE2spStream(unpack, FileHeader, input)
+            : new RarCrcStream(unpack, FileHeader, input);
+    }
 
     /// <summary>
     /// The path of the file internal to the Rar Archive.
@@ -116,6 +126,6 @@ public abstract class RarEntry : Entry
             Key,
             CompressedSize,
             Size,
-            Crc
+            Crc?.ToString(Constants.DefaultCultureInfo) ?? "unavailable"
         );
 }
