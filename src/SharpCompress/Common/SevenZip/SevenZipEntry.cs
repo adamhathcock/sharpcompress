@@ -16,7 +16,7 @@ public class SevenZipEntry : Entry
 
     public override CompressionType CompressionType => FilePart.CompressionType;
 
-    public override long Crc => FilePart.Header.Crc ?? 0;
+    public override uint? Crc => FilePart.Header.Crc;
 
     internal override ChecksumDescriptor Checksum
     {

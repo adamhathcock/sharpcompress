@@ -49,7 +49,7 @@ internal class ZipWritableArchiveEntry : ZipArchiveEntry, IWritableArchiveEntry
         isDirectory = true;
     }
 
-    public override long Crc => 0;
+    public override uint? Crc => null;
 
     public override string Key { get; }
 

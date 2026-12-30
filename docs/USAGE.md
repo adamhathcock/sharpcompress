@@ -39,7 +39,7 @@ and dispose the wrapper and codec normally.
 
 For a standalone GZip entry with a missing or empty header filename, the Archive and Reader APIs derive `Entry.Key` from the source filename. `sample.txt.gz` becomes `sample.txt`, `sample.tgz` becomes `sample.tar`, and other filenames get an `.out` suffix so you can extract beside the source. If the stream has no filename or stripping `.gz` leaves no usable name, the key is `data`.
 
-Standalone GZip files expose one entry containing all members. On seekable streams, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. On forward-only streams, both return zero. Reading to the end checks for another GZip member, which can require waiting for end of input.
+Standalone GZip files expose one entry containing all members. On seekable streams, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. On forward-only streams, `Entry.Size` returns zero and `Entry.Crc` returns `null`. Reading to the end checks for another GZip member, which can require waiting for end of input.
 
 Use `WriteEntryToFile` or `WriteToFile` with the default `CheckCrc` setting to validate each member's CRC and size. `WriteEntryTo(Stream)` skips trailer validation. See [GZip Members](FORMATS.md#gzip-members) for custom DEFLATE provider limitations.
 

@@ -5,6 +5,17 @@ upgrading from 0.50.0, see [changes in the 0.50 patch releases](#changes-in-the-
 
 ## Breaking changes
 
+### Nullable entry CRCs
+
+`IEntry.Crc` and `Entry.Crc` changed from `long` to `uint?`. Rebuild consumers
+and update custom implementations to return `uint?`. A stored zero is valid.
+An absent or unavailable CRC is `null`, including a split RAR file whose
+whole-file CRC is not yet known. ARC reports its 16-bit CRC as a `uint`.
+
+Use `if (entry.Crc is uint crc)` to handle a known value. For callers that
+intentionally treat missing values as zero, use `long value = entry.Crc ?? 0u;`.
+This metadata change does not disable checksum validation.
+
 ### Target frameworks
 
 SharpCompress no longer ships a `net6.0` assembly. NuGet selects the

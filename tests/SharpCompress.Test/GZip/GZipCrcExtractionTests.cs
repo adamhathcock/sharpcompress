@@ -69,7 +69,7 @@ public class GZipCrcExtractionTests : TestBase
         {
             Assert.True(reader.MoveToNextEntry());
             Assert.Equal(0, reader.Entry.Size);
-            Assert.Equal(0, reader.Entry.Crc);
+            Assert.Null(reader.Entry.Crc);
             if (expectedError is null)
             {
                 reader.WriteEntryToFile(destination);
@@ -92,7 +92,7 @@ public class GZipCrcExtractionTests : TestBase
         {
             Assert.True(await reader.MoveToNextEntryAsync(token));
             Assert.Equal(0, reader.Entry.Size);
-            Assert.Equal(0, reader.Entry.Crc);
+            Assert.Null(reader.Entry.Crc);
             if (expectedError is null)
             {
                 await reader.WriteEntryToFileAsync(asyncDestination, cancellationToken: token);

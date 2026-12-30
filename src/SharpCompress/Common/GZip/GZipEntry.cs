@@ -22,7 +22,7 @@ public partial class GZipEntry : Entry
     /// The CRC from the last 8 bytes of the file, or 0 if the source can't seek. If the file has
     /// several members, this is only the CRC of the last one.
     /// </summary>
-    public override long Crc => _filePart?.Crc ?? 0;
+    public override uint? Crc => _filePart?.Crc;
 
     internal override Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options) =>
         _filePart?.WrapWithChecksumValidation(source, Key) ?? source;

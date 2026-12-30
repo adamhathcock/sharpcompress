@@ -28,7 +28,7 @@ public class RarReaderEntry : RarEntry
     /// CRC of the whole file for a file split across volumes, when it is known before the reader
     /// reaches the last part: <c>RarArchive.ExtractAllEntries()</c> has already read every volume.
     /// </summary>
-    internal long? SplitFileCrc { get; set; }
+    internal uint? SplitFileCrc { get; set; }
 
     internal override IEnumerable<FilePart> Parts => Part.AsEnumerable<FilePart>();
 
@@ -43,13 +43,10 @@ public class RarReaderEntry : RarEntry
     /// For a file split across volumes, the whole-file CRC, when present, is stored in the last
     /// volume. A reader from <c>RarArchive.ExtractAllEntries()</c> can report it immediately. A
     /// reader opened on the volume streams can report it once the entry has been extracted or
-    /// skipped. Before then, or if the last header has no checksum, the reader uses the first
-    /// part's header.
+    /// skipped. Until then, or if the last header has no CRC, the result is null.
     /// </remarks>
-    public override long Crc =>
-        LastPartFileHeader?.FileCrc is { } crc
-            ? BitConverter.ToUInt32(crc, 0)
-            : SplitFileCrc ?? base.Crc;
+    public override uint? Crc =>
+        IsSplitAfter ? LastPartFileHeader?.StoredCrc ?? SplitFileCrc : base.Crc;
 
     /// <summary>
     /// The compressed file size

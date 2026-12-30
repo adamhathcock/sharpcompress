@@ -193,10 +193,10 @@ public class RarCrcExtractionTests : ArchiveTests
 
         Assert.True(reader.MoveToNextEntry());
         var entry = reader.Entry;
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         reader.WriteEntryTo(output);
         Assert.Equal("hello", Encoding.UTF8.GetString(output.ToArray()));
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         Assert.False(reader.MoveToNextEntry());
     }
 
@@ -219,10 +219,10 @@ public class RarCrcExtractionTests : ArchiveTests
 
         Assert.True(await reader.MoveToNextEntryAsync(cancellationToken));
         var entry = reader.Entry;
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         await reader.WriteEntryToAsync(output, cancellationToken);
         Assert.Equal("hello", Encoding.UTF8.GetString(output.ToArray()));
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         Assert.False(await reader.MoveToNextEntryAsync(cancellationToken));
     }
 

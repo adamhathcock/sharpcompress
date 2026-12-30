@@ -101,7 +101,7 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
     /// <c>RarArchive.ExtractAllEntries()</c>: the archive has already read the last part of each
     /// split file, which a forward-only reader only reaches while it reads the data.
     /// </summary>
-    internal Queue<(string? Key, long? Crc)>? SplitFileCrcs { get; set; }
+    internal Queue<(string? Key, uint? Crc)>? SplitFileCrcs { get; set; }
 
     protected override IEnumerable<RarReaderEntry> GetEntries(Stream stream)
     {

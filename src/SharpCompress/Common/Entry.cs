@@ -9,9 +9,9 @@ namespace SharpCompress.Common;
 public abstract class Entry : IEntry
 {
     /// <summary>
-    /// The File's 32 bit CRC Hash
+    /// Stored entry CRC, including zero, or null when unavailable.
     /// </summary>
-    public abstract long Crc { get; }
+    public abstract uint? Crc { get; }
 
     /// <summary>
     /// The string key of the file internal to the Archive.

@@ -104,7 +104,7 @@ public class RarReaderAsyncTests : ReaderTests
             paths.Select(p => new FileInfo(p)).ToArray(),
             cancellationToken: cancellationToken
         );
-        var expected = new List<(string?, long)>();
+        var expected = new List<(string?, uint?)>();
         var hasSplitEntry = false;
         await foreach (var entry in archive.EntriesAsync.WithCancellation(cancellationToken))
         {

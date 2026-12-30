@@ -89,6 +89,15 @@ The stream overloads of `DetectArchive` and `InspectArchive` preserve the suppli
 | `ZipDataDescriptorEntryCount` | `Zip.HasEntriesWithDeferredSizes` |
 | `SolidStreamCount` | `SolidStreamCount` |
 
+### Entry CRC metadata
+
+`IEntry.Crc` is a `uint?`. A stored CRC of zero is valid. The value is `null`
+when no CRC is available, including when a forward-only reader has not yet
+reached the metadata. ARC reports CRC16; other supported CRCs fit in 32 bits.
+Reading the property does not validate the payload. A format may verify other
+integrity data even when `Crc` is `null`, such as RAR5 BLAKE2sp or WinZip AE-2
+authentication.
+
 ### RAR Entry Integrity
 
 RAR Archive and Reader entry streams validate CRC32 (or RAR5 BLAKE2sp when
