@@ -327,6 +327,10 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
 
         public SyncOnlyStream(Stream baseStream) => _baseStream = baseStream;
 
+        private byte[]? _singleByte;
+
+        public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
         public override bool CanRead => _baseStream.CanRead;
         public override bool CanSeek => _baseStream.CanSeek;
         public override bool CanWrite => _baseStream.CanWrite;

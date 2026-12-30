@@ -33,6 +33,10 @@ internal partial class PkwareTraditionalCryptoStream : Stream
         _pool = pool ?? ArrayPool<byte>.Shared;
     }
 
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => !_isDisposed && _mode == CryptoMode.Decrypt;
 
     public override bool CanSeek => false;

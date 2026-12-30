@@ -9,6 +9,10 @@ public abstract class ReadOnlyStream : Stream
 {
     public Stream BaseStream { get; protected set; }
 
+    private byte[] _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => BaseStream.CanRead;
 
     public override bool CanSeek => false;
