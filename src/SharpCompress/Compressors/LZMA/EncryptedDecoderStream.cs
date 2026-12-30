@@ -3,13 +3,16 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.LZMA;
 
 // AES has no password verifier. Decoder errors can mean either a wrong password
 // or damaged ciphertext; retain the codec error without claiming certainty.
-internal sealed class EncryptedDecoderStream(Stream decoder) : DecoderStream2
+internal sealed class EncryptedDecoderStream(Stream decoder) : DecoderStream2, IFaultableStream
 {
+    bool IFaultableStream.IsFaulted => decoder is IFaultableStream { IsFaulted: true };
+
     internal static CryptographicException DecodingException(Exception exception) =>
         new("Incorrect password or corrupt encrypted 7z data.", exception);
 
