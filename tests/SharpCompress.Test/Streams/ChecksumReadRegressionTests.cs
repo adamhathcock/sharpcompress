@@ -11,6 +11,31 @@ namespace SharpCompress.Test.Streams;
 
 public class ChecksumReadRegressionTests
 {
+#if NET8_0_OR_GREATER
+    [Fact]
+    public void ReadByte_Reuses_Buffer_And_Checks_Last_Byte()
+    {
+        var payload = new byte[4096];
+        using var stream = new ChecksumValidationStream(
+            new MemoryStream(payload),
+            new ChecksumDescriptor(ChecksumKind.Crc32, Crc32Stream.Compute(payload) ^ 1u, true),
+            "test",
+            payload.Length
+        );
+        Assert.Equal(0, stream.ReadByte());
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var sum = 0;
+        for (var i = 1; i < payload.Length - 1; i++)
+        {
+            sum += stream.ReadByte();
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, sum);
+        Assert.True(allocated < 1024, $"ReadByte allocated {allocated} bytes.");
+        Assert.Throws<InvalidFormatException>(() => stream.ReadByte());
+    }
+#endif
+
     [Fact]
     public void Crc_Includes_Data_Beyond_The_Declared_Size()
     {
