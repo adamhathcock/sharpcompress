@@ -49,6 +49,7 @@ public class SingleByteReadTests : TestBase
     [InlineData("Rar.solid.rar", true)]
     [InlineData("Zip.deflate.zip", false)]
     [InlineData("Zip.deflate.zip", true)]
+    [InlineData("Zip.deflate64.zip", false)]
     [InlineData("7Zip.BCJ.7z", true)]
     [InlineData("7Zip.delta.7z", false)]
     [InlineData("7Zip.PPMd.7z", true)]
@@ -112,17 +113,60 @@ public class SingleByteReadTests : TestBase
         });
     }
 
+    [Theory]
+    [InlineData("Cab.mszip.largefile.cab")]
+    [InlineData("Arc.crunched.arc")]
+    [InlineData("Arc.squeezed.largefile.arc")]
+    [InlineData("Arj.method1.largefile.arj")]
+    [InlineData("Arj.method4.largefile.arj")]
+    public void Reader_ReadByte_Matches_Buffered_Reads(string name)
+    {
+        CheckReads(read =>
+        {
+            using var reader = ReaderFactory.OpenReader(
+                Path.Combine(TEST_ARCHIVES_PATH, name),
+                new ReaderOptions { CheckCrc = false }
+            );
+            do
+            {
+                Assert.True(reader.MoveToNextEntry());
+            } while (reader.Entry.IsDirectory || reader.Entry.Size < 8192);
+            using var stream = reader.OpenEntryStream();
+            read(stream);
+        });
+    }
+
     private static void CheckReads(Action<Action<Stream>> withStream)
     {
         using var expected = new MemoryStream();
-        withStream(stream => stream.CopyTo(expected));
+#if NET8_0_OR_GREATER
+        long bufferedAllocation = 0;
+#endif
+        withStream(stream =>
+        {
+            // Some decoders (notably ARJ) allocate while decoding the same data with either API.
+            var bytes = new byte[4160];
+            stream.ReadExact(bytes, 0, 64);
+#if NET8_0_OR_GREATER
+            var before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            for (var i = 64; i < bytes.Length; i++)
+            {
+                stream.ReadExact(bytes, i, 1);
+            }
+#if NET8_0_OR_GREATER
+            bufferedAllocation = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+            expected.Write(bytes, 0, bytes.Length);
+            stream.CopyTo(expected);
+        });
         withStream(stream =>
         {
             using var actual = new MemoryStream();
             actual.WriteByte(checked((byte)stream.ReadByte()));
             var bytes = new byte[4096];
-            var count = stream.Read(bytes, 1, 63);
-            actual.Write(bytes, 1, count);
+            stream.ReadExact(bytes, 1, 63);
+            actual.Write(bytes, 1, 63);
 #if NET8_0_OR_GREATER
             var before = GC.GetAllocatedBytesForCurrentThread();
 #endif
@@ -133,7 +177,10 @@ public class SingleByteReadTests : TestBase
 #if NET8_0_OR_GREATER
             // Allow decoder refills but catch Stream.ReadByte's 32-byte allocation per call.
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.True(allocated < 64 * 1024, $"4096 byte reads allocated {allocated} bytes.");
+            Assert.True(
+                allocated - bufferedAllocation < 64 * 1024,
+                $"4096 byte reads allocated {allocated} bytes vs {bufferedAllocation} buffered."
+            );
 #endif
             actual.Write(bytes, 0, bytes.Length);
             stream.CopyTo(actual);

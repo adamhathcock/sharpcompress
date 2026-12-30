@@ -36,6 +36,10 @@ public sealed partial class LHDecoderStream : Stream
         _finishedDecoding = (originalSize == 0);
     }
 
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => true;
     public override bool CanSeek => false;
     public override bool CanWrite => false;

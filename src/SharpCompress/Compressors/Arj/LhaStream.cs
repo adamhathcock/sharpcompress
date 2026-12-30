@@ -46,6 +46,10 @@ public sealed partial class LhaStream<TDecoderConfig> : Stream, IFaultableStream
         _originalSize = originalSize;
     }
 
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => true;
     public override bool CanSeek => false;
     public override bool CanWrite => false;

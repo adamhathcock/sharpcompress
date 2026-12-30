@@ -78,6 +78,10 @@ public sealed partial class ADCStream : Stream
         _stream = stream;
     }
 
+    private byte[] _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => _stream.CanRead;
 
     public override bool CanSeek => false;

@@ -31,6 +31,10 @@ public partial class RunLength90Stream : Stream
         base.Dispose(disposing);
     }
 
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => true;
     public override bool CanSeek => false;
     public override bool CanWrite => false;
