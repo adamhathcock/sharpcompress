@@ -17,6 +17,13 @@ public static class StreamExtensions
 
     extension(Stream stream)
     {
+        // Keep Stream.ReadByte's virtual array-read dispatch without allocating on every call.
+        internal int ReadSingleByte(ref byte[]? scratch)
+        {
+            var buffer = scratch ??= new byte[1];
+            return stream.Read(buffer, 0, 1) == 0 ? -1 : buffer[0];
+        }
+
         public void Skip(long advanceAmount)
         {
             if (stream.CanSeek && stream is not SharpCompressStream)
