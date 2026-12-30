@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
@@ -359,17 +358,8 @@ internal static partial class Utility
         buffer[offset + 3] = (byte)number;
     }
 
-    public static string ReplaceInvalidFileNameChars(string fileName)
-    {
-        var sb = new StringBuilder(fileName.Length);
-        foreach (var c in fileName)
-        {
-            var newChar = invalidChars.Contains(c) ? '_' : c;
-            sb.Append(newChar);
-        }
-
-        return sb.ToString();
-    }
+    public static string ReplaceInvalidFileNameChars(string fileName) =>
+        ReplaceInvalidChars(fileName, preserveSeparators: false);
 
     public static string ReplaceInvalidDirectoryNameChars(string directory)
     {
@@ -379,14 +369,28 @@ internal static partial class Utility
             return directory;
         }
 
-        var sb = new StringBuilder(directory.Length);
-        foreach (var c in directory)
-        {
-            var isSeparator =
-                c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar;
-            sb.Append(!isSeparator && invalidChars.Contains(c) ? '_' : c);
-        }
+        return ReplaceInvalidChars(directory, preserveSeparators: true);
+    }
 
-        return sb.ToString();
+    private static string ReplaceInvalidChars(string value, bool preserveSeparators)
+    {
+        char[]? replaced = null;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (
+                preserveSeparators
+                && (c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar)
+            )
+            {
+                continue;
+            }
+            if (invalidChars.Contains(c))
+            {
+                replaced ??= value.ToCharArray();
+                replaced[i] = '_';
+            }
+        }
+        return replaced is null ? value : new string(replaced);
     }
 }
