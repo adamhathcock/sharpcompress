@@ -20,6 +20,7 @@ public class PpmdStream : Stream, IAsyncDisposable
     private ModelPpm _modelH;
     private Decoder _decoder;
     private long _position;
+    private byte[] _singleByte;
     private bool _isDisposed;
     private int _decodeEnd;
 
@@ -251,6 +252,8 @@ public class PpmdStream : Stream, IAsyncDisposable
             throw new ObjectDisposedException(nameof(PpmdStream));
         }
     }
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public override int Read(byte[] buffer, int offset, int count)
     {

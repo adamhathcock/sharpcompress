@@ -22,6 +22,7 @@ public partial class DecompressionStream : Stream
     private bool contextDrained = true;
     private bool frameFound;
     private bool reachedEndOfFrames;
+    private byte[]? singleByte;
 
     /// <summary>
     /// Whether other data can follow the last frame. The stream then ends there and leaves the
@@ -114,6 +115,8 @@ public partial class DecompressionStream : Stream
         }
         base.Dispose(disposing);
     }
+
+    public override int ReadByte() => this.ReadSingleByte(ref singleByte);
 
     public override int Read(byte[] buffer, int offset, int count) =>
         Read(new Span<byte>(buffer, offset, count));

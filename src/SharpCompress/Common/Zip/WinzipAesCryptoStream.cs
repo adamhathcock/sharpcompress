@@ -83,6 +83,10 @@ internal partial class WinzipAesCryptoStream : AsyncDisposableStream
         return cipher;
     }
 
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => !_isDisposed && !_writing;
 
     public override bool CanSeek => false;

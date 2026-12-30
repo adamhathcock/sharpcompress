@@ -45,6 +45,10 @@ public sealed partial class Deflate64Stream : Stream
         _inflater = new InflaterManaged(true);
     }
 
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => _stream?.CanRead ?? false;
 
     public override bool CanWrite => false;

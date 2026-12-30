@@ -364,7 +364,16 @@ internal static partial class Utility
     public static string ReplaceInvalidDirectoryNameChars(string directory)
     {
         // Replacing the colon of a drive would hide a path that has to be rejected.
-        if (Path.IsPathRooted(directory))
+#if NETFRAMEWORK
+        // Framework's IsPathRooted rejects invalid characters before we can replace them.
+        // Match its root prefixes without validating the rest of the path.
+        var rooted =
+            directory is ['/', ..]
+            || (Path.DirectorySeparatorChar == '\\' && directory is ['\\', ..] or [_, ':', ..]);
+#else
+        var rooted = Path.IsPathRooted(directory);
+#endif
+        if (rooted)
         {
             return directory;
         }

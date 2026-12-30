@@ -162,6 +162,57 @@ public class UtilityTests
     #region ReadByteAsync Tests
 
     [Fact]
+    public async Task ReadByteAsync_Respects_Derived_MemoryStream_Async_Reads()
+    {
+        using var input = new DelayedByteStream();
+        using var reader = new BinaryReader(input);
+        Assert.Equal(42, await reader.ReadByteAsync());
+        await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+            await reader.ReadByteAsync()
+        );
+    }
+
+    private sealed class DelayedByteStream() : MemoryStream([42])
+    {
+        public override int ReadByte() => throw new NotSupportedException();
+
+        public override async Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            System.Threading.CancellationToken cancellationToken
+        )
+        {
+            await Task.Yield();
+            return await base.ReadAsync(buffer, offset, count, cancellationToken);
+        }
+
+#if NET8_0_OR_GREATER
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            System.Threading.CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Yield();
+            return await base.ReadAsync(buffer, cancellationToken);
+        }
+#endif
+    }
+
+    [Fact]
+    public async Task ReadByteAsync_Cancellation_Leaves_The_Next_Byte_Unread()
+    {
+        using var input = new MemoryStream([42]);
+        using var reader = new BinaryReader(input);
+        using var cancellation = new System.Threading.CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await reader.ReadByteAsync(cancellation.Token)
+        );
+        Assert.Equal(42, await reader.ReadByteAsync());
+    }
+
+    [Fact]
     public async ValueTask ReadByteAsync_ReadsOneByte()
     {
         var data = new byte[] { 42, 1, 2, 3 };
@@ -725,9 +776,24 @@ public class UtilityTests
         const string file = "logo.png";
         Assert.Same(directory, Utility.ReplaceInvalidDirectoryNameChars(directory));
         Assert.Same(file, Utility.ReplaceInvalidFileNameChars(file));
+    }
+
+    [Fact]
+    public void Invalid_Characters_Are_Replaced_In_Relative_Names()
+    {
         Assert.Equal("a_b_/c", Utility.ReplaceInvalidDirectoryNameChars("a\0b\0/c"));
         Assert.Equal("a_b__c", Utility.ReplaceInvalidFileNameChars("a\0b\0/c"));
     }
+
+    [Theory]
+    [InlineData("/a\0b")]
+#if WINDOWS
+    [InlineData("\\a\0b")]
+    [InlineData("C:\\a\0b")]
+    [InlineData("C:a\0b")]
+#endif
+    public void Rooted_Directories_Are_Preserved_For_Validation(string directory) =>
+        Assert.Same(directory, Utility.ReplaceInvalidDirectoryNameChars(directory));
 
 #if WINDOWS
     [Theory]

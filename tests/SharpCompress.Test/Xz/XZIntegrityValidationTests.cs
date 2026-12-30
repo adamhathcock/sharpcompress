@@ -11,6 +11,20 @@ namespace SharpCompress.Test.Xz;
 
 public class XzIntegrityValidationTests
 {
+    [Fact]
+    public async Task Async_Index_Records_Consume_Only_Their_Own_Integer_Bytes()
+    {
+        using var input = new MemoryStream([0x81, 0x01, 0x80, 0x80, 0x01, 5, 0, 42]);
+        using var reader = new BinaryReader(input);
+        var first = await XZIndexRecord.FromBinaryReaderAsync(reader);
+        Assert.Equal(129UL, first.UnpaddedSize);
+        Assert.Equal(16384UL, first.UncompressedSize);
+        var second = await XZIndexRecord.FromBinaryReaderAsync(reader);
+        Assert.Equal(5UL, second.UnpaddedSize);
+        Assert.Equal(0UL, second.UncompressedSize);
+        Assert.Equal(42, input.ReadByte());
+    }
+
     [Theory]
     [InlineData(0x3FFFFFFEL, (1L << 32) - 4)]
     [InlineData(0x3FFFFFFFL, 1L << 32)]

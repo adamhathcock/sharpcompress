@@ -15,6 +15,7 @@ using SharpCompress.Crypto;
 using SharpCompress.Providers;
 using SharpCompress.Providers.System;
 using SharpCompress.Readers;
+using SharpCompress.Readers.GZip;
 using SharpCompress.Test.Mocks;
 using Xunit;
 using CompressionMode = SharpCompress.Compressors.CompressionMode;
@@ -24,6 +25,31 @@ namespace SharpCompress.Test.GZip;
 
 public class GZipConcatenatedTests : TestBase
 {
+    [Theory]
+    [InlineData(true, 255)]
+    [InlineData(true, 256)]
+    [InlineData(true, 513)]
+    [InlineData(false, 513)]
+    public async Task Header_Strings_Leave_Payload_Aligned(bool seekable, int length)
+    {
+        var name = new string('a', length);
+        var file = CompressWithHeader(name, new string('c', 257), [1, 2, 3]);
+        using (var input = Open(file, seekable))
+        using (var reader = GZipReader.OpenReader(input))
+        {
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Equal(name, reader.Entry.Key);
+            using var entry = reader.OpenEntryStream();
+            Assert.Equal([1, 2, 3], ReadAll(entry));
+        }
+        using var source = new AsyncOnlyStream(Open(file, seekable));
+        await using var asyncReader = await GZipReader.OpenAsyncReader(source);
+        Assert.True(await asyncReader.MoveToNextEntryAsync());
+        Assert.Equal(name, asyncReader.Entry.Key);
+        await using var stream = await asyncReader.OpenEntryStreamAsync();
+        Assert.Equal([1, 2, 3], await ReadAllAsync(stream));
+    }
+
     // Read one byte at a time, or as much as is available.
     public static TheoryData<bool, int> Sources =>
         new()

@@ -109,6 +109,10 @@ internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEnt
         set => throw new NotSupportedException();
     }
 
+    private byte[] _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override int Read(byte[] buffer, int offset, int count)
     {
         ThrowHelper.ValidateReadArguments(buffer, offset, count);

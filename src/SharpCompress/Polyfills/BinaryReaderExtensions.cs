@@ -1,8 +1,10 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Common;
 
 namespace SharpCompress;
 
@@ -10,13 +12,29 @@ public static class BinaryReaderExtensions
 {
     extension(BinaryReader reader)
     {
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
         public async ValueTask<byte> ReadByteAsync(CancellationToken cancellationToken = default)
         {
-            var buffer = new byte[1];
-            await reader
-                .BaseStream.ReadExactAsync(buffer, 0, 1, cancellationToken)
-                .ConfigureAwait(false);
-            return buffer[0];
+            var stream = reader.BaseStream;
+            // MemoryStream has no pending I/O. Derived types can require async-only reads.
+            if (stream.GetType() == typeof(MemoryStream))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var value = stream.ReadByte();
+                return value >= 0
+                    ? (byte)value
+                    : throw new IncompleteArchiveException("Unexpected end of stream.");
+            }
+            var buffer = ArrayPool<byte>.Shared.Rent(1);
+            try
+            {
+                await stream.ReadExactAsync(buffer, 0, 1, cancellationToken).ConfigureAwait(false);
+                return buffer[0];
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
 
         public async ValueTask<byte[]> ReadBytesAsync(

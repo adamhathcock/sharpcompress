@@ -195,12 +195,8 @@ public sealed partial class LZipStream : Stream, IFinishable
         return read;
     }
 
-    public override int ReadByte()
-    {
-        // LzmaStream.ReadByte does not detect the end of a member of unknown size.
-        _singleByte ??= new byte[1];
-        return Read(_singleByte, 0, 1) == 0 ? -1 : _singleByte[0];
-    }
+    // LzmaStream.ReadByte does not detect the end of a member of unknown size.
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 

@@ -1,6 +1,6 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -123,33 +123,69 @@ internal sealed partial class GZipFilePart
         }
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<string> ReadZeroTerminatedStringAsync(
         Stream stream,
         CancellationToken cancellationToken = default
     )
     {
-        var buf1 = new byte[1];
-        var list = new List<byte>();
-        var done = false;
-        do
+        const int chunkSize = 256;
+        var buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+        MemoryStream? prefix = null;
+        var length = 0;
+        try
         {
-            // workitem 7740
-            var n = await stream.ReadAsync(buf1, 0, 1, cancellationToken).ConfigureAwait(false);
-            if (n != 1)
+            while (true)
             {
-                throw new ZlibException("Unexpected EOF reading GZIP header.");
+                if (length == chunkSize)
+                {
+                    // Keep the rental bounded even for unusually long names and comments.
+                    prefix ??= new MemoryStream();
+                    await prefix
+                        .WriteAsync(buffer, 0, length, cancellationToken)
+                        .ConfigureAwait(false);
+                    length = 0;
+                }
+                // A rolling probe can report CanSeek without supporting arbitrary rewinds.
+                var count = _canSeekToTrailer ? chunkSize - length : 1;
+                var n = await stream
+                    .ReadAsync(buffer, length, count, cancellationToken)
+                    .ConfigureAwait(false);
+                if (n == 0)
+                {
+                    throw new ZlibException("Unexpected EOF reading GZIP header.");
+                }
+                var zero = buffer.AsSpan(length, n).IndexOf((byte)0);
+                if (zero >= 0)
+                {
+                    var extra = n - zero - 1;
+                    if (extra > 0)
+                    {
+                        stream.Position -= extra;
+                    }
+                    length += zero;
+                    var data = buffer;
+                    if (prefix is not null)
+                    {
+                        await prefix
+                            .WriteAsync(buffer, 0, length, cancellationToken)
+                            .ConfigureAwait(false);
+                        data = prefix.GetBuffer();
+                        length = (int)prefix.Length;
+                    }
+                    // A custom decoder can retain the array. Never expose a rental to it.
+                    return ArchiveEncoding.CustomDecoder is null
+                        ? ArchiveEncoding.GetEncoding().GetString(data, 0, length)
+                        : ArchiveEncoding.Decode(data.AsSpan(0, length).ToArray());
+                }
+                length += n;
             }
-            if (buf1[0] == 0)
-            {
-                done = true;
-            }
-            else
-            {
-                list.Add(buf1[0]);
-            }
-        } while (!done);
-        var buffer = list.ToArray();
-        return ArchiveEncoding.Decode(buffer);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+            prefix?.Dispose();
+        }
     }
 
     internal override async ValueTask<Stream?> GetCompressedStreamAsync(

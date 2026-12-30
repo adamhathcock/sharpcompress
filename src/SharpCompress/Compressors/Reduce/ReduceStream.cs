@@ -13,6 +13,7 @@ public partial class ReduceStream : Stream
 
     private long inByteCount;
     private readonly byte[] input;
+    private byte[]? singleByte;
     private int inputIndex;
     private int inputLength;
     private const int EOF = 1234;
@@ -209,6 +210,8 @@ public partial class ReduceStream : Stream
         outByte = nextByteTable[outByte][nextByteIndex];
         return outByte;
     }
+
+    public override int ReadByte() => this.ReadSingleByte(ref singleByte);
 
     public override int Read(byte[] buffer, int offset, int count)
     {

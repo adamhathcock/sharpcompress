@@ -19,6 +19,7 @@ public partial class ExplodeStream : Stream
     private readonly HeaderFlags generalPurposeBitFlag;
     private readonly Stream inStream;
     private readonly byte[] input;
+    private byte[]? singleByte;
     private int inputIndex;
     private int inputLength;
     private long remainingInput;
@@ -715,6 +716,8 @@ public partial class ExplodeStream : Stream
 
         windowIndex = 0; /* initialize bit buffer, window */
     }
+
+    public override int ReadByte() => this.ReadSingleByte(ref singleByte);
 
     public override int Read(byte[] buffer, int offset, int count)
     {

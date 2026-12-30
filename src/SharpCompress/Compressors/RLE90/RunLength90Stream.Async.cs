@@ -6,8 +6,6 @@ namespace SharpCompress.Compressors.RLE90;
 
 public partial class RunLength90Stream
 {
-    private byte[]? _singleByte;
-
     public override Task<int> ReadAsync(
         byte[] buffer,
         int offset,
