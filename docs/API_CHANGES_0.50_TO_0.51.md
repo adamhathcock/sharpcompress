@@ -111,16 +111,23 @@ check `reader.Cancelled` before continuing. If it is `true`, stop reading:
 advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
 RAR can leave the reader usable when it has fully consumed the entry.
 
-### 7z entry CRC checks
+### Entry checksum validation
 
-7z entry streams now check the stored CRC when they are read to the end, so a
-damaged entry throws `InvalidFormatException` (`CryptographicException` for
-AES-encrypted entries) instead of returning wrong data. This includes
-`OpenEntryStream`, `WriteTo` and `WriteEntryTo` without extraction options.
-`ReaderOptions.CheckCrc` and `ExtractionOptions.CheckCrc` both default to `true`.
-For 7z, setting either to `false` disables CRC validation during extraction.
-Use the reader option to also disable validation on direct entry reads.
-See [7z entry integrity](API.md#7z-entry-integrity).
+`ReaderOptions.CheckCrc` replaces `ExtractionOptions.CheckCrc` and defaults
+to `true`. Remove `CheckCrc = true` from extraction options. To opt out,
+set `CheckCrc = false` when opening the archive or reader:
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive(path, new ReaderOptions { CheckCrc = false });
+archive.WriteToDirectory(destination);
+```
+
+The setting applies to all entries opened through that instance. Full reads
+through `OpenEntryStream`, `WriteTo`, `WriteEntryTo` and their async variants
+can now report a checksum mismatch even without extraction options. Read to
+EOF to complete validation. Disposing a partially read reader entry skips
+optional validation of its unread tail, including for RAR. Authentication
+and required decoder checks still run. See [entry checksums](API.md#entry-checksums).
 
 ### Custom options implementations
 

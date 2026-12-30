@@ -19,6 +19,28 @@ namespace SharpCompress.Test.GZip;
 public class GZipCrcExtractionTests : TestBase
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Direct_Reader_Validates_Trailer_Only_On_Full_Read(bool complete)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var source = new MemoryStream(ReadCorruptedGZipTrailer(corruptCrc: true));
+        await using var reader = await GZipReader.OpenAsyncReader(
+            source,
+            ReaderOptions.ForExternalStream
+        );
+        Assert.True(await reader.MoveToNextEntryAsync(token));
+        await using var input = await reader.OpenEntryStreamAsync(token);
+        Assert.Equal(1, await input.ReadAsync(new byte[1], 0, 1, token));
+        if (complete)
+        {
+            await Assert.ThrowsAsync<InvalidFormatException>(() =>
+                input.CopyToAsync(Stream.Null, 8192, token)
+            );
+        }
+    }
+
+    [Theory]
     [InlineData(200_000, false, false, null)]
     [InlineData(200_000, true, false, null)]
     [InlineData(1, true, false, null)]
@@ -190,11 +212,17 @@ public class GZipCrcExtractionTests : TestBase
     public void GZipArchive_WriteToFile_Skips_Trailer_Validation_When_CheckCrc_Is_False()
     {
         using var stream = new MemoryStream(ReadCorruptedGZipTrailer(corruptCrc: true));
-        using var archive = GZipArchive.OpenArchive(stream);
+        using var archive = GZipArchive.OpenArchive(
+            stream,
+            ReaderOptions.ForExternalStream with
+            {
+                CheckCrc = false,
+            }
+        );
         var entry = archive.Entries.Single();
         var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
 
-        entry.WriteToFile(destination, new ExtractionOptions { CheckCrc = false });
+        entry.WriteToFile(destination);
 
         Assert.Equal(
             new FileInfo(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar")).Length,

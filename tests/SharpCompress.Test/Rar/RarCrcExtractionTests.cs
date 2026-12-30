@@ -17,6 +17,42 @@ namespace SharpCompress.Test.Rar;
 public class RarCrcExtractionTests : ArchiveTests
 {
     [Theory]
+    [InlineData("Rar.rar")]
+    [InlineData("Rar5.rar")]
+    [InlineData("Rar5.crc_blake2.rar")]
+    public async Task CheckCrc_False_Skips_Optional_Entry_Checks(string archiveName)
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, archiveName);
+        var options = new ReaderOptions { CheckCrc = false };
+        using (var archive = RarArchive.OpenArchive(path, options))
+        {
+            var entry = CorruptFirstFileCrc(archive);
+            entry.WriteTo(Stream.Null);
+        }
+
+        var token = TestContext.Current.CancellationToken;
+        await using var reader = await ReaderFactory.OpenAsyncReader(path, options, token);
+        while (await reader.MoveToNextEntryAsync(token) && reader.Entry.IsDirectory) { }
+        Assert.IsType<RarReaderEntry>(reader.Entry).FileHeader.FileCrc.NotNull()[0] ^= 0xff;
+        await reader.WriteEntryToAsync(Stream.Null, token);
+    }
+
+    [Theory]
+    [InlineData("Rar.rar")]
+    [InlineData("Rar5.crc_blake2.rar")]
+    public void Partial_Reader_Disposal_Skips_Unread_Checksum(string archiveName)
+    {
+        using var reader = ReaderFactory.OpenReader(Path.Combine(TEST_ARCHIVES_PATH, archiveName));
+        while (reader.MoveToNextEntry() && reader.Entry.IsDirectory) { }
+        Assert.IsType<RarReaderEntry>(reader.Entry).FileHeader.FileCrc.NotNull()[0] ^= 0xff;
+        using (var input = reader.OpenEntryStream())
+        {
+            Assert.NotEqual(-1, input.ReadByte());
+        }
+        Assert.True(reader.MoveToNextEntry());
+    }
+
+    [Theory]
     [InlineData("Rar.rar", false, false)]
     [InlineData("Rar.rar", true, false)]
     [InlineData("Rar5.rar", false, false)]

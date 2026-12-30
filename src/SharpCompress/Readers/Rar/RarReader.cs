@@ -156,19 +156,9 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
         var stream = new MultiVolumeReadOnlyStream(
             CreateFilePartEnumerableForCurrentEntry().Cast<RarFilePart>()
         );
-        if (Entry.IsRarV3)
-        {
-            return CreateEntryStream(RarCrcStream.Create(UnpackV1.Value, Entry.FileHeader, stream));
-        }
-
-        if (Entry.FileHeader.FileCrc?.Length > 5)
-        {
-            return CreateEntryStream(
-                RarBLAKE2spStream.Create(UnpackV2017.Value, Entry.FileHeader, stream)
-            );
-        }
-
-        return CreateEntryStream(RarCrcStream.Create(UnpackV2017.Value, Entry.FileHeader, stream));
+        return CreateEntryStream(
+            Entry.CreateDecoder(Entry.IsRarV3 ? UnpackV1.Value : UnpackV2017.Value, stream)
+        );
     }
 
     // GetEntryStreamAsync moved to RarReader.Async.cs

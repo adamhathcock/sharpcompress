@@ -138,6 +138,14 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         SkipTrailerValidation = false;
     }
 
+    internal void SkipGzipEntryCheck()
+    {
+        if (_gzipEntryName is not null)
+        {
+            SkipTrailerValidation = true;
+        }
+    }
+
     protected internal bool _wantCompress => (_compressionMode == CompressionMode.Compress);
 
     private ZlibCodec z

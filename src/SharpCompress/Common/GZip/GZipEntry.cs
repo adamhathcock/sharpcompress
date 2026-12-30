@@ -19,12 +19,12 @@ public partial class GZipEntry : Entry
     public override CompressionType CompressionType => CompressionType.GZip;
 
     /// <summary>
-    /// The CRC from the last 8 bytes of the file, or 0 if the source can't seek. If the file has
+    /// The CRC from the last 8 bytes of the file, or null if the source can't seek. If the file has
     /// several members, this is only the CRC of the last one.
     /// </summary>
     public override uint? Crc => _filePart?.Crc;
 
-    internal override Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options) =>
+    internal override Stream WrapWithChecksumValidation(Stream source) =>
         _filePart?.WrapWithChecksumValidation(source, Key) ?? source;
 
     public override string? Key => _filePart?.FilePartName;

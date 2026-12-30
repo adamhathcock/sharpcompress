@@ -93,15 +93,6 @@ public class SevenZipEntryCrcTests : TestBase
 
     public static TheoryData<ReadMethod> AllReadMethods => new(ReadMethods);
 
-    public static TheoryData<bool, bool> OptionMatrix =>
-        new()
-        {
-            { true, true },
-            { true, false },
-            { false, true },
-            { false, false },
-        };
-
     [Fact]
     public void Option_Defaults_To_True()
     {
@@ -861,74 +852,52 @@ public class SevenZipEntryCrcTests : TestBase
         });
     }
 
-    // Extraction relies on the entry stream's check instead of adding its own.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Extraction_Leaves_Crc_Validation_To_The_Entry_Stream(bool readerCheckCrc)
-    {
-        using var stream = OpenArchiveStream("7Zip.LZMA2.7z");
-        using var archive = SevenZipArchive.OpenArchive(stream, Options(null, readerCheckCrc));
-        var entry = archive.Entries.First(e => !e.IsDirectory && e.Size > 0);
-        using var reader = archive.ExtractAllEntries();
-        MoveTo(reader, entry.Key!);
-
-        foreach (var candidate in new IEntry[] { entry, reader.Entry })
-        {
-            using var source = new MemoryStream();
-            var wrapped = IEntryExtensions.WrapWithChecksumValidation(
-                candidate,
-                source,
-                new ExtractionOptions()
-            );
-            Assert.Same(source, wrapped);
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(OptionMatrix))]
-    public void WriteToFile_Option_Matrix(bool readerCheckCrc, bool checkCrc)
+    public void WriteToFile_Uses_Reader_CheckCrc(bool readerCheckCrc)
     {
         using var stream = OpenArchiveStream("7Zip.LZMA2.7z");
         using var archive = SevenZipArchive.OpenArchive(stream, Options(null, readerCheckCrc));
         var entry = CorruptFirstFileCrc(archive.Entries);
         var destination = Path.Combine(SCRATCH_FILES_PATH, "crc-matrix.bin");
 
-        AssertMatrix(readerCheckCrc && checkCrc, entry, () =>
-            entry.WriteToFile(destination, Extraction(checkCrc))
-        );
+        AssertValidation(readerCheckCrc, entry, () => entry.WriteToFile(destination, Extraction()));
     }
 
     [Theory]
-    [MemberData(nameof(OptionMatrix))]
-    public void WriteToDirectory_Option_Matrix(bool readerCheckCrc, bool checkCrc)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteToDirectory_Uses_Reader_CheckCrc(bool readerCheckCrc)
     {
         using var stream = OpenArchiveStream("7Zip.solid.7z");
         using var archive = SevenZipArchive.OpenArchive(stream, Options(null, readerCheckCrc));
         var entry = CorruptFirstFileCrc(archive.Entries);
 
-        AssertMatrix(readerCheckCrc && checkCrc, entry, () =>
-            archive.WriteToDirectory(SCRATCH_FILES_PATH, Extraction(checkCrc))
+        AssertValidation(readerCheckCrc, entry, () =>
+            archive.WriteToDirectory(SCRATCH_FILES_PATH, Extraction())
         );
     }
 
     [Theory]
-    [MemberData(nameof(OptionMatrix))]
-    public void Reader_Extraction_Option_Matrix(bool readerCheckCrc, bool checkCrc)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Reader_Extraction_Uses_Reader_CheckCrc(bool readerCheckCrc)
     {
         using var stream = OpenArchiveStream("7Zip.nonsolid.7z");
         using var archive = SevenZipArchive.OpenArchive(stream, Options(null, readerCheckCrc));
         var entry = CorruptFirstFileCrc(archive.Entries);
         using var reader = archive.ExtractAllEntries();
 
-        AssertMatrix(readerCheckCrc && checkCrc, entry, () =>
-            reader.WriteAllToDirectory(SCRATCH_FILES_PATH, Extraction(checkCrc))
+        AssertValidation(readerCheckCrc, entry, () =>
+            reader.WriteAllToDirectory(SCRATCH_FILES_PATH, Extraction())
         );
     }
 
     [Theory]
-    [MemberData(nameof(OptionMatrix))]
-    public async Task WriteToFileAsync_Option_Matrix(bool readerCheckCrc, bool checkCrc)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WriteToFileAsync_Uses_Reader_CheckCrc(bool readerCheckCrc)
     {
         using var stream = OpenArchiveStream("7Zip.LZMA2.7z");
         using var asyncStream = new AsyncOnlyStream(stream, disposeStream: false);
@@ -940,14 +909,15 @@ public class SevenZipEntryCrcTests : TestBase
         var entry = CorruptFirstFileCrc(await archive.EntriesAsync.ToListAsync());
         var destination = Path.Combine(SCRATCH_FILES_PATH, "crc-matrix-async.bin");
 
-        await AssertMatrixAsync(readerCheckCrc && checkCrc, entry, async () =>
-            await entry.WriteToFileAsync(destination, Extraction(checkCrc), CancellationToken.None)
+        await AssertValidationAsync(readerCheckCrc, entry, async () =>
+            await entry.WriteToFileAsync(destination, Extraction(), CancellationToken.None)
         );
     }
 
     [Theory]
-    [MemberData(nameof(OptionMatrix))]
-    public async Task WriteToDirectoryAsync_Option_Matrix(bool readerCheckCrc, bool checkCrc)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WriteToDirectoryAsync_Uses_Reader_CheckCrc(bool readerCheckCrc)
     {
         using var stream = OpenArchiveStream("7Zip.solid.7z");
         using var asyncStream = new AsyncOnlyStream(stream, disposeStream: false);
@@ -958,18 +928,19 @@ public class SevenZipEntryCrcTests : TestBase
         );
         var entry = CorruptFirstFileCrc(await archive.EntriesAsync.ToListAsync());
 
-        await AssertMatrixAsync(readerCheckCrc && checkCrc, entry, async () =>
+        await AssertValidationAsync(readerCheckCrc, entry, async () =>
             await archive.WriteToDirectoryAsync(
                 SCRATCH_FILES_PATH,
-                Extraction(checkCrc),
+                Extraction(),
                 cancellationToken: CancellationToken.None
             )
         );
     }
 
     [Theory]
-    [MemberData(nameof(OptionMatrix))]
-    public async Task Reader_Extraction_Option_Matrix_Async(bool readerCheckCrc, bool checkCrc)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reader_Extraction_Uses_Reader_CheckCrc_Async(bool readerCheckCrc)
     {
         using var stream = OpenArchiveStream("7Zip.nonsolid.7z");
         using var asyncStream = new AsyncOnlyStream(stream, disposeStream: false);
@@ -981,16 +952,16 @@ public class SevenZipEntryCrcTests : TestBase
         var entry = CorruptFirstFileCrc(await archive.EntriesAsync.ToListAsync());
         await using var reader = await archive.ExtractAllEntriesAsync();
 
-        await AssertMatrixAsync(readerCheckCrc && checkCrc, entry, async () =>
+        await AssertValidationAsync(readerCheckCrc, entry, async () =>
             await reader.WriteAllToDirectoryAsync(
                 SCRATCH_FILES_PATH,
-                Extraction(checkCrc),
+                Extraction(),
                 CancellationToken.None
             )
         );
     }
 
-    private static void AssertMatrix(bool throws, IEntry entry, Action extract)
+    private static void AssertValidation(bool throws, IEntry entry, Action extract)
     {
         if (throws)
         {
@@ -1002,7 +973,7 @@ public class SevenZipEntryCrcTests : TestBase
         }
     }
 
-    private static async Task AssertMatrixAsync(bool throws, IEntry entry, Func<Task> extract)
+    private static async Task AssertValidationAsync(bool throws, IEntry entry, Func<Task> extract)
     {
         if (throws)
         {
@@ -1014,13 +985,8 @@ public class SevenZipEntryCrcTests : TestBase
         }
     }
 
-    private static ExtractionOptions Extraction(bool checkCrc) =>
-        new()
-        {
-            CheckCrc = checkCrc,
-            ExtractFullPath = true,
-            Overwrite = true,
-        };
+    private static ExtractionOptions Extraction() =>
+        new() { ExtractFullPath = true, Overwrite = true };
 
     private static void AssertCrcMismatch(Exception exception, IEntry entry)
     {

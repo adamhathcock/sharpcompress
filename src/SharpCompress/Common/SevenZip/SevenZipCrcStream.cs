@@ -13,6 +13,7 @@ namespace SharpCompress.Common.SevenZip;
 internal sealed partial class SevenZipCrcStream
     : Stream,
         IStreamStack,
+        IEntryChecksum,
         IFaultableStream,
         IEntryBoundary
 {
@@ -55,7 +56,7 @@ internal sealed partial class SevenZipCrcStream
     /// <summary>
     /// Skipped data is not returned to the caller, so it is not checked.
     /// </summary>
-    internal void DisableCheck() => _checking = false;
+    void IEntryChecksum.DisableCheck() => _checking = false;
 
     public override bool CanRead => _stream.CanRead;
 

@@ -1,6 +1,8 @@
 using System;
 using SharpCompress.Common.Options;
 using SharpCompress.Common.Rar.Headers;
+using SharpCompress.Compressors.Rar;
+using SharpCompress.Readers;
 using SharpCompress.Services;
 
 namespace SharpCompress.Common.Rar;
@@ -28,6 +30,17 @@ public abstract class RarEntry : Entry
     /// The file's CRC32, or null if absent.
     /// </summary>
     public override uint? Crc => FileHeader.StoredCrc;
+
+    internal RarStream CreateDecoder(IRarUnpack unpack, MultiVolumeReadOnlyStreamBase input)
+    {
+        if (Options is ReaderOptions { CheckCrc: false })
+        {
+            return new RarStream(unpack, FileHeader, input);
+        }
+        return !IsRarV3 && FileHeader.FileCrc?.Length > 5
+            ? new RarBLAKE2spStream(unpack, FileHeader, input)
+            : new RarCrcStream(unpack, FileHeader, input);
+    }
 
     /// <summary>
     /// The path of the file internal to the Rar Archive.

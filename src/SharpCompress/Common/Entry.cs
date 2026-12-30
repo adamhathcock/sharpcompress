@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using SharpCompress.Common.Options;
+using SharpCompress.Readers;
 
 namespace SharpCompress.Common;
 
@@ -90,7 +91,10 @@ public abstract class Entry : IEntry
 
     internal virtual ChecksumDescriptor Checksum => default;
 
-    internal virtual Stream WrapWithChecksumValidation(Stream source, ExtractionOptions options)
+    internal Stream OpenCheckedStream(Stream source) =>
+        Options is ReaderOptions { CheckCrc: false } ? source : WrapWithChecksumValidation(source);
+
+    internal virtual Stream WrapWithChecksumValidation(Stream source)
     {
         var checksum = Checksum;
         if (!checksum.IsAvailable)
@@ -98,7 +102,7 @@ public abstract class Entry : IEntry
             return source;
         }
 
-        return new ChecksumValidationStream(source, checksum, Key);
+        return new ChecksumValidationStream(source, checksum, Key, Size);
     }
 
     /// <summary>

@@ -72,22 +72,20 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
     {
         ThrowIfCannotDecrypt();
         var readStream = new MultiVolumeReadOnlyStream(Parts.Cast<RarFilePart>());
-        RarStream stream;
-        if (IsRarV3)
+        var stream = CreateDecoder(
+            IsRarV3 ? archive.UnpackV1.Value : archive.UnpackV2017.Value,
+            readStream
+        );
+        try
         {
-            stream = RarCrcStream.Create(archive.UnpackV1.Value, FileHeader, readStream);
+            stream.Initialize();
+            return stream;
         }
-        else if (FileHeader.FileCrc?.Length > 5)
+        catch
         {
-            stream = RarBLAKE2spStream.Create(archive.UnpackV2017.Value, FileHeader, readStream);
+            stream.Dispose();
+            throw;
         }
-        else
-        {
-            stream = RarCrcStream.Create(archive.UnpackV2017.Value, FileHeader, readStream);
-        }
-
-        stream.Initialize();
-        return stream;
     }
 
     public bool IsComplete

@@ -124,13 +124,8 @@ internal sealed partial class ReaderExtractor
             .ConfigureAwait(false);
         try
         {
-            var checkedStream = IEntryExtensions.WrapWithChecksumValidation(
-                reader.Entry,
-                entryStream,
-                options
-            );
             var sourceStream = ExtractionStreamHelper.WrapWithProgress(
-                checkedStream,
+                entryStream,
                 reader.Entry,
                 reader.Entry.Options.Progress
             );

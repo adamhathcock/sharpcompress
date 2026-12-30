@@ -41,7 +41,7 @@ For a standalone GZip entry with a missing or empty header filename, the Archive
 
 Standalone GZip files expose one entry containing all members. On seekable streams, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. On forward-only streams, `Entry.Size` returns zero and `Entry.Crc` returns `null`. Reading to the end checks for another GZip member, which can require waiting for end of input.
 
-Use `WriteEntryToFile` or `WriteToFile` with the default `CheckCrc` setting to validate each member's CRC and size. `WriteEntryTo(Stream)` skips trailer validation. See [GZip Members](FORMATS.md#gzip-members) for custom DEFLATE provider limitations.
+With `ReaderOptions.CheckCrc` enabled (the default), full reads and extraction validate each member's CRC and size. See [GZip Members](FORMATS.md#gzip-members) for custom DEFLATE provider limitations.
 
 When extracting several unnamed streams into one directory, set `ExtractionOptions.Overwrite = false` to avoid replacing an existing `data` file.
 
@@ -111,7 +111,6 @@ using (var archive = RarArchive.OpenArchive("Test.rar", ReaderOptions.ForFilePat
             ExtractFullPath = true,
             Overwrite = true,
             BufferSize = 131072,
-            CheckCrc = true, // Default: validate payload checksums when available
         }
     );
 }
@@ -178,8 +177,8 @@ using var archive = ArchiveFactory.OpenArchive("example.7z", new ReaderOptions
 });
 ```
 
-To skip validation for just one extraction, set `ExtractionOptions.CheckCrc = false`.
-Both options default to `true`.
+This setting applies to direct reads and extraction for the lifetime of the archive.
+See [entry checksums](API.md#entry-checksums) for other formats.
 
 ### Extract solid Rar or 7Zip archives with progress reporting
 
@@ -200,7 +199,7 @@ using (var archive = RarArchive.OpenArchive("archive.rar",
 {
     archive.WriteToDirectory(
         @"D:\output",
-        new ExtractionOptions { ExtractFullPath = true, Overwrite = true, CheckCrc = true }
+        new ExtractionOptions { ExtractFullPath = true, Overwrite = true }
     );
 }
 ```

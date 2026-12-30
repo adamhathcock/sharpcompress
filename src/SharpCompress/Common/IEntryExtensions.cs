@@ -6,34 +6,6 @@ namespace SharpCompress.Common;
 
 internal static partial class IEntryExtensions
 {
-    internal static Stream WrapWithChecksumValidation(
-        IEntry entry,
-        Stream source,
-        ExtractionOptions? options
-    )
-    {
-        options ??= new ExtractionOptions();
-        if (!options.CheckCrc)
-        {
-            // A 7z stream can already be checking the CRC before extraction starts.
-            if (source is EntryStream readerStream)
-            {
-                readerStream.DisableCrcCheck();
-            }
-            else if (source is SevenZip.SevenZipCrcStream archiveStream)
-            {
-                archiveStream.DisableCheck();
-            }
-            return source;
-        }
-        if (entry is Entry typedEntry)
-        {
-            return typedEntry.WrapWithChecksumValidation(source, options);
-        }
-
-        return source;
-    }
-
     extension(IEntry entry)
     {
         /// <summary>

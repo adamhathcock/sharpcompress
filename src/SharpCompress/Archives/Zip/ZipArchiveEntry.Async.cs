@@ -15,9 +15,13 @@ public partial class ZipArchiveEntry
         var part = Parts.Single();
         if (part is SeekableZipFilePart seekablePart)
         {
-            return (
-                await seekablePart.GetCompressedStreamAsync(cancellationToken).ConfigureAwait(false)
-            ).NotNull();
+            return OpenCheckedStream(
+                (
+                    await seekablePart
+                        .GetCompressedStreamAsync(cancellationToken)
+                        .ConfigureAwait(false)
+                ).NotNull()
+            );
         }
         return OpenEntryStream();
     }
