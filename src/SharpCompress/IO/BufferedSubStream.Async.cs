@@ -32,7 +32,7 @@ internal partial class BufferedSubStream
             _stream.Position = origin;
         }
         _cacheLength = await _stream
-#if LEGACY_DOTNET || SYNC_ONLY
+#if LEGACY_DOTNET
             .ReadAsync(_cache, 0, count, cancellationToken)
 #else
             .ReadAsync(_cache.AsMemory(0, count), cancellationToken)
