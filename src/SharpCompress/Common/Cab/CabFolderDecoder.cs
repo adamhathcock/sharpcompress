@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Compressors.Lzx;
 
 namespace SharpCompress.Common.Cab;
 
@@ -30,6 +31,9 @@ internal sealed partial class CabFolderDecoder : IDisposable
     private byte[]? _history;
     private int _historyLength;
     private ZlibCodec? _codec;
+
+    // The blocks of an LZX folder are the frames of one stream.
+    private LzxDecoder? _lzx;
 
     internal CabFolderDecoder(CabInput input, CabFolder folder)
     {
@@ -170,6 +174,17 @@ internal sealed partial class CabFolderDecoder : IDisposable
                 throw new InvalidFormatException("The size of a cabinet block is wrong.");
             }
             (_block, _packed) = (_packed, _block);
+            return;
+        }
+
+        if (_folder.Method == CabCompressionMethod.Lzx)
+        {
+            _lzx ??= new LzxDecoder(_folder.WindowBits);
+            if (_block.Length < length)
+            {
+                _block = new byte[Math.Max(length, LzxDecoder.FrameSize)];
+            }
+            _lzx.DecodeFrame(_packed, packedLength, _block.AsSpan(0, length));
             return;
         }
 

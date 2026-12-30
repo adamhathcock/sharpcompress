@@ -32,4 +32,5 @@ public enum CompressionType
     ZStandard,
     ArjLZ77,
     AceLZ77,
+    Lzx,
 }

@@ -14,7 +14,7 @@
 | Ace                | None                                                                | Decompress          | N/A             | AceReader  | N/A             |
 | Arc                | None, Packed, Squeezed, Crunched                                    | Decompress          | N/A             | ArcReader  | N/A             |
 | Arj                | None, ARJ methods 1–4                                                | Decompress          | N/A             | ArjReader  | N/A             |
-| Cab (5)            | None, MSZIP                                                         | Decompress          | N/A             | CabReader  | N/A             |
+| Cab (5)            | None, MSZIP, LZX                                                     | Decompress          | N/A             | CabReader  | N/A             |
 | LZW (.Z)           | LZW                                                                 | Decompress          | N/A             | LzwReader  | N/A             |
 | Rar (1)            | Rar                                                                 | Decompress          | RarArchive      | RarReader  | N/A             |
 | Zip (2)            | None, Shrink, Reduce, Implode, DEFLATE, Deflate64, BZip2, LZMA, PPMd, ZStandard, XZ | Both                | ZipArchive      | ZipReader  | ZipWriter       |
@@ -60,7 +60,8 @@
 
 ### Cab Format Notes
 
-- Folders with LZX or Quantum compression are listed, but opening one of their entries throws `NotSupportedException`.
+- LZX is supported with all window sizes (32 KB to 2 MB). The window stays in memory while the folder is read.
+- Folders with Quantum compression are listed, but opening one of their entries throws `NotSupportedException`.
 - The reader opens one cabinet at a time. Split files and blocks that continue into another cabinet throw `MultiVolumeExtractionException`. Even a complete file can depend on data or compression history from an earlier cabinet. Only extract files whose folder data is available in the current cabinet.
 - MSZIP uses DEFLATE with history shared across blocks. Entries report `CompressionType.Deflate`.
 - Entries are returned in the order of their data, which can differ from the order in the file table.

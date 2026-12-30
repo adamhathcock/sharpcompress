@@ -39,6 +39,7 @@ public class CabEntry : Entry
         {
             CabCompressionMethod.None => CompressionType.None,
             CabCompressionMethod.MsZip => CompressionType.Deflate,
+            CabCompressionMethod.Lzx => CompressionType.Lzx,
             _ => CompressionType.Unknown,
         };
 

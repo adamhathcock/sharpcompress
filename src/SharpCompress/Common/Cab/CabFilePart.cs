@@ -46,7 +46,11 @@ public sealed partial class CabFilePart : FilePart
             }
             if (
                 Header.Folder.Method
-                is not (CabCompressionMethod.None or CabCompressionMethod.MsZip)
+                is not (
+                    CabCompressionMethod.None
+                    or CabCompressionMethod.MsZip
+                    or CabCompressionMethod.Lzx
+                )
             )
             {
                 throw new NotSupportedException(
