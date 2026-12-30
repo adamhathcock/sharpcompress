@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using SharpCompress.Archives;
+using SharpCompress.Archives.Rar;
+using SharpCompress.Common;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
 using SharpCompress.Compressors.Xz;
@@ -12,6 +14,35 @@ namespace SharpCompress.Test.Streams;
 
 public class SingleByteReadTests : TestBase
 {
+    [Fact]
+    public void Rar_ReadByte_Checks_Crc_At_Eof()
+    {
+        using var archive = ArchiveFactory.OpenArchive(Path.Combine(TEST_ARCHIVES_PATH, "Rar.rar"));
+        var entry = (RarArchiveEntry)archive.Entries.First(e => !e.IsDirectory && e.Size > 0);
+        entry.FileHeader.FileCrc.NotNull()[0] ^= 0xFF;
+        using var stream = entry.OpenEntryStream();
+        for (long i = 0; i < entry.Size; i++)
+        {
+            Assert.NotEqual(-1, stream.ReadByte());
+        }
+        Assert.Throws<InvalidFormatException>(() => stream.ReadByte());
+    }
+
+    [Fact]
+    public void Shrink_ReadByte_Rejects_Disposed_Output()
+    {
+        using var archive = ArchiveFactory.OpenArchive(
+            Path.Combine(TEST_ARCHIVES_PATH, "Zip.shrink.zip"),
+            new ReaderOptions { CheckCrc = false }
+        );
+        using var stream = archive
+            .Entries.First(e => !e.IsDirectory && e.Size > 0)
+            .OpenEntryStream();
+        Assert.NotEqual(-1, stream.ReadByte());
+        stream.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => stream.ReadByte());
+    }
+
     [Theory]
     [InlineData("Rar.rar", true)]
     [InlineData("Rar.rar", false)]
@@ -22,6 +53,10 @@ public class SingleByteReadTests : TestBase
     [InlineData("7Zip.PPMd.7z", true)]
     [InlineData("7Zip.ZSTD.7z", true)]
     [InlineData("Zip.ppmd.zip", false)]
+    [InlineData("Zip.implode.zip", false)]
+    [InlineData("Zip.shrink.zip", false)]
+    // The first entry in the Reduce fixture uses Shrink.
+    [InlineData("Zip.reduce1.zip", false, 1)]
     public void Entry_ReadByte_Matches_Buffered_Reads(string name, bool checkCrc, int index = 0)
     {
         var path = Path.Combine(TEST_ARCHIVES_PATH, name);

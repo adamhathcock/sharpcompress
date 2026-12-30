@@ -53,7 +53,7 @@ internal partial class ShrinkStream : Stream
 
     public override void Flush() => throw new NotSupportedException();
 
-    public override int Read(byte[] buffer, int offset, int count)
+    private void EnsureDecoded()
     {
         ThrowIfDisposed();
         if (!_decompressed)
@@ -65,7 +65,17 @@ internal partial class ShrinkStream : Stream
             _inStream.CopyTo(srcMs);
             Decode(srcMs);
         }
+    }
 
+    public override int ReadByte()
+    {
+        EnsureDecoded();
+        return _position < _outBytesCount ? _byteOut[(int)_position++] : -1;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        EnsureDecoded();
         long remaining = _outBytesCount - _position;
         if (remaining <= 0)
         {
