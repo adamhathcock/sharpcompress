@@ -17,7 +17,7 @@ public partial class CabReader
     {
         cancellationToken.ThrowIfCancellationRequested();
         filePath.NotNullOrEmpty(nameof(filePath));
-        return new((IAsyncReader)OpenReader(new FileInfo(filePath), readerOptions));
+        return OpenAsyncReader(new FileInfo(filePath), readerOptions, cancellationToken);
     }
 
     public static ValueTask<IAsyncReader> OpenAsyncReader(
@@ -37,7 +37,13 @@ public partial class CabReader
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncReader)OpenReader(fileInfo, readerOptions));
+        fileInfo.NotNull(nameof(fileInfo));
+        return new(
+            new CabReader(
+                fileInfo.OpenAsyncReadStream(cancellationToken),
+                readerOptions ?? ReaderOptions.ForFilePath
+            )
+        );
     }
 
     public static IReader OpenReader(string filePath, ReaderOptions? readerOptions = null)

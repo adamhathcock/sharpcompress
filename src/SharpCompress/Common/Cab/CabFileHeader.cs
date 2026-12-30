@@ -10,7 +10,8 @@ internal sealed record CabFileHeader(
     DateTime Modified,
     ushort Attributes,
     bool ContinuedFromPrevious,
-    bool ContinuedToNext
+    bool ContinuedToNext,
+    int Index
 )
 {
     private const int NameIsUtf8 = 0x80;

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.IO;
@@ -12,11 +13,13 @@ namespace SharpCompress.Common.Cab;
 internal sealed partial class CabEntryStream : AsyncDisposableStream, IFaultableStream
 {
     private readonly CabFolderDecoder _decoder;
+    private readonly Stream? _replay;
     private long _remaining;
 
-    internal CabEntryStream(CabFolderDecoder decoder, uint size)
+    internal CabEntryStream(CabFolderDecoder decoder, uint size, Stream? replay = null)
     {
         _decoder = decoder;
+        _replay = replay;
         Length = size;
         _remaining = size;
     }
@@ -37,8 +40,13 @@ internal sealed partial class CabEntryStream : AsyncDisposableStream, IFaultable
         set => throw new NotSupportedException();
     }
 
-    [Zomp.SyncMethodGenerator.CreateSyncVersion]
-    public override async Task<int> ReadAsync(
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        ThrowHelper.ValidateReadArguments(buffer, offset, count);
+        return ReadCore(buffer.AsSpan(offset, count));
+    }
+
+    public override Task<int> ReadAsync(
         byte[] buffer,
         int offset,
         int count,
@@ -46,13 +54,32 @@ internal sealed partial class CabEntryStream : AsyncDisposableStream, IFaultable
     )
     {
         ThrowHelper.ValidateReadArguments(buffer, offset, count);
-        count = (int)Math.Min(count, _remaining);
-        if (count == 0)
+        return ReadCoreAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
+#if !LEGACY_DOTNET
+    public override int Read(Span<byte> buffer) => ReadCore(buffer);
+
+    public override ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default
+    ) => ReadCoreAsync(buffer, cancellationToken);
+#endif
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (buffer.IsEmpty || _remaining == 0)
         {
             return 0;
         }
         var read = await _decoder
-            .ReadAsync(buffer, offset, count, cancellationToken)
+            .ReadAsync(buffer, _remaining, _replay, cancellationToken)
             .ConfigureAwait(false);
         _remaining -= read;
         return read;

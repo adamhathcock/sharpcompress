@@ -52,11 +52,16 @@ public partial class CabReader : AbstractReader<CabEntry, CabVolume>
                     decoder?.Dispose();
                     decoder = new CabFolderDecoder(input, file.Folder);
                 }
+                var hasNextCopy = i + 1 < files.Count && file.HasSameData(files[i + 1]);
                 if (i == 0 || !file.HasSameData(files[i - 1]))
                 {
                     sharedData?.Dispose();
-                    var isShared = i + 1 < files.Count && file.HasSameData(files[i + 1]);
-                    sharedData = isShared ? new CabSharedData() : null;
+                    sharedData = hasNextCopy ? new CabSharedData() : null;
+                }
+                else if (!hasNextCopy && sharedData is { HasData: false })
+                {
+                    // Earlier aliases were skipped; the last one needs no replay storage.
+                    sharedData = null;
                 }
                 yield return new CabEntry(
                     new CabFilePart(file, decoder, sharedData, Options.ArchiveEncoding),
@@ -66,8 +71,14 @@ public partial class CabReader : AbstractReader<CabEntry, CabVolume>
         }
         finally
         {
-            sharedData?.Dispose();
-            decoder?.Dispose();
+            try
+            {
+                sharedData?.Dispose();
+            }
+            finally
+            {
+                decoder?.Dispose();
+            }
         }
     }
 }

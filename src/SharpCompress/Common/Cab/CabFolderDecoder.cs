@@ -1,5 +1,7 @@
 using System;
 using System.Buffers.Binary;
+using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.Deflate;
@@ -25,7 +27,7 @@ internal sealed partial class CabFolderDecoder : IDisposable
     private long _position;
 
     // Each MSZIP block is a DEFLATE stream of its own that can refer to the blocks before it.
-    private readonly byte[] _history = new byte[WindowSize];
+    private byte[]? _history;
     private int _historyLength;
     private ZlibCodec? _codec;
 
@@ -56,16 +58,30 @@ internal sealed partial class CabFolderDecoder : IDisposable
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     internal async ValueTask<int> ReadAsync(
-        byte[] buffer,
-        int offset,
-        int count,
+        Memory<byte> buffer,
+        long remaining,
+        Stream? replay,
         CancellationToken cancellationToken
     )
     {
         var available = await FillAsync(cancellationToken).ConfigureAwait(false);
-        count = Math.Min(available, count);
-        Buffer.BlockCopy(_block, _blockPosition, buffer, offset, count);
+        var count = (int)Math.Min(Math.Min(available, buffer.Length), remaining);
+        if (replay is not null)
+        {
+            IsFaulted = true;
+            await replay
+                .WriteAsync(_block, _blockPosition, count, cancellationToken)
+                .ConfigureAwait(false);
+            if (count == remaining)
+            {
+                // Finish pending file writes while a failure still faults the entry.
+                await replay.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            IsFaulted = false;
+        }
+        _block.AsMemory(_blockPosition, count).CopyTo(buffer);
         Advance(count);
         return count;
     }
@@ -80,14 +96,15 @@ internal sealed partial class CabFolderDecoder : IDisposable
     /// Returns the number of bytes left in the current block, which is never zero.
     /// </summary>
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> FillAsync(CancellationToken cancellationToken)
     {
+        if (IsFaulted)
+        {
+            throw new InvalidFormatException("An earlier read of the cabinet folder failed.");
+        }
         if (_blockPosition == _blockLength)
         {
-            if (IsFaulted)
-            {
-                throw new InvalidFormatException("An earlier block of the folder is damaged.");
-            }
             IsFaulted = true;
             await ReadBlockAsync(cancellationToken).ConfigureAwait(false);
             IsFaulted = false;
@@ -96,11 +113,12 @@ internal sealed partial class CabFolderDecoder : IDisposable
     }
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask ReadBlockAsync(CancellationToken cancellationToken)
     {
         if (_blocksRead == _folder.BlockCount)
         {
-            throw new InvalidFormatException("The cabinet folder is shorter than its files.");
+            throw new IncompleteArchiveException("The cabinet folder is shorter than its files.");
         }
         if (_blocksRead == 0)
         {
@@ -164,7 +182,6 @@ internal sealed partial class CabFolderDecoder : IDisposable
             _block = new byte[WindowSize];
         }
         Inflate(packedLength, length);
-        AddHistory(length);
     }
 
     private void Inflate(int packedLength, int length)
@@ -176,7 +193,16 @@ internal sealed partial class CabFolderDecoder : IDisposable
         }
         else
         {
-            _codec.RestartRawInflate(_history, _historyLength);
+            // The inflater copies its dictionary before overwriting the previous output.
+            // Only a short, non-final block can need history from multiple blocks.
+            _codec.RestartRawInflate(_history ?? _block, _historyLength);
+        }
+        var kept = Math.Min(_historyLength, WindowSize - length);
+        if (kept > 0 && _blocksRead < _folder.BlockCount)
+        {
+            var previous = _history ?? _block;
+            _history ??= new byte[WindowSize];
+            Buffer.BlockCopy(previous, _historyLength - kept, _history, 0, kept);
         }
         _codec.InputBuffer = _packed;
         _codec.NextIn = 2;
@@ -203,14 +229,10 @@ internal sealed partial class CabFolderDecoder : IDisposable
         {
             throw new InvalidFormatException("Invalid MSZIP block in the cabinet.");
         }
-    }
-
-    private void AddHistory(int length)
-    {
-        // Only the last block is shorter than the window in practice.
-        var kept = Math.Min(_historyLength, WindowSize - length);
-        Buffer.BlockCopy(_history, _historyLength - kept, _history, 0, kept);
-        Buffer.BlockCopy(_block, 0, _history, kept, length);
+        if (_history is not null && _blocksRead < _folder.BlockCount)
+        {
+            Buffer.BlockCopy(_block, 0, _history, kept, length);
+        }
         _historyLength = kept + length;
     }
 

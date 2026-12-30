@@ -16,6 +16,8 @@ internal sealed partial class CabSharedData : IDisposable
 {
     internal const int MemoryLimit = 1024 * 1024;
     private Stream? _data;
+    private CabFolderDecoder? _owner;
+    internal bool HasData => _data is not null;
 
     private static Stream CreateStorage(uint size) =>
         size <= MemoryLimit
@@ -39,24 +41,36 @@ internal sealed partial class CabSharedData : IDisposable
         if (_data is null)
         {
             await decoder.SkipToAsync(header.Offset, cancellationToken).ConfigureAwait(false);
-            var data = CreateStorage(header.Size);
-            try
-            {
-                using var source = new CabEntryStream(decoder, header.Size);
-                await source
-                    .CopyToAsync(data, Constants.BufferSize, cancellationToken)
-                    .ConfigureAwait(false);
-                _data = data;
-            }
-            catch
-            {
-                await data.DisposeAsync().ConfigureAwait(false);
-                throw;
-            }
+            return BeginCopy(decoder, header.Size, CreateStorage(header.Size));
+        }
+        if (_data.Length != header.Size)
+        {
+            throw new IncompleteArchiveException("The shared cabinet file was not fully read.");
         }
         _data.Position = 0;
         return SharpCompressStream.CreateNonDisposing(_data);
     }
 
-    public void Dispose() => _data?.Dispose();
+    // EntryStream drains healthy partial reads on disposal, completing the cache
+    // before another entry in this group can replay it.
+    internal CabEntryStream BeginCopy(CabFolderDecoder decoder, uint size, Stream storage)
+    {
+        _data = storage;
+        _owner = decoder;
+        return new CabEntryStream(decoder, size, storage);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            var data = _data;
+            _data = null;
+            data?.Dispose();
+        }
+        catch when (_owner is { IsFaulted: true })
+        {
+            // A failed flush must not replace the original read or cache write error.
+        }
+    }
 }
