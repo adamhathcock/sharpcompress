@@ -204,21 +204,72 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
                 );
             }
 
-            // Entry boundaries do not end a solid folder's decoder. Its buffered input must
-            // remain intact until the reader advances to another folder or is disposed.
-            return new EntryStream(
+            return CreateFolderEntryStream(_currentFolderStream, entry.Size);
+        }
+
+        protected override async ValueTask<EntryStream> GetEntryStreamAsync(
+            CancellationToken cancellationToken = default
+        )
+        {
+            var entry = _currentEntry.NotNull("currentEntry is not null");
+            if (entry.IsDirectory)
+            {
+                return CreateEntryStream(Stream.Null);
+            }
+
+            var folder = entry.FilePart.Folder;
+
+            // If folder is null (empty stream entry), return empty stream
+            if (folder is null)
+            {
+                return CreateEntryStream(Stream.Null);
+            }
+
+            // Check if we're starting a new folder - dispose old folder stream if needed
+            if (folder != _currentFolder)
+            {
+                if (_currentFolderStream is IAsyncDisposable asyncDisposable)
+                {
+                    await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    _currentFolderStream?.Dispose();
+                }
+                _currentFolderStream = null;
+                _currentFolder = folder;
+            }
+
+            // Create the folder stream once per folder. LZMA, PPMd and BZip2 read their first
+            // input bytes here, so this uses the async decoders. Like the archive entries'
+            // OpenEntryStreamAsync, it decodes sequentially: the parallel LZMA2 decoder reads
+            // the input synchronously.
+            if (_currentFolderStream is null)
+            {
+                _currentFolderStream = await _archive
+                    ._database!.GetFolderStreamAsync(
+                        _archive.Volumes.Single().Stream,
+                        folder,
+                        _archive._database.PasswordProvider,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+
+            return CreateFolderEntryStream(_currentFolderStream, entry.Size);
+        }
+
+        // Entry boundaries do not end a solid folder's decoder. Its buffered input must
+        // remain intact until the reader advances to another folder or is disposed.
+        private EntryStream CreateFolderEntryStream(Stream folderStream, long size) =>
+            new(
                 this,
-                new ReadOnlySubStream(_currentFolderStream, entry.Size, leaveOpen: true)
+                new ReadOnlySubStream(folderStream, size, leaveOpen: true)
                 {
                     ThrowOnEarlyEnd = true,
                 },
                 rewindDecoderOnDispose: false
             );
-        }
-
-        protected override ValueTask<EntryStream> GetEntryStreamAsync(
-            CancellationToken cancellationToken = default
-        ) => new(GetEntryStream());
 
         public override void Dispose()
         {
