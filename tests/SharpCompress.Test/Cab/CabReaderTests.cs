@@ -195,6 +195,7 @@ public class CabReaderTests : ReaderTests
     [Theory]
     [InlineData("bcd", "bcd", "bcd")]
     [InlineData(null, "bcd", "bcd")]
+    [InlineData(null, null, "bcd")]
     [InlineData("bcd", null, "bcd")]
     [InlineData(null, null, null)]
     public Task Cab_FilesWithSharedData(string? first, string? second, string? third) =>
@@ -212,6 +213,243 @@ public class CabReaderTests : ReaderTests
             ("third", third),
             ("next", "e")
         );
+
+    [Fact]
+    public Task Cab_MsZip_ShortBlocksKeepEarlierHistory()
+    {
+        // Raw DEFLATE with a preset dictionary: the third block references both predecessors.
+        byte[][] packed =
+        [
+            [67, 75, 203, 72, 205, 201, 201, 87, 40, 207, 47, 202, 73, 1, 0],
+            [67, 75, 83, 84, 4, 0],
+            [67, 75, 203, 64, 230, 0, 0],
+        ];
+        var input = new CabTestArchive { WriteChecksums = false }
+            .Folder(0, packed)
+            .File("a", 26)
+            .Build();
+        var bytes = input.GetBuffer();
+        bytes[36 + 6] = 1;
+        var start = BitConverter.ToInt32(bytes, 36);
+        var lengths = new byte[] { 11, 2, 13 };
+        for (var i = 0; i < packed.Length; i++)
+        {
+            bytes[start + 6] = lengths[i];
+            start += 8 + packed[i].Length;
+        }
+        return AssertEntriesAsync(input, null, ("a", "hello world!!hello world!!"));
+    }
+
+    [Fact]
+    public async Task Cab_SharedPrefix_DisposeCompletesCacheAndAdvances()
+    {
+        var block = new string('a', 32768);
+        var blocks = Enumerable.Repeat(block, 33).Append("z").ToArray();
+        var size = 33 * block.Length;
+        using var input = new CabTestArchive()
+            .MsZip(blocks)
+            .File("first", size)
+            .File("second", size)
+            .File("next", 1, size)
+            .Build();
+        await using var source = new AsyncOnlyStream(input);
+        await using var reader = await CabReader.OpenAsyncReader(source);
+        Assert.True(await reader.MoveToNextEntryAsync());
+        var start = input.Position;
+        await using (var entry = await reader.OpenEntryStreamAsync())
+        {
+            Assert.Equal(start, input.Position);
+            var bytes = new byte[3];
+            Assert.Equal(1, await entry.ReadAsync(bytes, 1, 1));
+            Assert.Equal(new byte[] { 0, 97, 0 }, bytes);
+            Assert.InRange(input.Position, start + 1, input.Length - 2);
+        }
+        var end = input.Position;
+        Assert.True(await reader.MoveToNextEntryAsync());
+        using var output = new MemoryStream();
+        await reader.WriteEntryToAsync(output);
+        Assert.Equal(new string('a', size), Encoding.ASCII.GetString(output.ToArray()));
+        Assert.Equal(end, input.Position);
+        Assert.True(await reader.MoveToNextEntryAsync());
+        using var next = new MemoryStream();
+        await reader.WriteEntryToAsync(next);
+        Assert.Equal("z", Encoding.ASCII.GetString(next.ToArray()));
+    }
+
+    [Fact]
+    public async Task Cab_SharedFlushAndDisposeFail_PreservesFirstError()
+    {
+        using var input = new CabTestArchive().Stored("abc").File("a", 3).Build();
+        var source = new CabInput(input);
+        var header = await CabHeader.ReadAsync(
+            source,
+            new ReaderOptions().ArchiveEncoding,
+            default
+        );
+        using var decoder = new CabFolderDecoder(source, header.Files[0].Folder);
+        var storage = new FailingStorage();
+        var error = await Assert.ThrowsAsync<IOException>(async () =>
+        {
+            using var cache = new CabSharedData();
+            using var entry = cache.BeginCopy(decoder, 3, storage);
+            await entry.ReadAsync(new byte[3], 0, 3);
+        });
+        Assert.Equal("flush", error.Message);
+        Assert.Equal(1, storage.DisposeCount);
+        Assert.True(decoder.IsFaulted);
+    }
+
+    private sealed class FailingStorage : MemoryStream
+    {
+        internal int DisposeCount { get; private set; }
+
+        public override Task FlushAsync(CancellationToken cancellationToken) =>
+            Task.FromException(new IOException("flush"));
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            DisposeCount++;
+            throw new IOException("dispose");
+        }
+    }
+
+    [Fact]
+    public async Task Cab_SharedReadCancelledDuringBlock_DoesNotDrain()
+    {
+        using var input = new CabTestArchive()
+            .MsZip("abc", "def")
+            .File("a", 6)
+            .File("b", 6)
+            .Build();
+        using var cancellation = new CancellationTokenSource();
+        await using var source = new CancellingInput(input, cancellation);
+        await using var reader = await CabReader.OpenAsyncReader(source);
+        Assert.True(await reader.MoveToNextEntryAsync());
+        var position = input.Position;
+        await using (var entry = await reader.OpenEntryStreamAsync())
+        {
+            source.CancelOnRead = true;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                await entry.ReadAsync(new byte[1], 0, 1, cancellation.Token)
+            );
+        }
+        Assert.Equal(position, input.Position);
+    }
+
+    private sealed class CancellingInput(Stream input, CancellationTokenSource cancellation)
+        : AsyncOnlyStream(input)
+    {
+        internal bool CancelOnRead { get; set; }
+
+        public override async Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        )
+        {
+            await Task.Yield();
+            if (CancelOnRead)
+            {
+                cancellation.Cancel();
+            }
+            return await base.ReadAsync(buffer, offset, count, cancellationToken);
+        }
+
+#if NET8_0_OR_GREATER
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Yield();
+            if (CancelOnRead)
+            {
+                cancellation.Cancel();
+            }
+            return await base.ReadAsync(buffer, cancellationToken);
+        }
+#endif
+    }
+
+    [Fact]
+    public Task Cab_NamesCrossReadAheadBoundary() =>
+        AssertEntriesAsync(
+            new CabTestArchive()
+                .Stored("ab")
+                .File(new string('a', 1000), 1)
+                .File(new string('b', 1023), 1, 1)
+                .Build(),
+            null,
+            (new string('a', 1000), "a"),
+            (new string('b', 1023), "b")
+        );
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cab_StreamOwnership(bool leaveOpen)
+    {
+        var options = new ReaderOptions { LeaveStreamOpen = leaveOpen };
+        var archive = new CabTestArchive().Stored("abc").File("a", 3);
+        using var input = archive.Build();
+        using (var reader = CabReader.OpenReader(input, options))
+        {
+            Assert.True(reader.MoveToNextEntry());
+        }
+        Assert.Equal(leaveOpen, input.CanRead);
+        using var asyncInput = archive.Build();
+        await using (var reader = await CabReader.OpenAsyncReader(asyncInput, options))
+        {
+            Assert.True(await reader.MoveToNextEntryAsync());
+        }
+        Assert.Equal(leaveOpen, asyncInput.CanRead);
+    }
+
+#if NET8_0_OR_GREATER
+    [Fact]
+    public void Cab_ListManyFolders_DoesNotAllocateHistoryPerFolder()
+    {
+        var archive = new CabTestArchive();
+        for (ushort i = 0; i < 100; i++)
+        {
+            archive.Stored("x").File("a", 1, folder: i);
+        }
+        using var input = archive.Build();
+        using var reader = CabReader.OpenReader(input);
+        Assert.True(reader.MoveToNextEntry());
+        var position = input.Position;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var count = 1;
+        while (reader.MoveToNextEntry())
+        {
+            count++;
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(100, count);
+        Assert.Equal(position, input.Position);
+        Assert.True(allocated < 1024 * 1024, $"Listing allocated {allocated} bytes.");
+    }
+#endif
+
+    [Fact]
+    public async Task Cab_SharedBlockFailure_PreservesErrorWithEntryChecksDisabled()
+    {
+        using var input = new CabTestArchive().Stored("ab", "cd").File("a", 4).File("b", 4).Build();
+        input.GetBuffer()[input.Length - 1] ^= 1;
+        await using var reader = await CabReader.OpenAsyncReader(
+            input,
+            new ReaderOptions { CheckCrc = false, LeaveStreamOpen = true }
+        );
+        Assert.True(await reader.MoveToNextEntryAsync());
+        var ex = await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+        {
+            await using var entry = await reader.OpenEntryStreamAsync();
+            await entry.CopyToAsync(Stream.Null);
+        });
+        Assert.Contains("checksum", ex.Message);
+    }
 
     [Fact]
     public Task Cab_LargeSharedFile_ReplaysAndAdvances()
@@ -301,7 +539,7 @@ public class CabReaderTests : ReaderTests
 
     [Fact]
     public Task Cab_FileLongerThanFolder_Throws() =>
-        AssertThrowsAsync<InvalidFormatException>(
+        AssertThrowsAsync<IncompleteArchiveException>(
             new CabTestArchive().Stored("abc").File("a", 4).Build()
         );
 

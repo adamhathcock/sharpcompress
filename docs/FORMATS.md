@@ -65,7 +65,7 @@
 - MSZIP uses DEFLATE with history shared across blocks. Entries report `CompressionType.Deflate`.
 - Entries are returned in the order of their data, which can differ from the order in the file table.
 - Skipped entries are only decompressed if a later entry of the same folder is read.
-- When multiple entries share data, opening one caches the uncompressed file for replay. Files up to 1 MiB use memory. Larger shared files require writable temporary storage and enough disk space for one copy. The reader deletes the temporary file when it advances past the group or is disposed.
+- When multiple entries share data, the reader caches the first copy as it is read. Disposing a partially read entry completes the copy unless the reader is cancelled or faulted. Files up to 1 MiB use memory. Larger shared files require writable temporary storage and enough disk space for one copy. The reader deletes the temporary file when it advances past the group or is disposed.
 - The decoder verifies nonzero block checksums even when `CheckCrc` is disabled. Cabinets have no per-file checksum, so `Crc` is `null`. `CompressedSize` is zero because the files of a folder are compressed together.
 - InstallShield files with the extension `.cab` are a different format and are not supported.
 

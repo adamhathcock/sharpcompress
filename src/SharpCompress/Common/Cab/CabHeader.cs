@@ -1,7 +1,6 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -78,6 +77,7 @@ internal sealed partial class CabHeader
         {
             throw new InvalidFormatException("Not a cabinet file (wrong signature).");
         }
+        var dataOffset = UInt32At(buffer, 8);
         var filesOffset = UInt32At(buffer, 16);
         var majorVersion = buffer[25];
         var folderCount = UInt16At(buffer, 26);
@@ -106,7 +106,9 @@ internal sealed partial class CabHeader
             ((flags & HasPreviousCabinet) != 0 ? 2 : 0) + ((flags & HasNextCabinet) != 0 ? 2 : 0);
         for (var i = 0; i < strings; i++)
         {
-            await ReadStringAsync(input, buffer, cancellationToken).ConfigureAwait(false);
+            await input
+                .ReadStringAsync(buffer, filesOffset, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         var folders = new CabFolder[folderCount];
@@ -121,12 +123,18 @@ internal sealed partial class CabHeader
                 (CabCompressionMethod)(UInt16At(buffer, 6) & 0xF),
                 blockReserve
             );
+            if (folders[i].BlockCount > 0)
+            {
+                dataOffset = Math.Min(dataOffset, folders[i].DataOffset);
+            }
         }
 
         await input.SkipToAsync(filesOffset, cancellationToken).ConfigureAwait(false);
         var files = new List<CabFileHeader>(fileCount);
+        var sorted = true;
         for (var i = 0; i < fileCount; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             await input.ReadExactAsync(buffer, FileSize, cancellationToken).ConfigureAwait(false);
             var size = UInt32At(buffer, 0);
             var offset = UInt32At(buffer, 4);
@@ -134,7 +142,8 @@ internal sealed partial class CabHeader
             var date = UInt16At(buffer, 10);
             var time = UInt16At(buffer, 12);
             var attributes = UInt16At(buffer, 14);
-            var nameLength = await ReadStringAsync(input, buffer, cancellationToken)
+            var nameLength = await input
+                .ReadStringAsync(buffer, dataOffset, cancellationToken)
                 .ConfigureAwait(false);
 
             var fromPrevious = IsContinuedFromPrevious(folderIndex);
@@ -156,45 +165,33 @@ internal sealed partial class CabHeader
                     Utility.DosDateToDateTime(date, time, useFallback: false),
                     attributes,
                     fromPrevious,
-                    toNext
+                    toNext,
+                    i
                 )
             );
+            if (sorted && i > 0 && CompareFiles(files[i - 1], files[i]) > 0)
+            {
+                sorted = false;
+            }
         }
 
         // Cabinets are read forward only, so the entries have to follow the order of the data.
+        if (!sorted)
+        {
+            files.Sort(CompareFiles);
+        }
         return new CabHeader(
             (flags & HasPreviousCabinet) == 0,
             (flags & (HasPreviousCabinet | HasNextCabinet)) != 0,
             files
-                .OrderBy(x => x.Folder.DataOffset)
-                .ThenBy(x => x.Offset)
-                .ThenBy(x => x.Size)
-                .ToList()
         );
     }
 
-    /// <summary>
-    /// Reads a null-terminated string into the buffer and returns its length.
-    /// </summary>
-    [Zomp.SyncMethodGenerator.CreateSyncVersion]
-    private static async ValueTask<int> ReadStringAsync(
-        CabInput input,
-        byte[] buffer,
-        CancellationToken cancellationToken
-    )
-    {
-        var single = new byte[1];
-        for (var length = 0; length < MaxStringLength; length++)
-        {
-            await input.ReadExactAsync(single, 1, cancellationToken).ConfigureAwait(false);
-            if (single[0] == 0)
-            {
-                return length;
-            }
-            buffer[length] = single[0];
-        }
-        throw new InvalidFormatException("A name in the cabinet header is too long.");
-    }
+    // List.Sort is unstable; keep aliases in their original table order.
+    private static int CompareFiles(CabFileHeader a, CabFileHeader b) =>
+        (a.Folder.DataOffset, a.Offset, a.Size, a.Index).CompareTo(
+            (b.Folder.DataOffset, b.Offset, b.Size, b.Index)
+        );
 
     private static bool IsContinuedFromPrevious(ushort folderIndex) =>
         folderIndex is ContinuedFromPrevious or ContinuedPreviousAndNext;
