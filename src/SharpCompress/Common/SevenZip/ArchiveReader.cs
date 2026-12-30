@@ -1553,15 +1553,8 @@ internal partial class ArchiveReader
             throw new ArchiveOperationException();
         }
 
-        var skipCount = fileIndex - firstFileIndex;
-        long skipSize = 0;
-        for (var i = 0; i < skipCount; i++)
-        {
-            skipSize += db._files[firstFileIndex + i].Size;
-        }
-
         var s = GetCachedDecoderStream(db, folderIndex);
-        s.Position = skipSize;
+        s.Position = db._files[fileIndex].OffsetInFolder;
         return new ReadOnlySubStream(s, db._files[fileIndex].Size);
     }
 
