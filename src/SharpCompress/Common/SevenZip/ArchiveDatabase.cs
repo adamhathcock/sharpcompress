@@ -224,11 +224,9 @@ internal partial class ArchiveDatabase
             return false;
         }
 
-        // A file handle is not sufficient by itself: packStart is an offset in this stream's
-        // logical byte sequence. Only use positional I/O when that sequence is exactly one file.
-        // In particular, SourceStream concatenates multipart archives, where a logical offset
-        // cannot be passed directly to a handle for just one physical part.
-        if (!TryGetPositionallyEquivalentInputFile(stream, out var inputFile))
+        // packStart is an offset in the logical byte sequence of this stream, so positional I/O
+        // needs that sequence to be exactly one file.
+        if (!RandomAccessStream.TryGetFile(stream, out var inputFile))
         {
             return false;
         }
@@ -282,41 +280,6 @@ internal partial class ArchiveDatabase
 
         tempFile.Position = 0;
         decodedStream = tempFile;
-        return true;
-    }
-
-    private static bool TryGetPositionallyEquivalentInputFile(
-        Stream stream,
-        [NotNullWhen(true)] out FileStream? inputFile
-    )
-    {
-        inputFile = null;
-
-        if (stream is FileStream fileStream)
-        {
-            inputFile = fileStream;
-            return true;
-        }
-
-        // Volume wraps caller-owned streams in this non-disposing passthrough wrapper. It does
-        // not change positions, so its single SourceStream input can still be used safely.
-        if (stream is SharpCompressStream { IsPassthrough: true } passthrough)
-        {
-            stream = passthrough.BaseStream();
-        }
-
-        if (stream is not SourceStream sourceStream)
-        {
-            return false;
-        }
-
-        var streams = sourceStream.Streams.Take(2).ToArray();
-        if (streams.Length != 1 || streams[0] is not FileStream sourceFile)
-        {
-            return false;
-        }
-
-        inputFile = sourceFile;
         return true;
     }
 #endif
