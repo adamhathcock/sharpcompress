@@ -259,56 +259,49 @@ internal static class Lzma2ParallelDecoder
             new ParallelOptions { MaxDegreeOfParallelism = maxDegreeOfParallelism },
             block =>
             {
-                var input = bufferPool.Rent(BlockInputBufferSize);
+                using var packStream = new RandomAccessStream(
+                    inputHandle,
+                    checked(packStart + block.PackOffset),
+                    block.PackLen,
+                    BlockInputBufferSize,
+                    bufferPool
+                );
+                using var lzma = LzmaStream.Create(
+                    lzma2Props,
+                    packStream,
+                    block.PackLen,
+                    block.UnpackLen,
+                    leaveOpen: true
+                );
+
+                var bufferSize = checked(
+                    (int)Math.Min(Math.Max(block.UnpackLen, 1), BlockOutputBufferSize)
+                );
+                var buffer = bufferPool.Rent(bufferSize);
                 try
                 {
-                    using var packStream = new RandomAccessStream(
-                        inputHandle,
-                        checked(packStart + block.PackOffset),
-                        block.PackLen,
-                        input
-                    );
-                    using var lzma = LzmaStream.Create(
-                        lzma2Props,
-                        packStream,
-                        block.PackLen,
-                        block.UnpackLen,
-                        leaveOpen: true
-                    );
-
-                    var bufferSize = checked(
-                        (int)Math.Min(Math.Max(block.UnpackLen, 1), BlockOutputBufferSize)
-                    );
-                    var buffer = bufferPool.Rent(bufferSize);
-                    try
+                    long total = 0;
+                    while (total < block.UnpackLen)
                     {
-                        long total = 0;
-                        while (total < block.UnpackLen)
+                        var toRead = (int)Math.Min(bufferSize, block.UnpackLen - total);
+                        var read = lzma.Read(buffer, 0, toRead);
+                        if (read <= 0)
                         {
-                            var toRead = (int)Math.Min(bufferSize, block.UnpackLen - total);
-                            var read = lzma.Read(buffer, 0, toRead);
-                            if (read <= 0)
-                            {
-                                throw new EndOfStreamException(
-                                    $"LZMA2 block at unpack offset {block.UnpackOffset:N0} ended early after {total:N0}/{block.UnpackLen:N0} bytes."
-                                );
-                            }
-                            RandomAccess.Write(
-                                outputHandle,
-                                buffer.AsSpan(0, read),
-                                checked(block.UnpackOffset + total)
+                            throw new EndOfStreamException(
+                                $"LZMA2 block at unpack offset {block.UnpackOffset:N0} ended early after {total:N0}/{block.UnpackLen:N0} bytes."
                             );
-                            total += read;
                         }
-                    }
-                    finally
-                    {
-                        bufferPool.Return(buffer, clearArray: true);
+                        RandomAccess.Write(
+                            outputHandle,
+                            buffer.AsSpan(0, read),
+                            checked(block.UnpackOffset + total)
+                        );
+                        total += read;
                     }
                 }
                 finally
                 {
-                    bufferPool.Return(input, clearArray: true);
+                    bufferPool.Return(buffer, clearArray: true);
                 }
             }
         );

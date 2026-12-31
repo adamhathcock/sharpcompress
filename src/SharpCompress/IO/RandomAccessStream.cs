@@ -1,5 +1,6 @@
 #if !LEGACY_DOTNET
 using System;
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
@@ -13,26 +14,39 @@ namespace SharpCompress.IO;
 /// <summary>
 /// Reads a range of a file through a handle that other streams can use at the same time. Each
 /// instance keeps its own position, so workers do not need a lock or a second file handle.
-/// The caller owns the handle and the buffer.
+/// The caller owns the handle and must dispose the stream to return its buffer to the pool.
 /// </summary>
 internal sealed partial class RandomAccessStream : Stream
 {
+    // Decoders with their own input buffer read at least this much. A second copy has no use.
+    private const int DirectReadSize = 4096;
+
     private readonly SafeFileHandle _handle;
     private readonly long _start;
     private readonly long _length;
-    private readonly byte[] _buffer;
+    private readonly int _bufferSize;
+    private readonly ArrayPool<byte> _pool;
+    private byte[]? _buffer;
     private long _bufferStart;
     private int _bufferLength;
     private long _position;
+    private bool _isDisposed;
 
-    internal RandomAccessStream(SafeFileHandle handle, long start, long length, byte[] buffer)
+    internal RandomAccessStream(
+        SafeFileHandle handle,
+        long start,
+        long length,
+        int bufferSize,
+        ArrayPool<byte>? pool = null
+    )
     {
         ThrowHelper.ThrowIfNegative(length);
 
         _handle = handle;
         _start = start;
         _length = length;
-        _buffer = buffer;
+        _bufferSize = bufferSize;
+        _pool = pool ?? ArrayPool<byte>.Shared;
     }
 
     /// <summary>
@@ -72,8 +86,8 @@ internal sealed partial class RandomAccessStream : Stream
         return true;
     }
 
-    public override bool CanRead => true;
-    public override bool CanSeek => true;
+    public override bool CanRead => !_isDisposed;
+    public override bool CanSeek => !_isDisposed;
     public override bool CanWrite => false;
     public override long Length => _length;
 
@@ -102,11 +116,25 @@ internal sealed partial class RandomAccessStream : Stream
         CancellationToken cancellationToken = default
     )
     {
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+
         var total = 0;
-        while (
-            total < buffer.Length && await FillBufferAsync(cancellationToken).ConfigureAwait(false)
-        )
+        while (total < buffer.Length)
         {
+            if (!IsPositionBuffered)
+            {
+                if (buffer.Length - total >= DirectReadSize)
+                {
+                    var read = await ReadFileAsync(buffer[total..], cancellationToken)
+                        .ConfigureAwait(false);
+                    _position += read;
+                    return total + read;
+                }
+                if (!await FillBufferAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    break;
+                }
+            }
 #if SYNC_ONLY
             total += CopyBuffered(buffer[total..]);
 #else
@@ -118,11 +146,13 @@ internal sealed partial class RandomAccessStream : Stream
 
     public override int ReadByte()
     {
-        if (!FillBuffer())
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+        if (!IsPositionBuffered && !FillBuffer())
         {
             return -1;
         }
-        var value = _buffer[(int)(_position - _bufferStart)];
+        var value = _buffer![(int)(_position - _bufferStart)];
         _position++;
         return value;
     }
@@ -148,6 +178,23 @@ internal sealed partial class RandomAccessStream : Stream
     public override void Write(byte[] buffer, int offset, int count) =>
         throw new NotSupportedException();
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_isDisposed)
+        {
+            _isDisposed = true;
+            if (_buffer is not null)
+            {
+                _pool.Return(_buffer, clearArray: true);
+                _buffer = null;
+            }
+        }
+        base.Dispose(disposing);
+    }
+
+    private bool IsPositionBuffered =>
+        _position >= _bufferStart && _position - _bufferStart < _bufferLength;
+
     private int CopyBuffered(Span<byte> destination)
     {
         var offset = (int)(_position - _bufferStart);
@@ -161,26 +208,35 @@ internal sealed partial class RandomAccessStream : Stream
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<bool> FillBufferAsync(CancellationToken cancellationToken)
     {
-        if (_position >= _bufferStart && _position - _bufferStart < _bufferLength)
-        {
-            return true;
-        }
-        if (_position >= _length)
-        {
-            return false;
-        }
-
+        _buffer ??= _pool.Rent(_bufferSize);
         // A failed read must not leave the old range pointing at changed bytes.
         _bufferLength = 0;
         _bufferStart = _position;
-        var requested = (int)Math.Min(_buffer.Length, _length - _position);
+        // The rented array can be longer than the size that suits the caller.
+        _bufferLength = await ReadFileAsync(_buffer.AsMemory(0, _bufferSize), cancellationToken)
+            .ConfigureAwait(false);
+        return _bufferLength > 0;
+    }
+
+    /// <summary>
+    /// Reads at the current position without moving it, until the destination is full or the
+    /// range ends.
+    /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<int> ReadFileAsync(
+        Memory<byte> destination,
+        CancellationToken cancellationToken
+    )
+    {
+        var requested = (int)Math.Clamp(_length - _position, 0, destination.Length);
         var total = 0;
         while (total < requested)
         {
             var read = await RandomAccess
                 .ReadAsync(
                     _handle,
-                    _buffer.AsMemory(total, requested - total),
+                    destination[total..requested],
                     checked(_start + _position + total),
                     cancellationToken
                 )
@@ -191,9 +247,7 @@ internal sealed partial class RandomAccessStream : Stream
             }
             total += read;
         }
-
-        _bufferLength = total;
-        return total > 0;
+        return total;
     }
 }
 #endif

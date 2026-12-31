@@ -7,9 +7,9 @@ namespace SharpCompress.Common.Zip;
 
 internal partial class SeekableZipFilePart : ZipFilePart
 {
-    private const int LocalHeaderBufferSize = 512;
-    private const int MinDataBufferSize = 4096;
-    private const int MaxDataBufferSize = 1 << 16;
+    private const int LocalHeaderAllowance = 512;
+    private const int MinInputBufferSize = 4096;
+    private const int MaxInputBufferSize = 1 << 16;
 
     private bool _isLocalHeaderLoaded;
     private readonly SeekableZipHeaderFactory _headerFactory;
@@ -43,15 +43,19 @@ internal partial class SeekableZipFilePart : ZipFilePart
 
     protected override Stream CreateBaseStream()
     {
-        // A small entry does not need a full buffer.
-        var bufferSize = (int)
-            Math.Min(Math.Max(Header.CompressedSize, MinDataBufferSize), MaxDataBufferSize);
-        var stream = OpenInput(bufferSize);
-        stream.Position = Header.DataStartPosition.NotNull();
+        BaseStream.Position = Header.DataStartPosition.NotNull();
 
-        return stream;
+        return BaseStream;
     }
 
-    private Stream OpenInput(int bufferSize) =>
-        _openIndependentInput?.Invoke(bufferSize) ?? BaseStream;
+    // One read gets the local header and all data of a small entry.
+    private int GetInputBufferSize()
+    {
+        var dataSize = Math.Min(_directoryEntryHeader.CompressedSize, MaxInputBufferSize);
+        return (int)
+            Math.Min(
+                Math.Max(dataSize + LocalHeaderAllowance, MinInputBufferSize),
+                MaxInputBufferSize
+            );
+    }
 }

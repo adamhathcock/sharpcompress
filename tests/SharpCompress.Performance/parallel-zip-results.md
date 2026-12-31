@@ -32,3 +32,18 @@ ratios as a guide only.
   as well.
 - 7z LZMA2 decoding now shares the positional input stream. Its time did not change:
   medians of 101 and 132 ms before, 106 and 111 ms after.
+
+## Pooled input buffers
+
+The table above was measured before the input buffers were pooled. This table compares
+parallel extraction before and after that change, on the same machine. Each time is the
+range of the medians of 2 runs, or 6 runs for small files with async.
+
+| Archive | Time before | Time after | Allocated before | Allocated after |
+| --- | ---: | ---: | ---: | ---: |
+| 2,000 files of 4 KB, Deflate | 909–970 ms | 937–978 ms | 25.4 MiB | 16.6 MiB |
+| 2,000 files of 4 KB, Deflate, async | 908–1,099 ms | 913–1,062 ms | 29.2 MiB | 20.4 MiB |
+| 8 files of 32 MiB, Deflate | 248–254 ms | 240–249 ms | 0.6 MiB | 0.1 MiB |
+| 8 files of 32 MiB, stored | 115–117 ms | 99 ms | 0.6 MiB | 0.1 MiB |
+| 16 files of 4 MiB, LZMA | 166–168 ms | 136–137 ms | 1.2–1.7 MiB | 0.2 MiB |
+| 16 files of 4 MiB, LZMA, async | 336–342 ms | 341–349 ms | 3.8–4.2 MiB | 2.2–2.9 MiB |

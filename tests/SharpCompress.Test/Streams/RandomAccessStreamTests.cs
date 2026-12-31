@@ -5,10 +5,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using SharpCompress.IO;
 using SharpCompress.Readers;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class RandomAccessStreamTests : TestBase
 {
     private readonly byte[] _data = Enumerable.Range(0, 1000).Select(i => (byte)(i * 7)).ToArray();
@@ -26,7 +28,7 @@ public class RandomAccessStreamTests : TestBase
     public async Task Read_AfterSeek_ReturnsTheRequestedRange(bool useAsync)
     {
         using var file = CreateFile();
-        using var stream = new RandomAccessStream(file.SafeFileHandle, 100, 800, new byte[64]);
+        using var stream = new RandomAccessStream(file.SafeFileHandle, 100, 800, 64);
 
         foreach (var position in new[] { 0, 500, 510, 480, 799, 0 })
         {
@@ -49,8 +51,8 @@ public class RandomAccessStreamTests : TestBase
     public void Read_FromTwoStreams_KeepsSeparatePositions()
     {
         using var file = CreateFile();
-        using var first = new RandomAccessStream(file.SafeFileHandle, 0, 1000, new byte[16]);
-        using var second = new RandomAccessStream(file.SafeFileHandle, 0, 1000, new byte[16]);
+        using var first = new RandomAccessStream(file.SafeFileHandle, 0, 1000, 16);
+        using var second = new RandomAccessStream(file.SafeFileHandle, 0, 1000, 16);
         second.Position = 500;
 
         for (var i = 0; i < 100; i++)
@@ -58,6 +60,53 @@ public class RandomAccessStreamTests : TestBase
             Assert.Equal(_data[i], first.ReadByte());
             Assert.Equal(_data[500 + i], second.ReadByte());
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dispose_ReturnsTheBufferOnce(bool useAsync)
+    {
+        using var file = CreateFile();
+        using var recorder = new SharedArrayPoolRecorder();
+        var stream = new RandomAccessStream(file.SafeFileHandle, 0, 1000, 64);
+        Assert.Equal(_data[0], stream.ReadByte());
+
+        for (var i = 0; i < 2; i++)
+        {
+            if (useAsync)
+            {
+                await stream.DisposeAsync();
+            }
+            else
+            {
+                stream.Dispose();
+            }
+        }
+
+        Assert.Equal(1, recorder.RentCount);
+        recorder.AssertAllReturned();
+        Assert.Throws<ObjectDisposedException>(() => stream.ReadByte());
+        Assert.Throws<ObjectDisposedException>(() => stream.Read(new byte[10]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Read_LargeRequest_DoesNotUseABuffer(bool useAsync)
+    {
+        using var file = CreateFile();
+        using var recorder = new SharedArrayPoolRecorder();
+        using var stream = new RandomAccessStream(file.SafeFileHandle, 100, 800, 64);
+        var buffer = new byte[5000];
+
+        var read = useAsync
+            ? await stream.ReadAsync(buffer, TestContext.Current.CancellationToken)
+            : stream.Read(buffer);
+
+        Assert.Equal(_data[100..900], buffer[..read]);
+        Assert.Equal(800, stream.Position);
+        Assert.Equal(0, recorder.RentCountOf<byte>());
     }
 
     [Fact]

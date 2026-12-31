@@ -12,7 +12,7 @@ Stage 5 needs a decision for each format.
 ## Stages (one commit or PR each)
 0. **Branch.** Create `perf/parallel-entry-extraction` from `perf/optimization-review`. Commit this plan as `docs/parallel-extraction.md` and link it from `docs/roadmap.md`.
 1. **Shared positional input, no behaviour change.** Move `RandomAccessBlockStream` out of `Lzma2ParallelDecoder` and `TryGetPositionallyEquivalentInputFile` out of `ArchiveDatabase` into `IO/`. Add seek and async reads. 7z uses the moved code.
-2. **Independent ZIP entries.** With parallelism on and a single-file archive, `SeekableZipFilePart` opens its own positional stream for each open. Its buffer is sized to the entry and not pooled, because not every decoder disposes its input. Cover both `LoadEntries` and `LoadEntriesAsync`.
+2. **Independent ZIP entries.** With parallelism on and a single-file archive, `SeekableZipFilePart` opens its own positional stream for each open. The stream rents its buffer from the shared pool, with a size that suits the entry, and does not use it for large reads. Not every decoder disposes its input, so the entry stream disposes the decoder and then the input. Cover both `LoadEntries` and `LoadEntriesAsync`.
    - Add `internal virtual bool CanOpenConcurrently => false` to `Entry`; `ZipEntry` overrides it. No public API change.
 3. **Parallel extraction** in `Services/ArchiveExtractor` (sync and async), up to `min(ProcessorCount, 32)` workers, as 7z does.
    - First pass, in order on the calling thread: list entries, check paths, create directories. Workers then write files and repeat the link checks.

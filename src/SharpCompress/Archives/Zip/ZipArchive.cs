@@ -136,8 +136,7 @@ public partial class ZipArchive
             // FileStream flushes its buffer to expose the handle, so workers must not do this.
             var handle = file.SafeFileHandle;
             var length = file.Length;
-            // The decoders do not all dispose their input, so the buffer is not pooled.
-            return bufferSize => new RandomAccessStream(handle, 0, length, new byte[bufferSize]);
+            return bufferSize => new RandomAccessStream(handle, 0, length, bufferSize);
         }
 #endif
         return null;
