@@ -60,6 +60,13 @@ internal sealed partial class ArchiveExtractor(
             destinationDirectory
         );
 
+#if !LEGACY_DOTNET
+        if (TryExtractInParallel(archive, fullDestinationDirectoryPath, options, budget, progress))
+        {
+            return;
+        }
+#endif
+
         var totalBytes = progress is not null ? archive.TotalUncompressedSize : 0L;
         var bytesRead = 0L;
 
