@@ -453,6 +453,7 @@ internal sealed partial class ArchiveInspector(
                 : null,
             isSolid,
             solidStreamCount,
+            GetParallelExtractionSupport(archive.Type, physicalPartCount, entryArray),
             GetEncryptionScope(hasEncryptedHeaders, hasEncryptedEntries),
             hasEncryptedHeaders || hasEncryptedEntries,
             GetIsMultiVolume(archive.Type, volumeArray),

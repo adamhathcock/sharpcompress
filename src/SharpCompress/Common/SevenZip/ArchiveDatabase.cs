@@ -205,21 +205,7 @@ internal partial class ArchiveDatabase
             return false;
         }
 
-        // Only a lone, unchained LZMA2 coder can be split into independently-decodable blocks.
-        // Any bind pairs (BCJ/delta filters, etc.) or additional coders (e.g. AES encryption)
-        // mean the folder's bytes depend on more than just this one LZMA2 stream.
-        if (
-            folder._coders.Count != 1
-            || folder._coders[0]._methodId != CMethodId.K_LZMA2
-            || folder._packStreams.Count != 1
-            || folder._bindPairs.Count != 0
-        )
-        {
-            return false;
-        }
-
-        var props = folder._coders[0]._props;
-        if (props is null || props.Length == 0)
+        if (!folder.IsPlainLzma2)
         {
             return false;
         }
@@ -255,7 +241,7 @@ internal partial class ArchiveDatabase
             tempFile.SetLength(unpackSize);
             Lzma2ParallelDecoder.DecodeBlocksParallel(
                 inputFile.SafeFileHandle,
-                props,
+                folder._coders[0]._props.NotNull(),
                 packStart,
                 blocks,
                 tempFile.SafeFileHandle,

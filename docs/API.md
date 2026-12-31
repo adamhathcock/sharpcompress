@@ -644,6 +644,29 @@ Parallel extraction differs from sequential extraction in these ways:
 
 `MaxEntryBytes` and `MaxTotalBytes` apply in the same way.
 
+`ArchiveInformation.SupportsParallelExtraction` tells you if `EnableParallelism` can help with
+an archive. It uses only the archive metadata:
+
+| Value | Archives |
+| --- | --- |
+| `ParallelExtractionSupport.Yes` | ZIP in one file. |
+| `ParallelExtractionSupport.Maybe` | 7z in one file, with a folder that uses only LZMA2 (no filter or encryption). The folder is decoded in parallel if its data has more than one independent block. |
+| `ParallelExtractionSupport.No` | All others, and all archives on targets before .NET 8. |
+| `null` | Unknown: 7z with encrypted headers, inspected without a password. |
+
+```csharp
+var information = ArchiveInspector.InspectArchive("archive.7z");
+var options = ReaderOptions.ForFilePath with
+{
+    EnableParallelism =
+        information?.SupportsParallelExtraction
+            is ParallelExtractionSupport.Yes or ParallelExtractionSupport.Maybe,
+};
+```
+
+The value does not depend on how you open the archive. Extraction is still sequential if the
+input is not a file, for ZIP entries with the same destination, and for the async 7z methods.
+
 ```csharp
 var options = new ExtractionOptions
 {

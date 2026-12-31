@@ -9,6 +9,7 @@ using SharpCompress.Detection;
 using SharpCompress.Factories;
 using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
+using SharpCompress.Writers.SevenZip;
 using Xunit;
 
 #pragma warning disable CS0618 // Intentionally exercise obsolete ArchiveFactory compatibility entry points.
@@ -959,6 +960,113 @@ public class ArchiveFactoryTests : TestBase
         Assert.NotNull(info);
         Assert.Equal(expectedSolid, info.IsSolid);
         Assert.Equal(expectedSolidStreamCount, info.SolidStreamCount);
+    }
+
+    [Theory]
+    [InlineData("Zip.deflate.zip", ParallelExtractionSupport.Yes)]
+    [InlineData("Zip.zip64.zip", ParallelExtractionSupport.Yes)]
+    [InlineData("Zip.deflate.split.001", ParallelExtractionSupport.No)]
+    [InlineData("WinZip26.nocomp.multi.zip", ParallelExtractionSupport.No)]
+    [InlineData("7Zip.LZMA2.7z", ParallelExtractionSupport.Maybe)]
+    [InlineData("7Zip.LZMA2.Aes.7z", ParallelExtractionSupport.No)]
+    [InlineData("7Zip.LZMA.7z", ParallelExtractionSupport.No)]
+    [InlineData("7Zip.BCJ.7z", ParallelExtractionSupport.No)]
+    [InlineData("Rar.rar", ParallelExtractionSupport.No)]
+    [InlineData("Tar.tar", ParallelExtractionSupport.No)]
+    [InlineData("Tar.tar.xz", ParallelExtractionSupport.No)]
+    public async Task InspectArchive_SupportsParallelExtraction(
+        string archiveName,
+        ParallelExtractionSupport expected
+    )
+    {
+#if LEGACY_DOTNET
+        expected = ParallelExtractionSupport.No;
+#endif
+        var path = GetTestArchivePath(archiveName);
+
+        var info = ArchiveInspector.InspectArchive(path);
+        var asyncInfo = await ArchiveInspector.InspectArchiveAsync(path);
+
+        Assert.Equal(expected, info!.SupportsParallelExtraction);
+        Assert.Equal(expected, asyncInfo!.SupportsParallelExtraction);
+    }
+
+    [Theory]
+    [InlineData("Zip.deflate.zip")]
+    [InlineData("Zip.deflate.split.001")]
+    [InlineData("WinZip26.nocomp.multi.zip")]
+    [InlineData("7Zip.LZMA2.7z")]
+    [InlineData("Rar.rar")]
+    public void InspectArchive_SupportsParallelExtraction_AgreesWithEntries(string archiveName)
+    {
+        var path = GetTestArchivePath(archiveName);
+        var info = ArchiveInspector.InspectArchive(path);
+        using var archive = ArchiveFactory.OpenArchive(
+            ArchiveFactory.GetFileParts(path).Select(part => new FileInfo(part)).ToArray(),
+            ReaderOptions.ForFilePath.WithEnableParallelism(true)
+        );
+
+        Assert.All(archive.Entries.Cast<Entry>(), entry =>
+            Assert.Equal(
+                info!.SupportsParallelExtraction == ParallelExtractionSupport.Yes,
+                entry.CanOpenConcurrently
+            )
+        );
+    }
+
+    [Fact]
+    public void InspectArchive_SplitSevenZip_ParallelExtractionIsNo()
+    {
+        var bytes = File.ReadAllBytes(GetTestArchivePath("7Zip.LZMA2.7z"));
+        using var first = new MemoryStream(bytes, 0, 1000);
+        using var second = new MemoryStream(bytes, 1000, bytes.Length - 1000);
+
+        var info = ArchiveInspector.InspectArchive([first, second]);
+
+        Assert.Equal(ParallelExtractionSupport.No, info!.SupportsParallelExtraction);
+    }
+
+    [Fact]
+    public void InspectArchive_SevenZipEncryptedHeaders_ParallelExtractionIsUnknown()
+    {
+        using var stream = new MemoryStream();
+        using (
+            var writer = new SevenZipWriter(
+                stream,
+                new SevenZipWriterOptions
+                {
+                    Password = "test",
+                    EncryptHeader = true,
+                    LeaveStreamOpen = true,
+                }
+            )
+        )
+        {
+            writer.Write("a.txt", new MemoryStream([1, 2, 3]), null);
+        }
+        stream.Position = 0;
+
+        var info = ArchiveInspector.InspectArchive(stream);
+
+        Assert.Equal(ArchiveInformationLimitations.EncryptedHeaders, info!.Limitations);
+#if LEGACY_DOTNET
+        Assert.Equal(ParallelExtractionSupport.No, info.SupportsParallelExtraction);
+#else
+        Assert.Null(info.SupportsParallelExtraction);
+#endif
+    }
+
+    [Theory]
+    [InlineData("Rar.encrypted_filesAndHeader.rar")]
+    [InlineData("Rar.multi.solid.part01.rar")]
+    public void InspectArchive_PartialRar_ParallelExtractionIsNo(string archiveName)
+    {
+        using var stream = File.OpenRead(GetTestArchivePath(archiveName));
+
+        var info = ArchiveInspector.InspectArchive(stream);
+
+        Assert.Equal(ArchiveInformationStatus.Partial, info!.Status);
+        Assert.Equal(ParallelExtractionSupport.No, info.SupportsParallelExtraction);
     }
 
     [Theory]

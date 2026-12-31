@@ -17,6 +17,7 @@ public sealed class ArchiveInformation
         long? uncompressedPayloadSize,
         bool? isSolid,
         long? solidStreamCount,
+        ParallelExtractionSupport? supportsParallelExtraction,
         ArchiveEncryptionScope? encryption,
         bool? isEncrypted,
         bool? isMultiVolume,
@@ -38,6 +39,7 @@ public sealed class ArchiveInformation
         UncompressedPayloadSize = uncompressedPayloadSize;
         IsSolid = isSolid;
         SolidStreamCount = solidStreamCount;
+        SupportsParallelExtraction = supportsParallelExtraction;
         Encryption = encryption;
         IsEncrypted = isEncrypted;
         IsMultiVolume = isMultiVolume;
@@ -102,6 +104,12 @@ public sealed class ArchiveInformation
     /// Gets the number of independent shared compression streams, when known.
     /// </summary>
     public long? SolidStreamCount { get; }
+
+    /// <summary>
+    /// Gets whether the archive can be extracted in parallel, or null when encrypted headers hide
+    /// the answer.
+    /// </summary>
+    public ParallelExtractionSupport? SupportsParallelExtraction { get; }
 
     /// <summary>
     /// Gets the scopes protected by encryption, when known.
