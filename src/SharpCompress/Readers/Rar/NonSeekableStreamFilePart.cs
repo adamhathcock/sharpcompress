@@ -14,7 +14,7 @@ internal class NonSeekableStreamFilePart : RarFilePart
         FileHeader fh,
         int index,
         string? password,
-        Rar5KeyCache keyCache
+        RarKeyCache keyCache
     )
         : base(mh, fh, index, password, keyCache)
     {

@@ -10,14 +10,14 @@ namespace SharpCompress.Common.Rar;
 internal abstract class RarFilePart : FilePart
 {
     private readonly string? _password;
-    private readonly Rar5KeyCache _keyCache;
+    private readonly RarKeyCache _keyCache;
 
     internal RarFilePart(
         MarkHeader mh,
         FileHeader fh,
         int index,
         string? password,
-        Rar5KeyCache keyCache
+        RarKeyCache keyCache
     )
         : base(fh.ArchiveEncoding)
     {
@@ -43,7 +43,7 @@ internal abstract class RarFilePart : FilePart
     {
         if (FileHeader.R4Salt is { } salt)
         {
-            return new BlockTransformer(new CryptKey3(_password).Transformer(salt));
+            return new BlockTransformer(new CryptKey3(_password, _keyCache).Transformer(salt));
         }
 
         if (FileHeader.Rar5CryptoInfo is { } cryptoInfo)

@@ -139,6 +139,37 @@ public class CryptKey3Tests
         Assert.Equal(plain, decryptor.TransformFinalBlock(cipher, 0, cipher.Length));
     }
 
+    [Fact]
+    public void Rar3_KeyCache_MatchesInputs_AndBoundsRetention()
+    {
+        var cache = new RarKeyCache();
+        var salt = new byte[8];
+        var original = cache.GetRar3Keys("test", salt);
+        Assert.Same(original, cache.GetRar3Keys("test", (byte[])salt.Clone()));
+        Assert.NotSame(original, cache.GetRar3Keys("other", salt));
+        Assert.NotSame(original, cache.GetKeys("test", salt, 0));
+        salt[0] = 1;
+        Assert.NotEqual(original[0], cache.GetRar3Keys("test", salt)[0]);
+        Assert.Same(original, cache.GetRar3Keys("test", new byte[8]));
+        salt[0] = 2;
+        cache.GetRar3Keys("test", salt);
+        Assert.NotSame(original, cache.GetRar3Keys("test", new byte[8]));
+    }
+
+    [Fact]
+    public void Rar3_Key_DecryptsTheSame_OnCacheHit()
+    {
+        var cache = new RarKeyCache();
+        var salt = FromHex("154C3D186E48775B");
+        using var first = new CryptKey3("test", cache).Transformer(salt);
+        using var second = new CryptKey3("test", cache).Transformer(salt);
+        using var fresh = new CryptKey3("test").Transformer(salt);
+        var expected = fresh.TransformFinalBlock(new byte[32], 0, 32);
+
+        Assert.Equal(expected, first.TransformFinalBlock(new byte[32], 0, 32));
+        Assert.Equal(expected, second.TransformFinalBlock(new byte[32], 0, 32));
+    }
+
     private static byte[] FromHex(string hex) =>
         Enumerable
             .Range(0, hex.Length / 2)

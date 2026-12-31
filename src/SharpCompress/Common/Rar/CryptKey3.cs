@@ -20,19 +20,24 @@ internal class CryptKey3 : ICryptKey
     internal const int MAX_PASSWORD_LENGTH = 127;
 
     private readonly string _password;
+    private readonly RarKeyCache _keyCache;
 
-    public CryptKey3(string? password) => _password = password ?? string.Empty;
+    public CryptKey3(string? password, RarKeyCache? keyCache = null)
+    {
+        _password = password ?? string.Empty;
+        _keyCache = keyCache ?? new RarKeyCache();
+    }
 
     public ICryptoTransform Transformer(byte[] salt)
     {
-        var (aesKey, aesIV) = DeriveKey(_password, salt);
+        var keys = _keyCache.GetRar3Keys(_password, salt);
 
         var aes = Aes.Create();
         aes.KeySize = AES_128;
         aes.Mode = CipherMode.CBC;
         aes.Padding = PaddingMode.None;
-        aes.Key = aesKey;
-        aes.IV = aesIV;
+        aes.Key = keys[0];
+        aes.IV = keys[1];
         return aes.CreateDecryptor();
     }
 
@@ -57,39 +62,55 @@ internal class CryptKey3 : ICryptKey
             rawPassword[i + rawLength] = salt[i];
         }
 
-#if LEGACY_DOTNET
-        var msgDigest = SHA1.Create();
-#endif
         const int noOfRounds = (1 << 18);
         const int iblock = 3;
+        var roundLength = rawPassword.Length + iblock;
 
+#if LEGACY_DOTNET
+        // These targets cannot read the digest without ending the hash, so each digest below
+        // hashes all the rounds again.
+        using var msgDigest = SHA1.Create();
         byte[] digest;
-        var data = new byte[(rawPassword.Length + iblock) * noOfRounds];
+        var data = new byte[roundLength * noOfRounds];
+#else
+        using var msgDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        Span<byte> digest = stackalloc byte[SHA1.HashSizeInBytes];
+        var data = new byte[roundLength * 64];
+#endif
+        var dataLength = 0;
 
         // A whole block can only be hashed straight from rawPassword when it is longer than one block.
         var schedule = rawPassword.Length > 64 ? new uint[80] : null;
 
-        //TODO slow code below, find ways to optimize
         for (var i = 0; i < noOfRounds; i++)
         {
-            rawPassword.CopyTo(data, i * (rawPassword.Length + iblock));
+            rawPassword.CopyTo(data, dataLength);
+            dataLength += roundLength;
 
-            data[(i * (rawPassword.Length + iblock)) + rawPassword.Length + 0] = (byte)i;
-            data[(i * (rawPassword.Length + iblock)) + rawPassword.Length + 1] = (byte)(i >> 8);
-            data[(i * (rawPassword.Length + iblock)) + rawPassword.Length + 2] = (byte)(i >> 16);
+            data[dataLength - 3] = (byte)i;
+            data[dataLength - 2] = (byte)(i >> 8);
+            data[dataLength - 1] = (byte)(i >> 16);
 
             // This round hashes the copy above; the rewrite only affects the following rounds.
             if (schedule is not null)
             {
-                RewriteHashedBlocks(rawPassword, i * (rawPassword.Length + iblock), schedule);
+                RewriteHashedBlocks(rawPassword, i * roundLength, schedule);
             }
 
-            if (i % (noOfRounds / EncryptionConstV5.SIZE_INITV) == 0)
+            var needsDigest = i % (noOfRounds / EncryptionConstV5.SIZE_INITV) == 0;
+#if !LEGACY_DOTNET
+            if (needsDigest || dataLength == data.Length)
+            {
+                msgDigest.AppendData(data, 0, dataLength);
+                dataLength = 0;
+            }
+#endif
+            if (needsDigest)
             {
 #if LEGACY_DOTNET
-                digest = msgDigest.ComputeHash(data, 0, (i + 1) * (rawPassword.Length + iblock));
+                digest = msgDigest.ComputeHash(data, 0, dataLength);
 #else
-                digest = SHA1.HashData(data.AsSpan(0, (i + 1) * (rawPassword.Length + iblock)));
+                msgDigest.GetCurrentHash(digest);
 #endif
                 aesIV[i / (noOfRounds / EncryptionConstV5.SIZE_INITV)] = digest[19];
             }
@@ -97,9 +118,9 @@ internal class CryptKey3 : ICryptKey
 #if LEGACY_DOTNET
         digest = msgDigest.ComputeHash(data);
 #else
-        digest = SHA1.HashData(data);
+        msgDigest.AppendData(data, 0, dataLength);
+        msgDigest.GetHashAndReset(digest);
 #endif
-        //slow code ends
 
         var aesKey = new byte[EncryptionConstV5.SIZE_INITV];
         for (var i = 0; i < 4; i++)

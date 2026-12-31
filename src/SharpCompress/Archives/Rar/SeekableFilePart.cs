@@ -14,7 +14,7 @@ internal class SeekableFilePart : RarFilePart
         int index,
         Stream stream,
         string? password,
-        Rar5KeyCache keyCache
+        RarKeyCache keyCache
     )
         : base(mh, fh, index, password, keyCache) => _stream = stream;
 
