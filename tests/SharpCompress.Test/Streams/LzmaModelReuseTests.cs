@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives.SevenZip;
@@ -12,11 +11,14 @@ using SharpCompress.Compressors.LZMA.LZ;
 using SharpCompress.Crypto;
 using SharpCompress.IO;
 using SharpCompress.Readers;
+using SharpCompress.Test.Mocks;
 using SharpCompress.Writers.SevenZip;
 using Xunit;
+using BitDecoder = SharpCompress.Compressors.LZMA.RangeCoder.BitDecoder;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class LzmaModelReuseTests
 {
     [Theory]
@@ -102,7 +104,7 @@ public class LzmaModelReuseTests
             payload.Length * 4,
             leaveOpen: true
         );
-        object? previous = null;
+        using var pool = new SharedArrayPoolRecorder();
         var actual = new byte[payload.Length];
         for (var chunk = 0; chunk < 4; chunk++)
         {
@@ -121,17 +123,17 @@ public class LzmaModelReuseTests
                 offset += read;
             }
             Assert.Equal(payload, actual);
-            var current = GetField(decoder, "_decoder")!;
-            if (previous is not null)
-            {
-                Assert.Same(previous, current);
-            }
-            previous = current;
+            // One decoder serves every chunk. Only the last chunk needs a smaller bank.
+            var expectedRents = chunk < 3 ? 1 : 2;
 #if !LEGACY_DOTNET
             // Both modern read paths now use the same fast probability bank. Neither
             // should additionally allocate the scalar/per-symbol async model bank.
-            Assert.NotNull(GetField(current, "_fLiteral"));
-            Assert.Null(GetField(GetField(current, "_literalDecoder")!, "_models"));
+            Assert.Equal(expectedRents, pool.RentCountOf<ushort>());
+            Assert.Single(pool.ActiveLengths<ushort>());
+            Assert.Equal(0, pool.RentCountOf<BitDecoder>());
+#else
+            Assert.Equal(expectedRents, pool.RentCountOf<BitDecoder>());
+            Assert.Single(pool.ActiveLengths<BitDecoder>());
 #endif
         }
         var end = useAsync
@@ -253,12 +255,6 @@ public class LzmaModelReuseTests
         }
         output.Write(data, 0, data.Length);
     }
-
-    private static object? GetField(object instance, string name) =>
-        instance
-            .GetType()
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(instance);
 
     private sealed class TrackingPool : ArrayPool<byte>
     {
