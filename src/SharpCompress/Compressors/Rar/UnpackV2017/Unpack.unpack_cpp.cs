@@ -88,16 +88,11 @@ internal sealed partial class Unpack : BitInput
         disposed = true;
     }
 
-    private void Init(size_t WinSize, bool Solid)
+    private void Init(long requestedSize, bool Solid)
     {
-        // If 32-bit RAR unpacks an archive with 4 GB dictionary, the window size
-        // will be 0 because of size_t overflow. Let's issue the memory error.
-        if (WinSize == 0)
-        //ErrHandler.MemoryError();
+        if (requestedSize == 0)
         {
-            throw new InvalidFormatException(
-                "invalid window size (possibly due to a rar file with a 4GB being unpacked on a 32-bit platform)"
-            );
+            throw new InvalidFormatException("Invalid RAR window size.");
         }
 
         // Minimum window size must be at least twice more than maximum possible
@@ -106,27 +101,26 @@ internal sealed partial class Unpack : BitInput
         // in UnpWriteBuf(). Minimum window size 0x20000 would be enough, but let's
         // use 0x40000 for extra safety and possible filter area size expansion.
         const size_t MinAllocSize = 0x40000;
-        if (WinSize < MinAllocSize)
-        {
-            WinSize = MinAllocSize;
-        }
+        var allocationSize = Math.Max(requestedSize, MinAllocSize);
 
         // Validate before renting or reusing a solid window. The RAR5 header can
         // request a huge dictionary even when there are no compressed bytes.
         DictionarySizeLimits.Validate(
-            WinSize,
+            allocationSize,
             fileHeader.IsRar5 ? DictionarySizeLimits.Rar5 : DictionarySizeLimits.Rar4,
             fileHeader.IsRar5 ? "RAR5" : "RAR4"
         );
 
-        if (WinSize <= MaxWinSize) // Use the already allocated window.
+        // Mask-based wrapping requires a power of two, even on window reuse.
+        if ((requestedSize & (requestedSize - 1)) != 0 || allocationSize > int.MaxValue)
         {
-            return;
+            throw new NotSupportedException($"Unsupported RAR window size: {requestedSize} bytes.");
         }
 
-        if (WinSize > int.MaxValue)
+        var WinSize = (size_t)allocationSize;
+        if (WinSize <= MaxWinSize)
         {
-            throw new InvalidFormatException("RAR window exceeds the supported array size.");
+            return;
         }
 
         // Archiving code guarantees that window size does not grow in the same

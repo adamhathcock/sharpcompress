@@ -59,24 +59,7 @@ internal partial class FileHeader : RarHeader
             FileCrc = reader.ReadBytes(4);
         }
 
-        var compressionInfo = reader.ReadRarVIntUInt16();
-
-        // Lower 6 bits (0x003f mask) contain the version of compression algorithm, resulting in possible 0 - 63 values. Current version is 0.
-        // "+ 50" to not mix with old RAR format algorithms. For example,
-        // we may need to use the compression algorithm 15 in the future,
-        // but it was already used in RAR 1.5 and Unpack needs to distinguish
-        // them.
-        CompressionAlgorithm = (byte)((compressionInfo & 0x3f) + 50);
-
-        // 7th bit (0x0040) defines the solid flag. If it is set, RAR continues to use the compression dictionary left after processing preceding files.
-        // It can be set only for file headers and is never set for service headers.
-        IsSolid = (compressionInfo & 0x40) == 0x40;
-
-        // Bits 8 - 10 (0x0380 mask) define the compression method. Currently only values 0 - 5 are used. 0 means no compression.
-        CompressionMethod = (byte)((compressionInfo >> 7) & 0x7);
-
-        // Bits 11 - 14 (0x3c00) define the minimum size of dictionary size required to extract data. Value 0 means 128 KB, 1 - 256 KB, ..., 14 - 2048 MB, 15 - 4096 MB.
-        WindowSize = IsDirectory ? 0 : ((size_t)0x20000) << ((compressionInfo >> 10) & 0xf);
+        ParseCompressionInfo(reader.ReadRarVIntUInt32());
 
         IsUnixHost = reader.ReadRarVIntByte() == HostOsV5.UNIX;
 
@@ -490,7 +473,35 @@ internal partial class FileHeader : RarHeader
     public string? RedirTargetName { get; private set; }
 
     // unused for UnpackV1 implementation (limitation)
-    internal size_t WindowSize { get; private set; }
+    internal long WindowSize { get; private set; }
+
+    internal byte CompressionVersion { get; private set; }
+
+    private void ParseCompressionInfo(uint info)
+    {
+        CompressionVersion = (byte)(info & 0x3f);
+        IsSolid = (info & 0x40) != 0;
+        CompressionMethod = (byte)((info >> 7) & 7);
+
+        // A version 1 header can describe unchanged version 0 compressed data.
+        // Keep the +50 offset to distinguish RAR5 from legacy algorithms.
+        var compatible = CompressionVersion == 1 && (info & 0x100000) != 0;
+        CompressionAlgorithm = (byte)(compatible ? 50 : 50 + CompressionVersion);
+        if (IsDirectory || CompressionVersion > 1)
+        {
+            WindowSize = 0;
+            return;
+        }
+
+        var exponent = (int)(info >> 10) & (CompressionVersion == 0 ? 15 : 31);
+        var fraction = CompressionVersion == 1 ? (info >> 15) & 31 : 0;
+        var baseBytes = 131072L << exponent;
+        WindowSize = baseBytes + (baseBytes / 32) * fraction;
+        if (WindowSize > 1L << 40)
+        {
+            throw new InvalidFormatException("RAR5 dictionary exceeds the 1 TiB format maximum.");
+        }
+    }
 
     internal byte[]? R4Salt { get; private set; }
     internal Rar5CryptoInfo? Rar5CryptoInfo { get; private set; }

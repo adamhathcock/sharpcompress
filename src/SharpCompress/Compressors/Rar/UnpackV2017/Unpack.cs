@@ -56,22 +56,7 @@ internal partial class Unpack : IRarUnpack
 
     public void DoUnpack(FileHeader fileHeader, Stream readStream, Stream writeStream)
     {
-        // as of 12/2017 .NET limits array indexing to using a signed integer
-        // MaxWinSize causes unpack to use a fragmented window when the file
-        // window size exceeds MaxWinSize
-        // uggh, that's not how this variable is used, it's the size of the currently allocated window buffer
-        //x MaxWinSize = ((uint)int.MaxValue) + 1;
-
-        // may be long.MaxValue which could indicate unknown size (not present in header)
-        DestUnpSize = fileHeader.UncompressedSize;
-        this.fileHeader = fileHeader;
-        this.readStream = readStream;
-        this.writeStream = writeStream;
-        if (!fileHeader.IsStored)
-        {
-            Init(fileHeader.WindowSize, fileHeader.IsSolid);
-        }
-        Suspended = false;
+        InitializeEntry(fileHeader, readStream, writeStream);
         DoUnpack();
     }
 
@@ -82,6 +67,21 @@ internal partial class Unpack : IRarUnpack
         CancellationToken cancellationToken = default
     )
     {
+        InitializeEntry(fileHeader, readStream, writeStream);
+        await DoUnpackAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void InitializeEntry(FileHeader fileHeader, Stream readStream, Stream writeStream)
+    {
+        if (
+            fileHeader.CompressionVersion > 1
+            || (!fileHeader.IsStored && fileHeader.CompressionAlgorithm == 51)
+        )
+        {
+            throw new NotSupportedException(
+                $"Unsupported RAR5 compression version {fileHeader.CompressionVersion}."
+            );
+        }
         DestUnpSize = fileHeader.UncompressedSize;
         this.fileHeader = fileHeader;
         this.readStream = readStream;
@@ -91,7 +91,6 @@ internal partial class Unpack : IRarUnpack
             Init(fileHeader.WindowSize, fileHeader.IsSolid);
         }
         Suspended = false;
-        await DoUnpackAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public void DoUnpack()

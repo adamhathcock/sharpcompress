@@ -1,5 +1,16 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using SharpCompress.Archives;
+using SharpCompress.Archives.Rar;
+using SharpCompress.Common;
+using SharpCompress.Common.Rar;
+using SharpCompress.Compressors.Xz;
+using SharpCompress.Readers;
+using SharpCompress.Readers.Rar;
 using Xunit;
 
 namespace SharpCompress.Test.Rar;
@@ -32,5 +43,146 @@ public class Rar7CompressionTests : TestBase
             }
         }
         Assert.Fail("Unterminated compression information");
+    }
+
+    private MemoryStream WithInfo(int info)
+    {
+        // Preserve the three-byte field width, including for padded vints.
+        var bytes = File.ReadAllBytes(Fixture("compat"));
+        bytes[31] = (byte)(128 | (info & 127));
+        bytes[32] = (byte)(128 | ((info >> 7) & 127));
+        bytes[33] = (byte)(info >> 14);
+        var crc = ~Crc32.Update(Crc32.DefaultSeed, bytes.AsSpan(20, 21));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16), crc);
+        return new MemoryStream(bytes);
+    }
+
+    [Theory]
+    [InlineData(0, 15, 0, 4L << 30)]
+    [InlineData(1, 15, 0, 4L << 30)]
+    [InlineData(1, 16, 0, 8L << 30)]
+    [InlineData(1, 9, 0, 64L << 20)]
+    [InlineData(1, 9, 1, 66L << 20)]
+    [InlineData(1, 8, 31, 63L << 20)]
+    [InlineData(1, 23, 0, 1L << 40)]
+    public void Dictionary_Declaration(int version, int exponent, int fraction, long expected)
+    {
+        using var input = WithInfo(
+            0x180 | version | (exponent << 10) | (fraction << 15) | (version << 20)
+        );
+        using var archive = RarArchive.OpenArchive(input);
+        var entry = archive.Entries.Single();
+        var header = ((RarEntry)entry).FileHeader;
+        Assert.Equal(expected, header.WindowSize);
+        Assert.Equal(version, header.CompressionVersion);
+        Assert.Equal(50, header.CompressionAlgorithm);
+        if (expected > 64L << 20)
+        {
+            Assert.Throws<InvalidFormatException>(() => entry.OpenEntryStream());
+        }
+        else if (fraction != 0)
+        {
+            Assert.Throws<NotSupportedException>(() => entry.OpenEntryStream());
+        }
+    }
+
+    [Theory]
+    [InlineData(23, 1)]
+    [InlineData(24, 0)]
+    [InlineData(31, 31)]
+    public void Invalid_Dictionary(int exponent, int fraction)
+    {
+        using var input = WithInfo(0x181 | (exponent << 10) | (fraction << 15));
+        using var archive = RarArchive.OpenArchive(input);
+        Assert.Throws<InvalidFormatException>(() => archive.Entries.Single());
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(63)]
+    public void Unknown_Version_Lists_But_Cannot_Extract(int version)
+    {
+        using var input = WithInfo(0x100d80 | version);
+        using var archive = RarArchive.OpenArchive(input);
+        var entry = archive.Entries.Single();
+        Assert.Equal("a.txt", entry.Key);
+        Assert.Throws<NotSupportedException>(() => entry.OpenEntryStream());
+    }
+
+    private static void Verify(int index, IEntry entry, MemoryStream output)
+    {
+        Assert.Equal(index == 0 ? "a.txt" : "b.txt", entry.Key);
+        Assert.Equal(8 - index, entry.Size);
+        Assert.Equal(Encoding.ASCII.GetBytes(new string('A', 8 - index)), output.ToArray());
+    }
+
+    [Theory]
+    [InlineData("compat")]
+    public async Task Archive_Extraction(string name)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var count = name == "mixed" ? 2 : 1;
+        using var archive = RarArchive.OpenArchive(Fixture(name));
+        var index = 0;
+        foreach (var entry in archive.Entries)
+        {
+            using var output = new MemoryStream();
+            entry.WriteTo(output);
+            Verify(index++, entry, output);
+        }
+        Assert.Equal(count, index);
+        await using var asyncArchive = await RarArchive.OpenAsyncArchive(
+            Fixture(name),
+            cancellationToken: token
+        );
+        index = 0;
+        await foreach (var entry in asyncArchive.EntriesAsync.WithCancellation(token))
+        {
+            using var output = new MemoryStream();
+            await entry.WriteToAsync(output, cancellationToken: token);
+            Verify(index++, entry, output);
+        }
+        Assert.Equal(count, index);
+    }
+
+    [Theory]
+    [InlineData("compat")]
+    public async Task Forward_Only_Extraction(string name)
+    {
+        var token = TestContext.Current.CancellationToken;
+        foreach (var useAsync in new[] { false, true })
+        {
+            using var first = new NonSeekableStream(File.OpenRead(Fixture(name)));
+            using var second =
+                name == "split.part1"
+                    ? new NonSeekableStream(File.OpenRead(Fixture("split.part2")))
+                    : null;
+            Stream[] volumes = second is null ? [first] : [first, second];
+            var index = 0;
+            if (useAsync)
+            {
+                await using var reader = (IAsyncReader)
+                    RarReader.OpenReader(volumes, ReaderOptions.ForExternalStream);
+                while (await reader.MoveToNextEntryAsync(token))
+                {
+                    using var output = new MemoryStream();
+                    await reader.WriteEntryToAsync(output, token);
+                    Verify(index++, reader.Entry, output);
+                }
+            }
+            else
+            {
+                using var reader = RarReader.OpenReader(volumes, ReaderOptions.ForExternalStream);
+                while (reader.MoveToNextEntry())
+                {
+                    using var output = new MemoryStream();
+                    reader.WriteEntryTo(output);
+                    Verify(index++, reader.Entry, output);
+                }
+            }
+            Assert.Equal(name == "mixed" ? 2 : 1, index);
+            Assert.True(first.CanRead);
+            Assert.True(second is null || second.CanRead);
+        }
     }
 }
