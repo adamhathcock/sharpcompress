@@ -114,6 +114,8 @@ Before adding complexity, identify the workload and compare the simplest
 alternative using the [benchmark commands](../tests/SharpCompress.Performance/README.md#running-benchmarks).
 Record the results as part of the [optimization review](#optimization-review).
 
+- [ ] **Parallel entry extraction.** ZIP first, opt-in, in stages. See the
+  [plan](parallel-extraction.md).
 - [ ] **Async buffering.** The
   [7z LZMA measurements](../tests/SharpCompress.Performance/decoder-results.md#validation-after-merging-master)
   show higher initial heap growth and only three yielding source calls. Use
