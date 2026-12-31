@@ -119,8 +119,18 @@ public abstract partial class AbstractReader<TEntry, TVolume>
 
             if (rawStream != null)
             {
-                var bytesToAdvance = Entry.CompressedSize;
-                await rawStream.SkipAsync(bytesToAdvance, cancellationToken).ConfigureAwait(false);
+                // A seek can pass the end of a truncated input, so read the last byte.
+                await rawStream
+                    .SkipAsync(Entry.CompressedSize - 1, cancellationToken)
+                    .ConfigureAwait(false);
+                if (
+                    !await rawStream
+                        .ReadFullyAsync(new byte[1], cancellationToken)
+                        .ConfigureAwait(false)
+                )
+                {
+                    throw SkippedDataEnded();
+                }
                 part.Skipped = true;
                 return;
             }

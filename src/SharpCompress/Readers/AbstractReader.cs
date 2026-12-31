@@ -172,8 +172,12 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
 
             if (rawStream != null)
             {
-                var bytesToAdvance = Entry.CompressedSize;
-                rawStream.Skip(bytesToAdvance);
+                // A seek can pass the end of a truncated input, so read the last byte.
+                rawStream.Skip(Entry.CompressedSize - 1);
+                if (rawStream.ReadByte() < 0)
+                {
+                    throw SkippedDataEnded();
+                }
                 part.Skipped = true;
                 return;
             }
@@ -190,6 +194,9 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
             throw;
         }
     }
+
+    private static IncompleteArchiveException SkippedDataEnded() =>
+        new("Unexpected end of stream while skipping entry data.");
 
     public void WriteEntryTo(Stream writableStream) =>
         WriteEntryTo(writableStream, Options.BufferSize);

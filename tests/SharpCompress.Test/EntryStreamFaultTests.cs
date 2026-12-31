@@ -30,8 +30,8 @@ public class EntryStreamFaultTests
     [InlineData("Zip.ppmd.zip", 5, typeof(IncompleteArchiveException))]
     [InlineData("Zip.reduce1.zip", 3, typeof(IncompleteArchiveException))]
     [InlineData("Zip.shrink.zip", 3, typeof(IncompleteArchiveException))]
-    [InlineData("Rar.rar", 3, typeof(ArchiveOperationException))]
-    [InlineData("Rar5.rar", 2, typeof(ArchiveOperationException))]
+    [InlineData("Rar.rar", 3, typeof(IncompleteArchiveException))]
+    [InlineData("Rar5.rar", 2, typeof(IncompleteArchiveException))]
     [InlineData("Zip.lzma.zip", 5, typeof(IncompleteArchiveException))]
     [InlineData("Tar.tar.lz", 5, typeof(IncompleteArchiveException))]
     [InlineData("Tar.tar.xz", 5, typeof(DataErrorException))]
@@ -71,8 +71,8 @@ public class EntryStreamFaultTests
     [InlineData("Zip.ppmd.zip", 5, typeof(IncompleteArchiveException))]
     [InlineData("Zip.reduce1.zip", 3, typeof(IncompleteArchiveException))]
     [InlineData("Zip.shrink.zip", 3, typeof(IncompleteArchiveException))]
-    [InlineData("Rar.rar", 3, typeof(ArchiveOperationException))]
-    [InlineData("Rar5.rar", 2, typeof(ArchiveOperationException))]
+    [InlineData("Rar.rar", 3, typeof(IncompleteArchiveException))]
+    [InlineData("Rar5.rar", 2, typeof(IncompleteArchiveException))]
     [InlineData("Zip.lzma.zip", 5, typeof(IncompleteArchiveException))]
     [InlineData("Tar.tar.lz", 5, typeof(IncompleteArchiveException))]
     public async Task Truncated_Decoder_Fails_Once_Async(string file, int entryNumber, Type error)
@@ -100,6 +100,44 @@ public class EntryStreamFaultTests
             );
         }
         Assert.True(input.CanRead);
+    }
+
+    [Theory]
+    [InlineData("Ace.store.ace", 4)]
+    [InlineData("Arc.uncompressed.arc", 2)]
+    [InlineData("Arj.method1.arj", 2)]
+    [InlineData("Rar.rar", 3)]
+    [InlineData("Rar5.rar", 2)]
+    [InlineData("Zip.deflate.zip", 5)]
+    public async Task Skipping_Truncated_Entry_Fails(string file, int entryNumber)
+    {
+        var token = TestContext.Current.CancellationToken;
+        // The reader seeks over entries only in a stream that it owns.
+        foreach (var leaveOpen in new[] { true, false })
+        {
+            var options = new ReaderOptions { LeaveStreamOpen = leaveOpen };
+            using (var reader = ReaderFactory.OpenReader(HalfArchive(file), options))
+            {
+                for (var i = 1; i <= entryNumber; ++i)
+                {
+                    Assert.True(reader.MoveToNextEntry());
+                }
+                Assert.Throws<IncompleteArchiveException>(() => reader.MoveToNextEntry());
+            }
+
+            await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+                HalfArchive(file),
+                options,
+                token
+            );
+            for (var i = 1; i <= entryNumber; ++i)
+            {
+                Assert.True(await asyncReader.MoveToNextEntryAsync(token));
+            }
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+                await asyncReader.MoveToNextEntryAsync(token)
+            );
+        }
     }
 
     private static MemoryStream HalfArchive(string file)

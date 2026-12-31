@@ -180,6 +180,23 @@ squeezed decoder also took a one-byte read of its header for an empty entry.
 `EntryStreamFaultTests`, `GZipCrcExtractionTests` and `ArcReaderAsyncTests` cover
 these cases.
 
+### Skipped entries and RAR data
+
+The same cuts exposed two more silent losses at `e2fcbafd`, in sync and async.
+
+- **Skipping.** `MoveToNextEntry` past an unread truncated entry ended the ARJ,
+  ACE, ARC and RAR readers without an error, so later entries were missing. ZIP
+  and TAR already failed. Every reader that skips raw data now checks that the
+  last byte of the entry exists.
+- **RAR data.** With `CheckCrc` off, a truncated RAR4 entry could return its full
+  declared size with wrong bytes. For example, `Rar.solid.rar` cut at 20,000 bytes
+  returned 45,056 bytes for its second entry. The volume streams compared a read
+  count with a negative number, so they never noticed the end of the input. They
+  now throw `IncompleteArchiveException`, for reader and archive entries.
+
+A cut between two entries stays undetectable in formats without a required end
+marker. `EntryStreamFaultTests` covers both fixes.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies

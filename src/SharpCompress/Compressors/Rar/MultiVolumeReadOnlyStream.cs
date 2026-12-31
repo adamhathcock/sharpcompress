@@ -59,7 +59,7 @@ internal sealed partial class MultiVolumeReadOnlyStream : MultiVolumeReadOnlyStr
             }
 
             var read = currentStream.NotNull().Read(buffer, currentOffset, readSize);
-            if (read < 0)
+            if (read == 0 && readSize > 0)
             {
                 throw new IncompleteArchiveException("Unexpected end of stream.");
             }

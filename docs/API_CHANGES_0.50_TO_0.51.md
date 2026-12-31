@@ -115,13 +115,19 @@ RAR can leave the reader usable when it has fully consumed the entry.
 
 ### Truncated entries of other formats
 
-Reading a ZIP, ARJ, ACE, ARC or flat GZip entry whose data ends early now throws
+Reading a ZIP, RAR, ARJ, ACE, ARC or flat GZip entry whose data ends early now throws
 `IncompleteArchiveException`, also with `CheckCrc = false`. Before, forward-only ZIP entries with a data
 descriptor returned the available bytes and then the end of the stream. Other
 entries did the same when the CRC check was off, and reported a CRC mismatch
-when it was on. ZIP decoders that already failed on truncated input now throw
+when it was on. A truncated RAR entry could even return its full size with wrong
+bytes. ZIP and RAR decoders that already failed on truncated input now throw
 this exception instead of `InvalidFormatException` or `ArchiveOperationException`.
 Truncation of a flat [`.Z` file](FORMATS.md#truncated-lzw-files) cannot be detected.
+
+Moving a forward-only reader past an unread entry now reports truncation too.
+Before, ARJ, ACE, ARC and RAR readers ended without an error and left out the
+remaining entries. To list a damaged archive as far as possible, catch the
+exception and keep the entries already returned.
 
 After a read fails with any `SharpCompressException`, disposing the reader's
 entry stream no longer decodes the entry again. Code that caught a second
