@@ -98,11 +98,10 @@ Reading the property does not validate the payload. A format may verify other
 integrity data even when `Crc` is `null`, such as RAR5 BLAKE2sp or WinZip AE-2
 authentication.
 
-A ZIP entry written in streaming mode (data descriptor, general purpose flag bit 3) has its
-CRC and sizes after the data. A forward-only `ZipReader` reports `Size` and
-`CompressedSize` as 0 and `Crc` as `null` until it has read past the descriptor,
-which happens when it moves to the next entry. Use `ZipArchive` to get these
-values from the central directory before reading the entry.
+For ZIP entries with a data descriptor, `ZipReader` can initially report
+`Size` and `CompressedSize` as 0 and `Crc` as `null`. It reads the descriptor
+when advancing to the next entry. Use `ZipArchive` to read available values
+from the central directory before opening the entry.
 
 ### Entry checksums
 
@@ -115,7 +114,7 @@ partially read entry does not verify the unread tail.
 | --- | --- |
 | ZIP | CRC32 when reliable metadata is available at stream open. A forward-only data descriptor may arrive too late. |
 | 7z | Stored CRC32 for entries with data. |
-| RAR | CRC32 or BLAKE2sp for unencrypted entries with checksums. |
+| RAR | CRC32 or BLAKE2sp for unencrypted entries; CRC32 for encrypted RAR 2.9–4.x entries. |
 | Standalone GZip | Member CRC32 and size with the built-in decoder. |
 | ARC, ARJ, ACE | ARC CRC16, ARJ CRC32 or ACE CRC32 where supported. |
 | TAR, LZW, CAB | No entry payload CRC. CAB verifies nonzero block checksums independently of `CheckCrc`. |
@@ -134,8 +133,12 @@ checksum validation. Disposing a partially read Archive entry stream does not
 validate the unread payload. Reader entry streams normally drain unread data
 on disposal (synchronous or asynchronous) unless the reader is cancelled.
 The drain skips the optional checksum but can still report decoding errors.
-Encrypted entries retain the existing checksum-checking
-limitations; this does not add authentication for encrypted RAR data.
+
+For encrypted RAR 2.9–4.x entries, a CRC mismatch can indicate a wrong
+password or damaged data. Read to EOF before accepting the output, especially
+for stored files where decompression cannot detect a wrong password.
+Encrypted RAR5 entries skip CRC32 and BLAKE2sp validation. A CRC does not
+authenticate encrypted data.
 
 ### 7z Entry Integrity
 
