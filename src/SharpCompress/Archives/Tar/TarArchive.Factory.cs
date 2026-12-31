@@ -116,7 +116,7 @@ public partial class TarArchive
     {
         cancellationToken.ThrowIfCancellationRequested();
         fileInfo.NotNull(nameof(fileInfo));
-        readerOptions ??= ReaderOptions.ForFilePath;
+        readerOptions = ArchiveFile.ForAsyncRead(readerOptions);
         var sourceStream = new SourceStream(fileInfo, i => null, readerOptions);
         return await OpenValidatedArchiveAsync(sourceStream, cancellationToken)
             .ConfigureAwait(false);
@@ -151,7 +151,7 @@ public partial class TarArchive
         var sourceStream = new SourceStream(
             files[0],
             i => i < files.Count ? files[i] : null,
-            readerOptions ?? ReaderOptions.ForFilePath
+            ArchiveFile.ForAsyncRead(readerOptions)
         );
         return await OpenValidatedArchiveAsync(sourceStream, cancellationToken)
             .ConfigureAwait(false);
@@ -165,7 +165,7 @@ public partial class TarArchive
         {
             return false;
         }
-        using Stream stream = fileInfo.OpenRead();
+        using Stream stream = ArchiveFile.OpenRead(fileInfo);
         return IsTarFile(stream);
     }
 

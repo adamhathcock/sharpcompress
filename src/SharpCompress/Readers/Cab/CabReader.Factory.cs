@@ -38,25 +38,19 @@ public partial class CabReader
     {
         cancellationToken.ThrowIfCancellationRequested();
         fileInfo.NotNull(nameof(fileInfo));
-        return new(
-            new CabReader(
-                fileInfo.OpenAsyncReadStream(cancellationToken),
-                readerOptions ?? ReaderOptions.ForFilePath
-            )
-        );
+        return new((IAsyncReader)OpenReader(fileInfo, ArchiveFile.ForAsyncRead(readerOptions)));
     }
 
     public static IReader OpenReader(string filePath, ReaderOptions? readerOptions = null)
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        return OpenReader(new FileInfo(filePath), readerOptions);
+        return ArchiveFile.OpenReader(filePath, readerOptions, OpenReader);
     }
 
     public static IReader OpenReader(FileInfo fileInfo, ReaderOptions? readerOptions = null)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        readerOptions ??= ReaderOptions.ForFilePath;
-        return OpenReader(fileInfo.OpenRead(), readerOptions);
+        return ArchiveFile.OpenReader(fileInfo, readerOptions, OpenReader);
     }
 
     public static IReader OpenReader(Stream stream, ReaderOptions? readerOptions = null)

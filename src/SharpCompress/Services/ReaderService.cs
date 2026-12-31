@@ -20,13 +20,12 @@ internal sealed partial class ReaderService(IFactoryCatalog catalog) : IReaderSe
     public IReader OpenReader(string filePath, ReaderOptions? options = null)
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        return OpenReader(new FileInfo(filePath), options ?? ReaderOptions.ForFilePath);
+        return ArchiveFile.OpenReader(filePath, options, OpenReader);
     }
 
     public IReader OpenReader(FileInfo fileInfo, ReaderOptions? options = null)
     {
-        options ??= ReaderOptions.ForFilePath;
-        return OpenReader(fileInfo.OpenRead(), options);
+        return ArchiveFile.OpenReader(fileInfo, options, OpenReader);
     }
 
     /// <summary>

@@ -22,6 +22,9 @@ namespace SharpCompress.Writers.Zip;
 /// </remarks>
 public sealed record ZipWriterOptions : IWriterOptions
 {
+    /// <summary>File settings for path and FileInfo operations. Ignored for supplied streams.</summary>
+    public FileOpenOptions FileOpenOptions { get; set; } = FileOpenOptions.ForWriting;
+
     private CompressionType _compressionType;
     private int _compressionLevel;
 
@@ -154,6 +157,7 @@ public sealed record ZipWriterOptions : IWriterOptions
     public ZipWriterOptions(WriterOptions options)
         : this(options.CompressionType, options.CompressionLevel)
     {
+        FileOpenOptions = options.FileOpenOptions;
         LeaveStreamOpen = options.LeaveStreamOpen;
         ArchiveEncoding = options.ArchiveEncoding;
         Progress = options.Progress;
@@ -168,6 +172,7 @@ public sealed record ZipWriterOptions : IWriterOptions
     public ZipWriterOptions(IWriterOptions options)
         : this(options.CompressionType, options.CompressionLevel)
     {
+        FileOpenOptions = options.GetFileOpenOptions();
         LeaveStreamOpen = options.LeaveStreamOpen;
         ArchiveEncoding = options.ArchiveEncoding;
         Progress = options.Progress;

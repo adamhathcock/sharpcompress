@@ -27,7 +27,7 @@ public partial class SevenZipArchive
         return new(
             (IAsyncArchive)OpenArchive(
                 new FileInfo(filePath),
-                readerOptions ?? ReaderOptions.ForFilePath
+                ArchiveFile.ForAsyncRead(readerOptions)
             )
         );
     }
@@ -108,7 +108,7 @@ public partial class SevenZipArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncArchive)OpenArchive(fileInfo, readerOptions));
+        return new((IAsyncArchive)OpenArchive(fileInfo, ArchiveFile.ForAsyncRead(readerOptions)));
     }
 
     public static ValueTask<IAsyncArchive> OpenAsyncArchive(
@@ -128,7 +128,7 @@ public partial class SevenZipArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncArchive)OpenArchive(fileInfos, readerOptions));
+        return new((IAsyncArchive)OpenArchive(fileInfos, ArchiveFile.ForAsyncRead(readerOptions)));
     }
 
     public static bool IsSevenZipFile(string filePath) => IsSevenZipFile(new FileInfo(filePath));
@@ -139,7 +139,7 @@ public partial class SevenZipArchive
         {
             return false;
         }
-        using Stream stream = fileInfo.OpenRead();
+        using Stream stream = ArchiveFile.OpenRead(fileInfo);
         return IsSevenZipFile(stream);
     }
 

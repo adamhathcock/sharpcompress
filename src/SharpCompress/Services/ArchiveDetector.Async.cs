@@ -43,7 +43,12 @@ internal sealed partial class ArchiveDetector
     )
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        using Stream stream = File.OpenRead(filePath);
+#if SYNC_ONLY
+        using Stream stream = ArchiveFile.OpenRead(filePath, readerOptions);
+#else
+        cancellationToken.ThrowIfCancellationRequested();
+        using Stream stream = ArchiveFile.OpenRead(filePath, readerOptions, asynchronous: true);
+#endif
         return await DetectArchiveAsync(
                 stream,
                 readerOptions ?? ReaderOptions.ForFilePath,
@@ -106,7 +111,8 @@ internal sealed partial class ArchiveDetector
         where T : IFactory
     {
         fileInfo.NotNull(nameof(fileInfo));
-        using Stream stream = fileInfo.OpenRead();
+        cancellationToken.ThrowIfCancellationRequested();
+        using Stream stream = ArchiveFile.OpenRead(fileInfo, asynchronous: true);
         return await FindFactoryAsync<T>(stream, cancellationToken).ConfigureAwait(false);
     }
 
@@ -119,7 +125,12 @@ internal sealed partial class ArchiveDetector
         where T : IFactory
     {
         fileInfo.NotNull(nameof(fileInfo));
-        using Stream stream = fileInfo.OpenRead();
+#if SYNC_ONLY
+        using Stream stream = ArchiveFile.OpenRead(fileInfo, readerOptions);
+#else
+        cancellationToken.ThrowIfCancellationRequested();
+        using Stream stream = ArchiveFile.OpenRead(fileInfo, readerOptions, asynchronous: true);
+#endif
         return await FindFactoryAsync<T>(stream, readerOptions, cancellationToken)
             .ConfigureAwait(false);
     }

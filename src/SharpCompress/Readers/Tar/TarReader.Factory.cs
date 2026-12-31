@@ -203,23 +203,27 @@ public partial class TarReader
         CancellationToken cancellationToken = default
     )
     {
-        readerOptions ??= ReaderOptions.ForFilePath;
-        var stream = fileInfo.OpenAsyncReadStream(cancellationToken);
-        return await OpenAsyncReader(stream, readerOptions, cancellationToken)
+        cancellationToken.ThrowIfCancellationRequested();
+        readerOptions = ArchiveFile.ForAsyncRead(readerOptions) with { LeaveStreamOpen = false };
+        return await ArchiveFile
+            .TransferAsync(
+                ArchiveFile.OpenRead(fileInfo, readerOptions),
+                (stream, ct) => OpenAsyncReader(stream, readerOptions, ct),
+                cancellationToken
+            )
             .ConfigureAwait(false);
     }
 
     public static IReader OpenReader(string filePath, ReaderOptions? readerOptions = null)
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        return OpenReader(new FileInfo(filePath), readerOptions);
+        return ArchiveFile.OpenReader(filePath, readerOptions, OpenReader);
     }
 
     public static IReader OpenReader(FileInfo fileInfo, ReaderOptions? readerOptions = null)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        readerOptions ??= ReaderOptions.ForFilePath;
-        return OpenReader(fileInfo.OpenRead(), readerOptions);
+        return ArchiveFile.OpenReader(fileInfo, readerOptions, OpenReader);
     }
 
     /// <summary>

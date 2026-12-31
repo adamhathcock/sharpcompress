@@ -31,10 +31,10 @@ internal sealed class WriterService(IFactoryCatalog catalog) : IWriterService
     )
     {
         fileInfo.NotNull(nameof(fileInfo));
-        return OpenWriter(
-            fileInfo.OpenWrite(),
-            archiveType,
-            writerOptions.WithLeaveStreamOpen(false)
+        var factory = GetFactory(archiveType);
+        var options = writerOptions.WithLeaveStreamOpen(false);
+        return ArchiveFile.Transfer(ArchiveFile.OpenWrite(fileInfo, options), stream =>
+            factory.OpenWriter(stream, options)
         );
     }
 
@@ -63,11 +63,13 @@ internal sealed class WriterService(IFactoryCatalog catalog) : IWriterService
     )
     {
         fileInfo.NotNull(nameof(fileInfo));
-        var stream = fileInfo.OpenAsyncWriteStream(cancellationToken);
-        return await OpenAsyncWriter(
-                stream,
-                archiveType,
-                writerOptions.WithLeaveStreamOpen(false),
+        cancellationToken.ThrowIfCancellationRequested();
+        var factory = GetFactory(archiveType);
+        var options = writerOptions.WithLeaveStreamOpen(false);
+        return await ArchiveFile
+            .TransferAsync(
+                ArchiveFile.OpenWrite(fileInfo, options, asynchronous: true),
+                (stream, ct) => factory.OpenAsyncWriter(stream, options, ct),
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -77,16 +79,17 @@ internal sealed class WriterService(IFactoryCatalog catalog) : IWriterService
     {
         stream.RequireWritable();
 
-        var factory = catalog
+        return GetFactory(archiveType).OpenWriter(stream, writerOptions);
+    }
+
+    private IWriterFactory GetFactory(ArchiveType archiveType)
+    {
+        return catalog
             .Factories.OfType<IWriterFactory>()
-            .FirstOrDefault(item => item.KnownArchiveType == archiveType);
-
-        if (factory != null)
-        {
-            return factory.OpenWriter(stream, writerOptions);
-        }
-
-        throw new NotSupportedException("Archive Type does not have a Writer: " + archiveType);
+            .FirstOrDefault(item => item.KnownArchiveType == archiveType)
+            ?? throw new NotSupportedException(
+                "Archive Type does not have a Writer: " + archiveType
+            );
     }
 
     /// <summary>
@@ -106,17 +109,8 @@ internal sealed class WriterService(IFactoryCatalog catalog) : IWriterService
     {
         stream.RequireWritable();
 
-        var factory = catalog
-            .Factories.OfType<IWriterFactory>()
-            .FirstOrDefault(item => item.KnownArchiveType == archiveType);
-
-        if (factory != null)
-        {
-            return await factory
-                .OpenAsyncWriter(stream, writerOptions, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        throw new NotSupportedException("Archive Type does not have a Writer: " + archiveType);
+        return await GetFactory(archiveType)
+            .OpenAsyncWriter(stream, writerOptions, cancellationToken)
+            .ConfigureAwait(false);
     }
 }

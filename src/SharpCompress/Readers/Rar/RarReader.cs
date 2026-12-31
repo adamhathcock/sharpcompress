@@ -52,13 +52,12 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
     public static IReader OpenReader(string filePath, ReaderOptions? readerOptions = null)
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        return OpenReader(new FileInfo(filePath), readerOptions);
+        return ArchiveFile.OpenReader(filePath, readerOptions, OpenReader);
     }
 
     public static IReader OpenReader(FileInfo fileInfo, ReaderOptions? readerOptions = null)
     {
-        readerOptions ??= ReaderOptions.ForFilePath;
-        return OpenReader(fileInfo.OpenRead(), readerOptions);
+        return ArchiveFile.OpenReader(fileInfo, readerOptions, OpenReader);
     }
 
     public static IReader OpenReader(IEnumerable<string> filePaths, ReaderOptions? options = null)
@@ -68,8 +67,24 @@ public abstract partial class RarReader : AbstractReader<RarReaderEntry, RarVolu
 
     public static IReader OpenReader(IEnumerable<FileInfo> fileInfos, ReaderOptions? options = null)
     {
-        options ??= ReaderOptions.ForFilePath;
-        return OpenReader(fileInfos.Select(x => x.OpenRead()), options);
+        options = (options ?? ReaderOptions.ForFilePath) with { LeaveStreamOpen = false };
+        var streams = new List<Stream>();
+        try
+        {
+            foreach (var file in fileInfos)
+            {
+                streams.Add(ArchiveFile.OpenRead(file, options));
+            }
+            return OpenReader(streams, options);
+        }
+        catch
+        {
+            foreach (var stream in streams)
+            {
+                stream.Dispose();
+            }
+            throw;
+        }
     }
 
     /// <summary>

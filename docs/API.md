@@ -400,6 +400,34 @@ matching directory below the source that is empty on disk:
 
 ## Common Options
 
+### File open options
+
+`ReaderOptions`, `WriterOptions`, the format-specific writer options, and
+`ExtractionOptions` expose a `FileOpenOptions` property that accepts a `SharpCompress.Common.FileOpenOptions`
+record. These settings apply to paths and `FileInfo` objects. Supplied streams
+keep their existing configuration and follow `LeaveStreamOpen`.
+
+| Property | `ForReading` | `ForWriting` |
+| --- | --- | --- |
+| `Mode` | `Open` | `Create` |
+| `Access` | `Read` | `Write` |
+| `Share` | `Read` | `None` |
+| `Options` | `None` | `None` |
+| `BufferSize` | 4096 bytes | 4096 bytes |
+
+Reading (including detection and additional volumes) requires `Open` and
+`Read` or `ReadWrite` access. `DeleteOnClose` is rejected for inputs.
+Writers and `SaveTo` require `Create`, `CreateNew` or `Truncate` and `Write`
+or `ReadWrite` access. Opening a writer now truncates an existing destination
+by default, even when the resulting archive is shorter. This happens at open
+time; a later write failure can leave a partial file. These settings apply to
+the destination archive, not files added as entries.
+
+Extraction uses the writing defaults and always selects the mode from
+`Overwrite` (`Create` when true, `CreateNew` when false). Async file operations
+add `FileOptions.Asynchronous`. File buffering is independent of the copy
+buffer configured on reader, writer and extraction options.
+
 ### Decompression dictionary limits
 
 `SharpCompress.Common.DictionarySizeLimits` contains process-wide static size limits

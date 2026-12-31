@@ -15,6 +15,9 @@ namespace SharpCompress.Common;
 /// </remarks>
 public sealed record ExtractionOptions : IExtractionOptions
 {
+    /// <summary>File settings for path and FileInfo operations. Ignored for supplied streams.</summary>
+    public FileOpenOptions FileOpenOptions { get; set; } = FileOpenOptions.ForWriting;
+
     /// <summary>
     /// Overwrite target if it exists.
     /// <para><b>Breaking change:</b> Default changed from false to true in version 0.40.0.</para>

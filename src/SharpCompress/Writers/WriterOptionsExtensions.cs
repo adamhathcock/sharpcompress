@@ -15,6 +15,18 @@ namespace SharpCompress.Writers;
 /// </summary>
 public static class WriterOptionsExtensions
 {
+    // Keep existing third-party IWriterOptions implementations source-compatible.
+    internal static FileOpenOptions GetFileOpenOptions(this IWriterOptions options) =>
+        options switch
+        {
+            WriterOptions writer => writer.FileOpenOptions,
+            ZipWriterOptions zip => zip.FileOpenOptions,
+            TarWriterOptions tar => tar.FileOpenOptions,
+            GZipWriterOptions gzip => gzip.FileOpenOptions,
+            SevenZipWriterOptions sevenZip => sevenZip.FileOpenOptions,
+            _ => FileOpenOptions.ForWriting,
+        };
+
     /// <summary>
     /// Creates a copy with the specified LeaveStreamOpen value.
     /// </summary>

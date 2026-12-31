@@ -19,6 +19,9 @@ namespace SharpCompress.Writers.GZip;
 /// </remarks>
 public sealed record GZipWriterOptions : IWriterOptions
 {
+    /// <summary>File settings for path and FileInfo operations. Ignored for supplied streams.</summary>
+    public FileOpenOptions FileOpenOptions { get; set; } = FileOpenOptions.ForWriting;
+
     private int _compressionLevel = (int)D.CompressionLevel.Default;
 
     /// <summary>
@@ -123,6 +126,7 @@ public sealed record GZipWriterOptions : IWriterOptions
     public GZipWriterOptions(WriterOptions options)
     {
         CompressionLevel = options.CompressionLevel;
+        FileOpenOptions = options.FileOpenOptions;
         LeaveStreamOpen = options.LeaveStreamOpen;
         ArchiveEncoding = options.ArchiveEncoding;
         Progress = options.Progress;
@@ -137,6 +141,7 @@ public sealed record GZipWriterOptions : IWriterOptions
     public GZipWriterOptions(IWriterOptions options)
     {
         CompressionLevel = options.CompressionLevel;
+        FileOpenOptions = options.GetFileOpenOptions();
         LeaveStreamOpen = options.LeaveStreamOpen;
         ArchiveEncoding = options.ArchiveEncoding;
         Progress = options.Progress;
