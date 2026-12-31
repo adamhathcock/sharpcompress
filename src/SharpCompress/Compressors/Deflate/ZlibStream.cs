@@ -52,8 +52,29 @@ public partial class ZlibStream : Stream
         CompressionLevel level,
         Encoding encoding
     )
+        : this(stream, mode, level, leaveOpen: false, encoding) { }
+
+    /// <param name="leaveOpen">
+    /// <c>true</c> to leave <paramref name="stream"/> open when this stream is disposed. The
+    /// final compressed block is still written on disposal.
+    /// </param>
+    /// <param name="encoding">The encoding to use, or <c>null</c> for UTF-8.</param>
+    public ZlibStream(
+        Stream stream,
+        CompressionMode mode,
+        CompressionLevel level,
+        bool leaveOpen,
+        Encoding? encoding = null
+    )
     {
-        _baseStream = new ZlibBaseStream(stream, mode, level, ZlibStreamFlavor.ZLIB, encoding);
+        _baseStream = new ZlibBaseStream(
+            stream,
+            mode,
+            level,
+            ZlibStreamFlavor.ZLIB,
+            leaveOpen,
+            encoding ?? Encoding.UTF8
+        );
     }
 
     #region Zlib properties

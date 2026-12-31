@@ -265,4 +265,78 @@ public class LeaveOpenBehaviorTests
         decompressor.CopyTo(decompressed);
         Assert.Equal(data, decompressed.ToArray());
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ZlibStream_Compress_Honors_LeaveOpen(bool leaveOpen, bool async)
+    {
+        var data = CreateTestData();
+        var output = new MemoryStream();
+        using var innerStream = new TestStream(output);
+        var zlib = new ZlibStream(
+            innerStream,
+            CompressionMode.Compress,
+            CompressionLevel.Default,
+            leaveOpen
+        );
+        zlib.Write(data, 0, data.Length);
+        if (async)
+        {
+            await zlib.DisposeAsync();
+        }
+        else
+        {
+            zlib.Dispose();
+        }
+
+        Assert.Equal(!leaveOpen, innerStream.IsDisposed);
+
+        // ToArray works on a closed MemoryStream. Decompressing checks the final block and Adler32.
+        using var zlibReader = new ZlibStream(
+            new MemoryStream(output.ToArray()),
+            CompressionMode.Decompress
+        );
+        using var decompressed = new MemoryStream();
+        zlibReader.CopyTo(decompressed);
+        Assert.Equal(data, decompressed.ToArray());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ZlibStream_Decompress_Honors_LeaveOpen(bool leaveOpen, bool async)
+    {
+        var data = CreateTestData();
+        var compressed = new MemoryStream();
+        using (var writer = new ZlibStream(compressed, CompressionMode.Compress))
+        {
+            writer.Write(data, 0, data.Length);
+        }
+
+        using var innerStream = new TestStream(new MemoryStream(compressed.ToArray()));
+        var zlib = new ZlibStream(
+            innerStream,
+            CompressionMode.Decompress,
+            CompressionLevel.Default,
+            leaveOpen
+        );
+        using var decompressed = new MemoryStream();
+        zlib.CopyTo(decompressed);
+        if (async)
+        {
+            await zlib.DisposeAsync();
+        }
+        else
+        {
+            zlib.Dispose();
+        }
+
+        Assert.Equal(!leaveOpen, innerStream.IsDisposed);
+        Assert.Equal(data, decompressed.ToArray());
+    }
 }
