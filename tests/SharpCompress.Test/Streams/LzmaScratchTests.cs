@@ -246,18 +246,11 @@ public class LzmaScratchTests
         var properties = encoder.Properties;
 
         await WriteAsync(0, chunkSize);
-        // The output buffer, the trial decoder's input buffer and its window are 64 KiB each.
-        // Rejected noise fills many more output blocks, which must not be kept.
-        Assert.InRange(pool.ActiveLengths<byte>().Count(length => length == 65536), 1, 3);
-        var rentCount = pool.RentCount;
+        // The compressed output of a block must not be kept for the next one.
+        var activeBuffers = pool.ActiveLengths<byte>().OrderBy(x => x).ToArray();
 
         await WriteAsync(chunkSize, expected.Length - chunkSize);
-        Assert.True(pool.RentCountOf<ushort>() + pool.RentCountOf<BitDecoder>() > 0);
-        if (!random)
-        {
-            // The async writer rents each chunk header.
-            Assert.Equal(rentCount + (useAsync ? 1 : 0), pool.RentCount);
-        }
+        Assert.Equal(activeBuffers, pool.ActiveLengths<byte>().OrderBy(x => x));
 
         if (useAsync)
         {

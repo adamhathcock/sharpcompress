@@ -9,7 +9,7 @@ Windows x64 measurements behind it. Earlier results were mostly from macOS ARM64
 | Area | Decision | Reason |
 | --- | --- | --- |
 | LZMA async input and encoder reuse | Retain | ZIP LZMA async reads take 84% less time. [Encoder reuse](sevenzip-writer-results.md) saves 59% of allocations for small files. |
-| LZMA2 writer scratch reuse | Simplify | Removing it changed nothing measurable. Do this with the [LZMA2 storage fix](#lzma2-writer-stores-compressible-data). |
+| LZMA2 writer scratch reuse | Simplified | Removing it changed nothing measurable. It was removed with the [LZMA2 storage fix](#lzma2-writer-stored-compressible-data). |
 | 7z folder reuse, metadata and entry offsets | Retain | Reading 6,000 entries from one solid folder takes 62% less time. |
 | 7z LZMA2 window reuse | Retain | It saves 6% of allocations, below the 10% target, for a few lines of code. No time change was reliable. |
 | 7z entry CRC check | Retain, on by default | It costs about 2% for compressed data. |
@@ -65,8 +65,8 @@ tiering, unchanged controls moved by up to 11%, and two apparent slowdowns above
 
 ## One optimization removed at a time
 
-These compare the current code with a copy that lacks one optimization. The
-current code is the merge of `d9bedaba` and `203e4760`.
+These compare the merge of `d9bedaba` and `203e4760` with a copy that lacks one
+optimization.
 
 **LZMA2 writer scratch reuse.** Keeping the trial decoder and output buffer
 between chunks saved at most 1,800 bytes of 1.07 MB when writing 8 MiB, and no
@@ -124,23 +124,32 @@ use this path.
 
 ## Findings
 
-### LZMA2 writer stores compressible data
+### LZMA2 writer stored compressible data
 
-`Lzma2EncoderStream` compresses blocks of up to 2 MiB. If the result is larger
-than 64 KiB, the limit for one LZMA2 chunk, it discards the result and stores the
-block without compression. The archive is valid, but most real files are not
-compressed. LZMA2 is the default for `SevenZipWriterOptions`.
+`Lzma2EncoderStream` compresses blocks of up to 2 MiB. One LZMA2 chunk holds at
+most 64 KiB of compressed data. If a block needed more, the writer discarded the
+result and stored the block without compression. The archives were valid, but most
+real files did not shrink. LZMA2 is the default for `SevenZipWriterOptions`.
 
-| Input | LZMA | LZMA2 |
-| --- | ---: | ---: |
-| C# source, 256 KiB | 12.0% | 12.0% |
-| C# source, 1 MiB | 12.8% | 100.0% |
-| `SharpCompress.dll`, 256 KiB | 33.3% | 100.1% |
-| `SharpCompress.dll`, 3.1 MiB | 37.6% | 100.0% |
+The writer now splits a block into chunks that share the dictionary and state.
+Sizes are for whole archives with default options:
 
-Both writers take about the same time. Until this is fixed, use
-`CompressionType.LZMA` to write 7z files. The [roadmap](../../docs/roadmap.md#release-risks)
-tracks the fix.
+| Input | LZMA | LZMA2 before | LZMA2 after |
+| --- | ---: | ---: | ---: |
+| C# source, 3 MB | 12.5% | 100.0% | 12.7% |
+| `SharpCompress.dll`, 3.3 MB | 37.6% | 100.0% | 37.6% |
+| Source and random data, 1.7 MB | 50.7% | 100.0% | 50.8% |
+| Random data, 1.5 MB | 101.4% | 100.0% | 100.0% |
+
+Time did not change reliably. Writing the C# source allocated 1.2 MB instead of
+8.2 MB. Libarchive extracted every archive with the expected content.
+
+A block that compresses to less than about 32 KiB produces the same bytes as before.
+The trial decoder, which looked for unused bytes at the end of a chunk, was removed.
+No chunk had any, because the encoder writes exactly the bytes that a decoder reads.
+
+Each 2 MiB block still starts with an empty dictionary. Matches do not reach into
+an earlier block, so LZMA can compress large files better.
 
 ### PPMd dictionary cache and small entries
 
