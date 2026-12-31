@@ -12,10 +12,12 @@ using SharpCompress.Common.Rar;
 using SharpCompress.Compressors.Xz;
 using SharpCompress.Readers;
 using SharpCompress.Readers.Rar;
+using SharpCompress.Test.Streams;
 using Xunit;
 
 namespace SharpCompress.Test.Rar;
 
+[Collection(DictionarySizeLimitCollection.Name)]
 public class Rar7CompressionTests : TestBase
 {
     private string Fixture(string name) => Path.Combine(TEST_ARCHIVES_PATH, $"Rar7.{name}.rar");
@@ -54,9 +56,80 @@ public class Rar7CompressionTests : TestBase
         bytes[31] = (byte)(128 | (info & 127));
         bytes[32] = (byte)(128 | ((info >> 7) & 127));
         bytes[33] = (byte)(info >> 14);
-        var crc = ~Crc32.Update(Crc32.DefaultSeed, bytes.AsSpan(20, 21));
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16), crc);
+        UpdateHeaderCrc(bytes, 16);
         return new MemoryStream(bytes);
+    }
+
+    // These fixture headers all have a one-byte header size.
+    private static void UpdateHeaderCrc(byte[] bytes, int start)
+    {
+        var crc = ~Crc32.Update(Crc32.DefaultSeed, bytes.AsSpan(start + 4, 1 + bytes[start + 4]));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(start), crc);
+    }
+
+    [Fact]
+    public void Raised_Limit_Still_Rejects_Unaddressable_Window()
+    {
+        using var limits = new DictionarySizeLimitScope();
+        DictionarySizeLimits.Rar5 = 1L << 40;
+        using var input = WithInfo(0x181 | (23 << 10));
+        using var archive = RarArchive.OpenArchive(input);
+        var entry = archive.Entries.Single();
+        Assert.Throws<NotSupportedException>(() => entry.OpenEntryStream());
+    }
+
+    [Fact]
+    public void Stored_Entry_Does_Not_Require_A_Window()
+    {
+        using var header = WithInfo(1 | (23 << 10));
+        var bytes = header.ToArray();
+        // Replace the packed data with the original eight bytes and move the end header.
+        bytes[23] = 8;
+        UpdateHeaderCrc(bytes, 16);
+        bytes.AsSpan(41, 8).Fill((byte)'A');
+        Array.Copy(bytes, bytes.Length - 8, bytes, 49, 8);
+        using var input = new MemoryStream(bytes, 0, 57);
+        using var archive = RarArchive.OpenArchive(input);
+        var entry = archive.Entries.Single();
+        using var output = new MemoryStream();
+        entry.WriteTo(output);
+        Verify(0, entry, output);
+    }
+
+    [Fact]
+    public void Independent_Entry_Cannot_Reference_Previous_History()
+    {
+        var bytes = File.ReadAllBytes(Fixture("mixed"));
+        bytes[183] &= 0xbf; // Clear the continuation bit on the native entry.
+        UpdateHeaderCrc(bytes, 167);
+        using var input = new MemoryStream(bytes);
+        using var reader = RarReader.OpenReader(input);
+        Assert.True(reader.MoveToNextEntry());
+        reader.WriteEntryTo(Stream.Null);
+        Assert.True(reader.MoveToNextEntry());
+        var error = Assert.Throws<InvalidFormatException>(() => reader.WriteEntryTo(Stream.Null));
+        Assert.Contains("history", error.Message);
+    }
+
+    [Fact]
+    public async Task Unterminated_Compression_Vint()
+    {
+        var bytes = File.ReadAllBytes(Fixture("compat"));
+        bytes.AsSpan(31, 5).Fill(0x80);
+        UpdateHeaderCrc(bytes, 16);
+        using var input = new MemoryStream(bytes);
+        using var archive = RarArchive.OpenArchive(input);
+        Assert.Throws<InvalidFormatException>(() => archive.Entries.Single());
+        using var source = new NonSeekableStream(new MemoryStream(bytes));
+        var token = TestContext.Current.CancellationToken;
+        await using var reader = await ReaderFactory.OpenAsyncReader(
+            source,
+            ReaderOptions.ForExternalStream,
+            token
+        );
+        await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+            await reader.MoveToNextEntryAsync(token)
+        );
     }
 
     [Theory]
