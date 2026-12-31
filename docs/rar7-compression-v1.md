@@ -1,6 +1,6 @@
 # RAR 7: compression version 1 read support
 
-**Status:** planned. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
+**Status:** reference vectors verified. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
 verifies a RAR 7.22 solid archive using compression version 0. Use that fixture
 as a regression control once available. This work covers the two version 1
 modes. Keep RAR5 signature detection, the read-only API and the default 64 MiB
@@ -36,6 +36,28 @@ solid predecessors and split parts. Select the mode per entry:
   window. Keep large reference archives outside the normal test run.
 - A version 0 result satisfies only the control. Track missing fixtures as
   blockers for the corresponding support claims.
+
+### Reference vectors
+
+The `Rar7.{compat,native,mixed,split.part1,split.part2}.rar` fixtures are
+constructed RAR5 blocks, independently checked with RAR 7.22 `rar t` and
+`rar p -inul` on each archive (start at part 1). All use method 3 and a
+1 MiB dictionary. Baseline SharpCompress rejected the compatibility vint as
+too large and rejected native data as unknown compression method 51.
+
+The first block defines four two-bit main symbols (65, 257, 258, 262),
+two one-bit distance symbols (0 and the last of 64 or 80), and symbols 0
+and 1 in both one-bit low-distance and repeat tables. It emits literal A
+and a two-byte match at distance 1. The second block reuses the tables
+to repeat the match then copy three bytes at the cached distance. The mixed
+archive switches from compatibility to native, omitting the literal in
+the second entry so its first match requires solid history. The split archive
+divides the native packed stream after 70 bytes, inside the table.
+
+| Entry | Original bytes | SHA-256 |
+| --- | --- | --- |
+| `a.txt` | `AAAAAAAA` | `c34ab6abb7b2bb595bc25c3b388c872fd1d575819a8f55cc689510285e212385` |
+| `b.txt` | `AAAAAAA` | `0f0cf9286f065a2f38e3c4e4886578e35af4050c108e507998a05888c98667ea` |
 
 ## 2. Parse both modes and enable compatibility extraction
 
