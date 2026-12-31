@@ -119,70 +119,80 @@ internal sealed partial class StreamingZipHeaderFactory
                     var crc = await _reader
                         .ReadUInt32Async(_cancellationToken)
                         .ConfigureAwait(false);
-                    if (crc == POST_DATA_DESCRIPTOR)
+                    // Some writers set the descriptor flag but leave the descriptor out; the next
+                    // header then follows the data directly. See IsDataDescriptorMissing.
+                    if (IsDataDescriptorMissing(lastEntryHeader, crc))
                     {
-                        crc = await _reader
-                            .ReadUInt32Async(_cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    lastEntryHeader.Crc = crc;
-                    lastEntryHeader.IsCrcAvailable = true;
-
-                    ulong compressedSize;
-                    ulong uncompressedSize;
-
-                    // A ZIP64 size's low word can equal a header signature. Honor the
-                    // declared width rather than mistaking that word for the next header,
-                    // even if the record following the descriptor is unrecognized.
-                    if (lastEntryHeader.UsesZip64Sizes)
-                    {
-                        compressedSize = await _reader
-                            .ReadUInt64Async(_cancellationToken)
-                            .ConfigureAwait(false);
-                        uncompressedSize = await _reader
-                            .ReadUInt64Async(_cancellationToken)
-                            .ConfigureAwait(false);
-                        headerBytes = await _reader
-                            .ReadUInt32Async(_cancellationToken)
-                            .ConfigureAwait(false);
+                        headerBytes = crc;
                     }
                     else
                     {
-                        // Without ZIP64 metadata, retain compatibility with older writers
-                        // that emitted 64-bit descriptors without declaring them locally.
-                        compressedSize = await _reader
-                            .ReadUInt32Async(_cancellationToken)
-                            .ConfigureAwait(false);
-                        uncompressedSize = await _reader
-                            .ReadUInt32Async(_cancellationToken)
-                            .ConfigureAwait(false);
-                        headerBytes = await _reader
-                            .ReadUInt32Async(_cancellationToken)
-                            .ConfigureAwait(false);
-
-                        // Keep the legacy probe limited to local/central headers: other
-                        // record signatures can be the low word of a 64-bit size.
-                        if (
-                            headerBytes != ENTRY_HEADER_BYTES
-                            && headerBytes != DIRECTORY_START_HEADER_BYTES
-                        )
+                        if (crc == POST_DATA_DESCRIPTOR)
                         {
-                            // Descriptor words are size data, including 0xFFFFFFFF; unlike
-                            // local headers, descriptors do not contain size sentinels.
-                            compressedSize = (uncompressedSize << 32) | compressedSize;
-                            // headerBytes holds the low word; the high word follows on the wire.
-                            var highUncompressedSize = await _reader
+                            crc = await _reader
                                 .ReadUInt32Async(_cancellationToken)
                                 .ConfigureAwait(false);
-                            uncompressedSize = headerBytes | ((ulong)highUncompressedSize << 32);
+                        }
+                        lastEntryHeader.Crc = crc;
+                        lastEntryHeader.IsCrcAvailable = true;
+
+                        ulong compressedSize;
+                        ulong uncompressedSize;
+
+                        // A ZIP64 size's low word can equal a header signature. Honor the
+                        // declared width rather than mistaking that word for the next header,
+                        // even if the record following the descriptor is unrecognized.
+                        if (lastEntryHeader.UsesZip64Sizes)
+                        {
+                            compressedSize = await _reader
+                                .ReadUInt64Async(_cancellationToken)
+                                .ConfigureAwait(false);
+                            uncompressedSize = await _reader
+                                .ReadUInt64Async(_cancellationToken)
+                                .ConfigureAwait(false);
                             headerBytes = await _reader
                                 .ReadUInt32Async(_cancellationToken)
                                 .ConfigureAwait(false);
                         }
-                    }
+                        else
+                        {
+                            // Without ZIP64 metadata, retain compatibility with older writers
+                            // that emitted 64-bit descriptors without declaring them locally.
+                            compressedSize = await _reader
+                                .ReadUInt32Async(_cancellationToken)
+                                .ConfigureAwait(false);
+                            uncompressedSize = await _reader
+                                .ReadUInt32Async(_cancellationToken)
+                                .ConfigureAwait(false);
+                            headerBytes = await _reader
+                                .ReadUInt32Async(_cancellationToken)
+                                .ConfigureAwait(false);
 
-                    lastEntryHeader.CompressedSize = (long)compressedSize;
-                    lastEntryHeader.UncompressedSize = (long)uncompressedSize;
+                            // Keep the legacy probe limited to local/central headers: other
+                            // record signatures can be the low word of a 64-bit size.
+                            if (
+                                headerBytes != ENTRY_HEADER_BYTES
+                                && headerBytes != DIRECTORY_START_HEADER_BYTES
+                            )
+                            {
+                                // Descriptor words are size data, including 0xFFFFFFFF; unlike
+                                // local headers, descriptors do not contain size sentinels.
+                                compressedSize = (uncompressedSize << 32) | compressedSize;
+                                // headerBytes holds the low word; the high word follows on the wire.
+                                var highUncompressedSize = await _reader
+                                    .ReadUInt32Async(_cancellationToken)
+                                    .ConfigureAwait(false);
+                                uncompressedSize =
+                                    headerBytes | ((ulong)highUncompressedSize << 32);
+                                headerBytes = await _reader
+                                    .ReadUInt32Async(_cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                        }
+
+                        lastEntryHeader.CompressedSize = (long)compressedSize;
+                        lastEntryHeader.UncompressedSize = (long)uncompressedSize;
+                    }
 
                     if (pos.HasValue)
                     {
