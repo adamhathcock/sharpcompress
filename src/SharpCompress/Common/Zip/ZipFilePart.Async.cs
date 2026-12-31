@@ -59,11 +59,21 @@ internal abstract partial class ZipFilePart
 
         if (Header.CompressedSize == 0 && Header.UsesDataDescriptor)
         {
-            plainStream = SharpCompressStream.CreateNonDisposing(plainStream); //make sure AES doesn't close
+            // The size is not known yet. These methods seek to find the end of the data, and report a
+            // truncated input themselves.
+            plainStream = Header.CompressionMethod
+                is ZipCompressionMethod.None
+                    or ZipCompressionMethod.ZStandard
+                ? SharpCompressStream.CreateNonDisposing(plainStream)
+                : new ReadOnlySubStream(plainStream, long.MaxValue) { ThrowOnEarlyEnd = true };
         }
         else
         {
-            plainStream = new ReadOnlySubStream(plainStream, Header.CompressedSize); //make sure AES doesn't close
+            //make sure AES doesn't close
+            plainStream = new ReadOnlySubStream(plainStream, Header.CompressedSize)
+            {
+                ThrowOnEarlyEnd = true,
+            };
         }
 
         if (isFileEncrypted)

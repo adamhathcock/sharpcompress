@@ -15,6 +15,7 @@ public partial class EntryStream : AsyncDisposableStream
     private bool _completed;
     private bool _isDisposed;
     private bool _preserveFailure;
+    private bool _readFailed;
 
     // A caller inside the library has already observed a copy or skip failure.
     // Still attempt normal cleanup, but don't replace the exception being propagated.
@@ -71,12 +72,20 @@ public partial class EntryStream : AsyncDisposableStream
 
     private bool CheckForFault()
     {
-        if (_stream is not IFaultableStream { IsFaulted: true })
+        if (!_readFailed && _stream is not IFaultableStream { IsFaulted: true })
         {
             return false;
         }
         CancelUnlessAtBoundary();
         return true;
+    }
+
+    private void ThrowIfReadFailed()
+    {
+        if (_readFailed)
+        {
+            throw new InvalidOperationException("The entry cannot be read after a failed read.");
+        }
     }
 
     private void CancelUnlessAtBoundary()
@@ -120,12 +129,21 @@ public partial class EntryStream : AsyncDisposableStream
 
     public override int ReadByte()
     {
-        var value = _stream.ReadByte();
-        if (value == -1)
+        ThrowIfReadFailed();
+        try
         {
-            _completed = true;
+            var value = _stream.ReadByte();
+            if (value == -1)
+            {
+                _completed = true;
+            }
+            return value;
         }
-        return value;
+        catch (SharpCompressException)
+        {
+            _readFailed = true;
+            throw;
+        }
     }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();

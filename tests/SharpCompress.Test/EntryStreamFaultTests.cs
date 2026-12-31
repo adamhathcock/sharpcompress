@@ -10,8 +10,24 @@ namespace SharpCompress.Test;
 
 public class EntryStreamFaultTests
 {
+    // The CRC check would also report a short entry, and hide a decoder that doesn't.
+    private static readonly ReaderOptions Options = ReaderOptions.ForExternalStream with
+    {
+        CheckCrc = false,
+    };
+
     [Theory]
     [InlineData("Arj.method1.arj", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Arj.method4.arj", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Ace.store.ace", 4, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.deflate.zip", 5, typeof(IncompleteArchiveException))]
+    [InlineData("Arj.method4.largefile.arj", 1, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.deflate.dd.zip", 3, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.none.datadescriptors.zip", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.implode.zip", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.ppmd.zip", 5, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.reduce1.zip", 3, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.shrink.zip", 3, typeof(IncompleteArchiveException))]
     [InlineData("Rar.rar", 3, typeof(ArchiveOperationException))]
     [InlineData("Rar5.rar", 2, typeof(ArchiveOperationException))]
     [InlineData("Zip.lzma.zip", 5, typeof(IncompleteArchiveException))]
@@ -20,7 +36,7 @@ public class EntryStreamFaultTests
     public void Truncated_Decoder_Fails_Once(string file, int entryNumber, Type error)
     {
         using var input = HalfArchive(file);
-        using (var reader = ReaderFactory.OpenReader(input, ReaderOptions.ForExternalStream))
+        using (var reader = ReaderFactory.OpenReader(input, Options))
         {
             for (var i = 1; i < entryNumber; ++i)
             {
@@ -41,6 +57,16 @@ public class EntryStreamFaultTests
 
     [Theory]
     [InlineData("Arj.method1.arj", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Arj.method4.arj", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Ace.store.ace", 4, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.deflate.zip", 5, typeof(IncompleteArchiveException))]
+    [InlineData("Arj.method4.largefile.arj", 1, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.deflate.dd.zip", 3, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.none.datadescriptors.zip", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.implode.zip", 2, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.ppmd.zip", 5, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.reduce1.zip", 3, typeof(IncompleteArchiveException))]
+    [InlineData("Zip.shrink.zip", 3, typeof(IncompleteArchiveException))]
     [InlineData("Rar.rar", 3, typeof(ArchiveOperationException))]
     [InlineData("Rar5.rar", 2, typeof(ArchiveOperationException))]
     [InlineData("Zip.lzma.zip", 5, typeof(IncompleteArchiveException))]
@@ -49,13 +75,7 @@ public class EntryStreamFaultTests
     {
         var token = TestContext.Current.CancellationToken;
         using var input = HalfArchive(file);
-        await using (
-            var reader = await ReaderFactory.OpenAsyncReader(
-                input,
-                ReaderOptions.ForExternalStream,
-                token
-            )
-        )
+        await using (var reader = await ReaderFactory.OpenAsyncReader(input, Options, token))
         {
             for (var i = 1; i < entryNumber; ++i)
             {

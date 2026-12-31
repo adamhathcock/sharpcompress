@@ -34,11 +34,6 @@ open risk, record the revision, fixture, API, expected and observed behavior,
 and regression test in the relevant report. Remove the item here once verified,
 or link the release decision and remaining risk if deferred.
 
-- [ ] **Unreported short reads.** Repeat the [half-length reader probe](../tests/SharpCompress.Performance/entry-failure-audit.md#short-reads-reproduced-at-05d909a1)
-  on `Zip.deflate.zip` entry 5, `Arj.method4.arj` entry 2 and `Ace.store.ace`
-  entry 4. All three intact entries produced 40,372 bytes. Where the length is
-  reliable, premature EOF must raise an error and disposal must never retry the
-  decoder. `EntryStreamFaultTests` covers errors already raised by decoders.
 - [ ] **GZip, ARC and LZW.** Repeat the [other probe cases](../tests/SharpCompress.Performance/entry-failure-audit.md#other-outcomes)
   against intact output. `GZipConcatenatedTests` and `GZipCrcExtractionTests`
   now cover damaged members and forward-only trailers. Compare entry reads

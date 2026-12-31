@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,16 +13,17 @@ namespace SharpCompress.Test.Zip;
 public class ZipBZip2CorruptionTests : TestBase
 {
     [Theory]
-    [InlineData(240, 0x8d, 0x5a, false)]
-    [InlineData(11318, 0x35, 0xa8, false)]
-    [InlineData(41884, 0x12, 0x89, false)]
-    [InlineData(240, 0x8d, 0x5a, true)]
-    [InlineData(11318, 0x35, 0xa8, true)]
-    [InlineData(41884, 0x12, 0x89, true)]
+    [InlineData(240, 0x8d, 0x5a, typeof(InvalidFormatException), false)]
+    [InlineData(11318, 0x35, 0xa8, typeof(ArchiveOperationException), false)]
+    [InlineData(41884, 0x12, 0x89, typeof(ArchiveOperationException), false)]
+    [InlineData(240, 0x8d, 0x5a, typeof(InvalidFormatException), true)]
+    [InlineData(11318, 0x35, 0xa8, typeof(ArchiveOperationException), true)]
+    [InlineData(41884, 0x12, 0x89, typeof(ArchiveOperationException), true)]
     public void Zip_BZip2_Reader_Throws_On_Corruption(
         int offset,
         byte original,
         byte replacement,
+        Type error,
         bool skipEntry
     )
     {
@@ -44,23 +46,22 @@ public class ZipBZip2CorruptionTests : TestBase
         });
 
         Assert.StartsWith("BZip2", exception.Message);
-        if (!skipEntry)
-        {
-            Assert.IsType<InvalidFormatException>(exception);
-        }
+        // The first failure, not one from decoding again during disposal.
+        Assert.IsType(error, exception);
     }
 
     [Theory]
-    [InlineData(240, 0x8d, 0x5a, false)]
-    [InlineData(11318, 0x35, 0xa8, false)]
-    [InlineData(41884, 0x12, 0x89, false)]
-    [InlineData(240, 0x8d, 0x5a, true)]
-    [InlineData(11318, 0x35, 0xa8, true)]
-    [InlineData(41884, 0x12, 0x89, true)]
+    [InlineData(240, 0x8d, 0x5a, typeof(InvalidFormatException), false)]
+    [InlineData(11318, 0x35, 0xa8, typeof(ArchiveOperationException), false)]
+    [InlineData(41884, 0x12, 0x89, typeof(ArchiveOperationException), false)]
+    [InlineData(240, 0x8d, 0x5a, typeof(InvalidFormatException), true)]
+    [InlineData(11318, 0x35, 0xa8, typeof(ArchiveOperationException), true)]
+    [InlineData(41884, 0x12, 0x89, typeof(ArchiveOperationException), true)]
     public async Task Zip_BZip2_Reader_Throws_On_Corruption_Async(
         int offset,
         byte original,
         byte replacement,
+        Type error,
         bool skipEntry
     )
     {
@@ -86,10 +87,8 @@ public class ZipBZip2CorruptionTests : TestBase
         });
 
         Assert.StartsWith("BZip2", exception.Message);
-        if (!skipEntry)
-        {
-            Assert.IsType<InvalidFormatException>(exception);
-        }
+        // The first failure, not one from decoding again during disposal.
+        Assert.IsType(error, exception);
     }
 
     [Theory]

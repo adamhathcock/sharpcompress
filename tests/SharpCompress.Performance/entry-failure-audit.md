@@ -139,6 +139,27 @@ disposal. Both reader modes returned the same counts.
 | `Arj.method4.arj` | 2 | 40,372 | 11,463 | 11,463 |
 | `Ace.store.ace` | 4 | 40,372 | 5,319 | 5,319 |
 
+### Short reads resolved
+
+Repeated at `41e698ed` on Windows x64, .NET 10 Release, with every ZIP, ARJ and
+ACE fixture cut at 11 evenly spaced lengths. Each intact entry was hashed and
+compared with the truncated read, sync and async, with `CheckCrc` on and off.
+
+- With `CheckCrc` on, the three entries above already failed with a CRC mismatch.
+  With it off they still ended early without an error. The `Arj.method4.arj` entry
+  is stored, so its method 4 decoder is not involved.
+- Forward-only ZIP entries with a data descriptor have no CRC to check yet, and
+  ended early in both modes: `Zip.deflate.dd.zip` returned 14,174 of 15,498 bytes.
+- PPMd, Reduce, Shrink, Implode, BZip2 and ARJ method 4 reported the truncation,
+  but disposal decoded again and threw a second exception.
+
+ZIP, ARJ and ACE packed data now reports an early end through
+`ReadOnlySubStream.ThrowOnEarlyEnd`, whichever decoder reads it. `EntryStream`
+records any `SharpCompressException` from a read, so disposal never decodes a
+failed entry again. After the change no cut returned a short entry or a second
+exception. `EntryStreamFaultTests` covers ten of these fixtures in both modes with
+the CRC check off.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies
