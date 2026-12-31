@@ -1,6 +1,7 @@
 # RAR 7: compression version 1 read support
 
-**Status:** reference vectors verified. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
+**Status:** phases 1–3 implemented for power-of-two windows. The phase 4 decision
+is to defer fractional and segmented windows. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
 verifies a RAR 7.22 solid archive using compression version 0. Use that fixture
 as a regression control once available. This work covers the two version 1
 modes. Keep RAR5 signature detection, the read-only API and the default 64 MiB
@@ -59,6 +60,12 @@ divides the native packed stream after 70 bytes, inside the table.
 | `a.txt` | `AAAAAAAA` | `c34ab6abb7b2bb595bc25c3b388c872fd1d575819a8f55cc689510285e212385` |
 | `b.txt` | `AAAAAAA` | `0f0cf9286f065a2f38e3c4e4886578e35af4050c108e507998a05888c98667ea` |
 
+`Rar7.resume.rar` is a constructed native stream with a 1 MiB window. It starts
+with 32 `A` bytes and one `B`, followed by 400 matches of length 3,074 at
+distance 33. RAR 7.22 verified the 1,229,633 output bytes (SHA-256
+`46f243878b7ef98191076c836b6af3b4d24d24fb12767775c74f7c3f4d390550`).
+The tests compare the complete output with the original byte patterns.
+
 ## 2. Parse both modes and enable compatibility extraction
 
 In `Common/Rar/Headers/FileHeader.cs` and `FileHeader.Async.cs`, read a wide
@@ -104,6 +111,11 @@ Select by effective compression mode even for small dictionaries.
   separately. Record gaps explicitly if any reference fixture is unavailable.
 
 ## 4. Decide window support separately
+
+The verified vectors fit the current array-backed implementation. Keep the
+64 MiB default and reject fractional windows and windows above 1 GiB on
+compressed extraction. The 1 GiB ceiling follows from the power-of-two and
+signed array-index requirements; tests avoid allocating such a window.
 
 For fractional windows, replace mask-based wrapping consistently across match
 copies, filters, output and solid history. Require wraparound tests for each

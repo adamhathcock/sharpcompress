@@ -273,12 +273,25 @@ RAR5 file compression information is a packed vint bit field:
 
 | Bits/mask | Meaning |
 | --- | --- |
-| `0x003f` | Compression algorithm version, currently 0 in RAR5; SharpCompress stores it as value + 50 |
+| `0x003f` | Encoded compression version: 0 or 1. Versions 2–63 are unsupported on extraction. |
 | `0x0040` | Solid flag; dictionary continues from preceding files |
 | `0x0380` | Compression method, values 0-5 are used; 0 is store/no compression |
-| `0x3c00` | Minimum dictionary size: 0 means 128 KB, 1 means 256 KB, through 15 meaning 4096 MB |
+| `0x3c00` | Version 0 dictionary exponent, from 128 KiB to 4 GiB |
+| `0x7c00` | Version 1 dictionary exponent N: base size is `131072L << N` bytes |
+| `0xf8000` | Version 1 fraction F: add `(base / 32) * F` bytes; format maximum 1 TiB |
+| `0x100000` | Version 1 compatibility flag: decode with the version 0 distance alphabet |
 
-SharpCompress maps these to `FileHeader.CompressionAlgorithm`, `FileHeader.IsSolid`, `FileHeader.CompressionMethod`, and `FileHeader.WindowSize`.
+`FileHeader.ParseCompressionInfo` stores `CompressionVersion` separately from
+`CompressionAlgorithm` (50 for version 0 or compatibility, 51 for native).
+`UnpackV2017` selects 64 or 80 distance codes per entry. Preserve solid history
+across mode changes. `Rar7CompressionTests` covers both modes, mixed solid
+entries and a native split table using constructed archives verified by RAR 7.22.
+
+`WindowSize` stays wide through validation. `DictionarySizeLimits.Rar5` defaults
+to 64 MiB. The mask-based decoder rejects fractional windows and the array
+implementation limits power-of-two windows to 1 GiB. Stored entries bypass
+window allocation. See [UnRAR 7.3.3](https://www.rarlab.com/rar/unrarsrc-7.3.3.tar.gz)
+for `arcread.cpp`, `compress.hpp`, `unpack.cpp` and `unpack50.cpp`.
 
 RAR4 and older algorithm values are distinct. `RarEntry.IsRarV3` currently treats algorithm values `15`, `20`, `26`, `29`, and `36` as legacy RAR code paths.
 

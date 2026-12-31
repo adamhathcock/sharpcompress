@@ -694,6 +694,14 @@ allocating dictionaries/windows or PPMd models. Defaults are 4 MiB for RAR4,
 128 MiB for Zstandard streaming windows. A tiny RAR5 entry therefore cannot rent
 a 256 MiB or 1 GiB window under the default settings.
 
+RAR 7 entries use the same `DictionarySizeLimits.Rar5` setting in both
+compatibility and native mode. For a trusted archive requiring a 128 MiB
+dictionary, set `DictionarySizeLimits.Rar5 = 128L << 20;` at startup if
+your memory budget allows it. The decoder requires a power-of-two window
+between 256 KiB and 1 GiB (a 128 KiB declaration uses 256 KiB internally).
+Listing can succeed for larger or fractional dictionaries. Increasing the
+limit cannot enable extraction of those compressed entries.
+
 LZMA2 accepts dictionary declarations up to 4 GiB minus one byte if the
 history needed for decoding fits within the configured limit and the decoder's
 1.5 GiB window. Raising `DictionarySizeLimits.Lzma2` above 1.5 GiB cannot

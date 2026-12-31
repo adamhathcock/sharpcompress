@@ -51,6 +51,8 @@
 
 ### Rar Format Notes
 
+- RAR 7 uses the RAR5 container. Archive and Reader support compression version 0 and both version 1 modes (compatibility and native). Tests cover 1 MiB version 1 dictionaries, including a solid stream switching from compatibility to native and a native file split across volumes.
+- Compressed entries require power-of-two dictionaries. `DictionarySizeLimits.Rar5` defaults to 64 MiB. Fractional dictionaries and windows above 1 GiB cannot be extracted even with a higher limit. Stored entries need no decoder window.
 - RAR 2.9 extraction supports built-in filters only. Custom RAR VM programs raise `NotSupportedException`.
 - [Entry checksum validation](API.md#rar-entry-integrity) covers encrypted RAR 2.9–4.x files by default. Encrypted RAR5 files skip payload checksum validation.
 
