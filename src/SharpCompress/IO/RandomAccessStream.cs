@@ -86,6 +86,19 @@ internal sealed partial class RandomAccessStream : Stream
         return true;
     }
 
+    /// <summary>
+    /// Finds the handle of the file whose positions are the same as those of
+    /// <paramref name="stream"/>.
+    /// </summary>
+    internal static bool TryGetHandle(Stream stream, [NotNullWhen(true)] out SafeFileHandle? handle)
+    {
+        handle =
+            stream is RandomAccessStream { _start: 0 } independent ? independent._handle
+            : TryGetFile(stream, out var file) ? file.SafeFileHandle
+            : null;
+        return handle is not null;
+    }
+
     public override bool CanRead => !_isDisposed;
     public override bool CanSeek => !_isDisposed;
     public override bool CanWrite => false;

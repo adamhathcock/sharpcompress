@@ -1,6 +1,7 @@
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Compressors.LZMA;
 using SharpCompress.IO;
 
 namespace SharpCompress.Common.SevenZip;
@@ -55,7 +56,7 @@ internal class SevenZipFilePart : FilePart
                 _database.PasswordProvider,
                 Header.OffsetInFolder,
                 Header.Size,
-                _enableParallelism
+                Lzma2ParallelDecoder.GetThreads(_enableParallelism)
             )
         );
     }
@@ -78,7 +79,7 @@ internal class SevenZipFilePart : FilePart
                     Header.OffsetInFolder,
                     Header.Size,
                     cancellationToken,
-                    _enableParallelism
+                    Lzma2ParallelDecoder.GetThreads(_enableParallelism)
                 )
                 .ConfigureAwait(false)
         );

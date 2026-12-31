@@ -182,11 +182,19 @@ internal sealed partial class ArchiveInspector
         {
             return ParallelExtractionSupport.Yes;
         }
-        return entries
+        var folders = entries
             .OfType<SevenZipArchiveEntry>()
-            .Any(entry => entry.FilePart.Folder is { IsPlainLzma2: true })
-            ? ParallelExtractionSupport.Maybe
-            : ParallelExtractionSupport.No;
+            .Select(entry => entry.FilePart.Folder)
+            .Where(folder => folder is not null)
+            .Distinct()
+            .Take(2)
+            .ToList();
+        return folders.Count switch
+        {
+            2 => ParallelExtractionSupport.Yes,
+            1 when folders[0]!.IsPlainLzma2 => ParallelExtractionSupport.Maybe,
+            _ => ParallelExtractionSupport.No,
+        };
 #endif
     }
 

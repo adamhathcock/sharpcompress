@@ -7,7 +7,7 @@
 **Release:** after 0.51. Do not merge this branch before 0.51 ships.
 
 **Status:** stages 0 to 4 are complete. See the [results](../tests/SharpCompress.Performance/parallel-zip-results.md).
-Stage 5 needs a decision for each format.
+In stage 5, 7z folders are complete. The other formats need a decision.
 
 ## Stages (one commit or PR each)
 0. **Branch.** Create `perf/parallel-entry-extraction` from `perf/optimization-review`. Commit this plan as `docs/parallel-extraction.md` and link it from `docs/roadmap.md`.
@@ -20,7 +20,7 @@ Stage 5 needs a decision for each format.
    - Make `ExtractionBudget` thread-safe so `MaxTotalBytes` still holds across workers. Report progress under a lock, in completion order.
    - On failure, start no new entries and rethrow the original exception of the earliest failed entry, not `AggregateException`. Later entries may already be on disk.
 4. **Measure and document.** Benchmark many small files, a few large files, stored data and WinZip AES: time, CPU, peak memory. Add a minimum-size threshold only if small archives get slower. Update `API.md`, `USAGE.md`, `PERFORMANCE.md` and the `EnableParallelism` comment.
-5. **Other formats, each its own decision after stage 4.** Non-solid RAR needs an unpacker per worker (today one per archive). 7z would run per folder and needs a different path. Plain TAR is mostly disk copying, so probably not worth it.
+5. **Other formats, each its own decision after stage 4.** Non-solid RAR needs an unpacker per worker (today one per archive). 7z runs one reader for each folder, with the total size of the open windows limited to 512 MiB. Plain TAR is mostly disk copying, so probably not worth it.
 
 ## Tests
 - Same output as sequential, sync and async, for every ZIP codec fixture, encrypted, data descriptor and Zip64 archives.

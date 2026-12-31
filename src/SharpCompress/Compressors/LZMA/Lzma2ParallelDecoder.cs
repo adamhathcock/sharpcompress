@@ -45,6 +45,10 @@ internal static partial class Lzma2ParallelDecoder
     // 7-Zip MtDec.h: #define MTDEC_THREADS_MAX 32
     internal const int MaxThreads = 32;
 
+    // With a single available core there is nothing to gain from splitting work across threads.
+    internal static int GetThreads(bool enableParallelism) =>
+        enableParallelism ? Math.Min(Environment.ProcessorCount, MaxThreads) : 1;
+
     // Bound each worker's transient buffers independently of the compressed block size.
     internal const int BlockInputBufferSize = 1 << 16;
     internal const int BlockOutputBufferSize = 1 << 20;

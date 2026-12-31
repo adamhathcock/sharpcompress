@@ -967,9 +967,10 @@ public class ArchiveFactoryTests : TestBase
     [InlineData("Zip.zip64.zip", ParallelExtractionSupport.Yes)]
     [InlineData("Zip.deflate.split.001", ParallelExtractionSupport.No)]
     [InlineData("WinZip26.nocomp.multi.zip", ParallelExtractionSupport.No)]
-    [InlineData("7Zip.LZMA2.7z", ParallelExtractionSupport.Maybe)]
-    [InlineData("7Zip.LZMA2.Aes.7z", ParallelExtractionSupport.No)]
-    [InlineData("7Zip.LZMA.7z", ParallelExtractionSupport.No)]
+    [InlineData("7Zip.nonsolid.7z", ParallelExtractionSupport.Yes)]
+    [InlineData("7Zip.solid.1block.7z", ParallelExtractionSupport.Maybe)]
+    [InlineData("7Zip.LZMA2.Aes.7z", ParallelExtractionSupport.Yes)]
+    [InlineData("7Zip.LZMA.7z", ParallelExtractionSupport.Yes)]
     [InlineData("7Zip.BCJ.7z", ParallelExtractionSupport.No)]
     [InlineData("Rar.rar", ParallelExtractionSupport.No)]
     [InlineData("Tar.tar", ParallelExtractionSupport.No)]
@@ -995,7 +996,6 @@ public class ArchiveFactoryTests : TestBase
     [InlineData("Zip.deflate.zip")]
     [InlineData("Zip.deflate.split.001")]
     [InlineData("WinZip26.nocomp.multi.zip")]
-    [InlineData("7Zip.LZMA2.7z")]
     [InlineData("Rar.rar")]
     public void InspectArchive_SupportsParallelExtraction_AgreesWithEntries(string archiveName)
     {

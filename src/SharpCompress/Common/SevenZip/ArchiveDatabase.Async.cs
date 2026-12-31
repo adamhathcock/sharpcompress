@@ -18,14 +18,14 @@ internal sealed partial class ArchiveDatabase
         CFolder folder,
         IPasswordProvider pw,
         CancellationToken cancellationToken,
-        bool enableParallelism = false,
+        int maxThreads = 1,
         OutWindow? reusableWindow = null
     )
     {
 #if !LEGACY_DOTNET
         if (
-            enableParallelism
-            && await TryDecodeFolderInParallelAsync(stream, folder, cancellationToken)
+            maxThreads > 1
+            && await TryDecodeFolderInParallelAsync(stream, folder, maxThreads, cancellationToken)
                 .ConfigureAwait(false)
                 is { } parallelStream
         )
@@ -61,16 +61,10 @@ internal sealed partial class ArchiveDatabase
     private async ValueTask<Stream?> TryDecodeFolderInParallelAsync(
         Stream stream,
         CFolder folder,
+        int maxThreads,
         CancellationToken cancellationToken
     )
     {
-        // Matches 7-Zip's own behavior: with a single available core there is nothing to gain
-        // from splitting work across threads, so skip straight to the sequential path.
-        if (Environment.ProcessorCount <= 1)
-        {
-            return null;
-        }
-
         if (!folder.IsPlainLzma2)
         {
             return null;
@@ -78,7 +72,7 @@ internal sealed partial class ArchiveDatabase
 
         // packStart is an offset in the logical byte sequence of this stream, so positional I/O
         // needs that sequence to be exactly one file.
-        if (!RandomAccessStream.TryGetFile(stream, out var inputFile))
+        if (!RandomAccessStream.TryGetHandle(stream, out var inputHandle))
         {
             return null;
         }
@@ -109,12 +103,12 @@ internal sealed partial class ArchiveDatabase
             tempFile.SetLength(unpackSize);
             await Lzma2ParallelDecoder
                 .DecodeBlocksParallelAsync(
-                    inputFile.SafeFileHandle,
+                    inputHandle,
                     folder._coders[0]._props.NotNull(),
                     packStart,
                     blocks,
                     tempFile.SafeFileHandle,
-                    Math.Min(Environment.ProcessorCount, Lzma2ParallelDecoder.MaxThreads),
+                    maxThreads,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -151,7 +145,7 @@ internal sealed partial class ArchiveDatabase
         long skipSize,
         long entrySize,
         CancellationToken cancellationToken,
-        bool enableParallelism = false
+        int maxThreads = 1
     )
     {
         if (
@@ -178,7 +172,7 @@ internal sealed partial class ArchiveDatabase
                 folder,
                 pw,
                 cancellationToken,
-                enableParallelism,
+                maxThreads,
                 previous?.ReusableLzma2Window
             )
             .ConfigureAwait(false);

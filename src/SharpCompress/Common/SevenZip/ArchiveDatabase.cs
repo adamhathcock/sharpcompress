@@ -149,7 +149,7 @@ internal partial class ArchiveDatabase
         Stream stream,
         CFolder folder,
         IPasswordProvider pw,
-        bool enableParallelism = false,
+        int maxThreads = 1,
         OutWindow? reusableWindow = null
     )
     {
@@ -161,7 +161,10 @@ internal partial class ArchiveDatabase
         // (multi-coder chains, BCJ/delta filters, encryption, a non-file stream, a single-core
         // machine, or too few independent restart points to make parallelizing worthwhile) safely
         // falls back to the existing sequential decode below.
-        if (enableParallelism && TryDecodeFolderInParallel(stream, folder) is { } parallelStream)
+        if (
+            maxThreads > 1
+            && TryDecodeFolderInParallel(stream, folder, maxThreads) is { } parallelStream
+        )
         {
             return parallelStream;
         }
@@ -199,7 +202,7 @@ internal partial class ArchiveDatabase
         IPasswordProvider pw,
         long skipSize,
         long entrySize,
-        bool enableParallelism = false
+        int maxThreads = 1
     )
     {
         if (
@@ -225,7 +228,7 @@ internal partial class ArchiveDatabase
             stream,
             folder,
             pw,
-            enableParallelism,
+            maxThreads,
             previous?.ReusableLzma2Window
         );
         if (skipSize > 0)

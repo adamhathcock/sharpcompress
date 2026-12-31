@@ -7,7 +7,9 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
+using SharpCompress.Archives.SevenZip;
 using SharpCompress.Common;
+using SharpCompress.Readers;
 
 namespace SharpCompress.Services;
 
@@ -128,26 +130,200 @@ internal sealed partial class ArchiveExtractor
     )
     {
         var state = new ParallelExtractionState(files, progress);
+        RunInParallel(files.Count, GetExtractionThreads(), state, index =>
+        {
+            var entry = files[index];
+            entry.WriteEntryToDirectoryCore(fullDestinationDirectoryPath, options, path =>
+                entries.WriteToFile(entry, path, options, budget)
+            );
+            state.ReportCompleted(entry);
+        });
+    }
+
+    private async ValueTask ExtractFilesInParallelAsync(
+        List<IArchiveEntry> files,
+        string fullDestinationDirectoryPath,
+        ExtractionOptions options,
+        ExtractionBudget? budget,
+        IProgress<ProgressReport>? progress,
+        CancellationToken cancellationToken
+    )
+    {
+        var state = new ParallelExtractionState(files, progress);
+        await RunInParallelAsync(
+                files.Count,
+                GetExtractionThreads(),
+                state,
+                async (index, workerToken) =>
+                {
+                    var entry = files[index];
+                    await entry
+                        .WriteEntryToDirectoryAsyncCore(
+                            fullDestinationDirectoryPath,
+                            options,
+                            async (path, ct) =>
+                                await entries
+                                    .WriteToFileAsync(entry, path, options, budget, ct)
+                                    .ConfigureAwait(false),
+                            workerToken
+                        )
+                        .ConfigureAwait(false);
+                    state.ReportCompleted(entry);
+                },
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Extracts the folders of a 7z archive at the same time. The entries of one folder share a
+    /// compressed stream, so they are extracted in order.
+    /// </summary>
+    private bool TryExtractFoldersInParallel(
+        IArchive archive,
+        string destinationDirectory,
+        ExtractionOptions options,
+        IProgress<ProgressReport>? progress
+    )
+    {
+        if (archive is not SevenZipArchive { ReaderOptions.EnableParallelism: true } sevenZip)
+        {
+            return false;
+        }
+
+        var archiveEntries = sevenZip.Entries.ToList();
+        var openReaders = GetFolderReaders(
+            sevenZip,
+            archiveEntries,
+            destinationDirectory,
+            options,
+            out var workerCount
+        );
+        if (openReaders is null)
+        {
+            return false;
+        }
+
+        var budget = ExtractionBudget.Create(options);
+        var state = new ParallelExtractionState(archiveEntries, progress);
+        RunInParallel(openReaders.Count, workerCount, state, index =>
+        {
+            using var reader = openReaders[index]();
+            while (!state.HasFailureBefore(index) && reader.MoveToNextEntry())
+            {
+                readers.WriteEntryToDirectory(reader, destinationDirectory, options, budget);
+                state.ReportCompleted(reader.Entry);
+            }
+        });
+        return true;
+    }
+
+    private async ValueTask<bool> TryExtractFoldersInParallelAsync(
+        IAsyncArchive archive,
+        string destinationDirectory,
+        ExtractionOptions options,
+        ExtractionBudget? budget,
+        IProgress<ProgressReport>? progress,
+        CancellationToken cancellationToken
+    )
+    {
+        if (archive is not SevenZipArchive { ReaderOptions.EnableParallelism: true } sevenZip)
+        {
+            return false;
+        }
+
+        var archiveEntries = new List<SevenZipArchiveEntry>();
+        await foreach (
+            var entry in sevenZip
+                .EntriesAsync.WithCancellation(cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            archiveEntries.Add(entry);
+        }
+        var openReaders = GetFolderReaders(
+            sevenZip,
+            archiveEntries,
+            destinationDirectory,
+            options,
+            out var workerCount
+        );
+        if (openReaders is null)
+        {
+            return false;
+        }
+
+        var state = new ParallelExtractionState(archiveEntries, progress);
+        await RunInParallelAsync(
+                openReaders.Count,
+                workerCount,
+                state,
+                async (index, workerToken) =>
+                {
+                    var reader = openReaders[index]();
+                    await using var scope = reader.ConfigureAwait(false);
+                    while (await reader.MoveToNextEntryAsync(workerToken).ConfigureAwait(false))
+                    {
+                        await readers
+                            .WriteEntryToDirectoryAsync(
+                                reader,
+                                destinationDirectory,
+                                options,
+                                budget,
+                                workerToken
+                            )
+                            .ConfigureAwait(false);
+                        state.ReportCompleted(reader.Entry);
+                    }
+                },
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    private static List<Func<SevenZipArchive.SevenZipReader>>? GetFolderReaders(
+        SevenZipArchive archive,
+        List<SevenZipArchiveEntry> archiveEntries,
+        string destinationDirectory,
+        ExtractionOptions options,
+        out int workerCount
+    ) =>
+        archive.GetFolderReaders(archiveEntries, GetExtractionThreads(), out workerCount)
+            is { } openReaders
+        && PrepareDestinations(
+            archiveEntries.ConvertAll<IArchiveEntry>(entry => entry),
+            DirectoryManagement.GetFullDestinationDirectoryPath(destinationDirectory),
+            options
+        )
+            ? openReaders
+            : null;
+
+    /// <summary>
+    /// Runs the items at the same time, starting them in order. Throws the failure of the
+    /// earliest item.
+    /// </summary>
+    private static void RunInParallel(
+        int count,
+        int maxThreads,
+        ParallelExtractionState state,
+        Action<int> extract
+    )
+    {
         try
         {
-            // NoBuffering starts the entries in archive order.
+            // NoBuffering starts the items in archive order.
             Parallel.ForEach(
                 Partitioner.Create(
-                    Enumerable.Range(0, files.Count),
+                    Enumerable.Range(0, count),
                     EnumerablePartitionerOptions.NoBuffering
                 ),
-                new ParallelOptions { MaxDegreeOfParallelism = GetExtractionThreads() },
+                new ParallelOptions { MaxDegreeOfParallelism = maxThreads },
                 index =>
                 {
                     try
                     {
-                        var entry = files[index];
-                        entry.WriteEntryToDirectoryCore(
-                            fullDestinationDirectoryPath,
-                            options,
-                            path => entries.WriteToFile(entry, path, options, budget)
-                        );
-                        state.ReportCompleted(entry);
+                        extract(index);
                     }
                     catch (Exception exception)
                     {
@@ -164,43 +340,29 @@ internal sealed partial class ArchiveExtractor
         }
     }
 
-    private async ValueTask ExtractFilesInParallelAsync(
-        List<IArchiveEntry> files,
-        string fullDestinationDirectoryPath,
-        ExtractionOptions options,
-        ExtractionBudget? budget,
-        IProgress<ProgressReport>? progress,
+    private static async ValueTask RunInParallelAsync(
+        int count,
+        int maxThreads,
+        ParallelExtractionState state,
+        Func<int, CancellationToken, ValueTask> extract,
         CancellationToken cancellationToken
     )
     {
-        var state = new ParallelExtractionState(files, progress);
         try
         {
             await Parallel
                 .ForEachAsync(
-                    Enumerable.Range(0, files.Count),
+                    Enumerable.Range(0, count),
                     new ParallelOptions
                     {
-                        MaxDegreeOfParallelism = GetExtractionThreads(),
+                        MaxDegreeOfParallelism = maxThreads,
                         CancellationToken = cancellationToken,
                     },
                     async (index, workerToken) =>
                     {
                         try
                         {
-                            var entry = files[index];
-                            await entry
-                                .WriteEntryToDirectoryAsyncCore(
-                                    fullDestinationDirectoryPath,
-                                    options,
-                                    async (path, ct) =>
-                                        await entries
-                                            .WriteToFileAsync(entry, path, options, budget, ct)
-                                            .ConfigureAwait(false),
-                                    workerToken
-                                )
-                                .ConfigureAwait(false);
-                            state.ReportCompleted(entry);
+                            await extract(index, workerToken).ConfigureAwait(false);
                         }
                         // A failure cancels the other workers. Their cancellation is not the cause.
                         catch (Exception exception)
@@ -227,17 +389,19 @@ internal sealed partial class ArchiveExtractor
         Math.Min(Environment.ProcessorCount, MaxExtractionThreads);
 
     private sealed class ParallelExtractionState(
-        List<IArchiveEntry> files,
+        IReadOnlyList<IArchiveEntry> files,
         IProgress<ProgressReport>? progress
     )
     {
         private readonly object _gate = new();
-        private readonly long _totalBytes = progress is null ? 0 : files.Sum(entry => entry.Size);
+        private readonly long _totalBytes = progress is null
+            ? 0
+            : files.Where(entry => !entry.IsDirectory).Sum(entry => entry.Size);
         private long _bytesRead;
         private int _failedIndex = int.MaxValue;
         private ExceptionDispatchInfo? _failure;
 
-        public void ReportCompleted(IArchiveEntry entry)
+        public void ReportCompleted(IEntry entry)
         {
             if (progress is null)
             {
@@ -262,6 +426,14 @@ internal sealed partial class ArchiveExtractor
                     _failedIndex = index;
                     _failure = ExceptionDispatchInfo.Capture(exception);
                 }
+            }
+        }
+
+        public bool HasFailureBefore(int index)
+        {
+            lock (_gate)
+            {
+                return _failedIndex < index;
             }
         }
 

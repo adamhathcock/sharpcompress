@@ -28,7 +28,8 @@ entry?.WriteToFile("report.csv");
 
 Solid entries share decoder history. Reading a later file can require decoding
 the preceding files in its block. For a full extraction, `WriteToDirectory`
-selects sequential extraction for solid archives and 7z. To process individual
+selects sequential extraction for solid archives and 7z, unless you enable
+[parallel extraction](#extract-zip-entries-and-7z-folders-in-parallel-after-051) for 7z. To process individual
 files in order, consume the reader returned by `ExtractAllEntries()`:
 
 ```csharp
@@ -45,10 +46,10 @@ The archive must remain open while its reader is in use. Avoid overlapping
 entry streams on the same archive. Opening a new 7z entry can invalidate
 [the previous decoder](API.md#7z-decoder-lifetime).
 
-### Extract ZIP entries in parallel (after 0.51)
+### Extract ZIP entries and 7z folders in parallel (after 0.51)
 
 Set `EnableParallelism` to let `WriteToDirectory` and `WriteToDirectoryAsync`
-extract ZIP entries on up to 32 threads. This needs a release after 0.51, .NET 8 or later and an
+extract ZIP entries, or the folders of a 7z archive, on up to 32 threads. This needs a release after 0.51, .NET 8 or later and an
 archive that is one file, opened by path or from a `FileStream`:
 
 ```csharp
@@ -60,6 +61,8 @@ archive.WriteToDirectory("output");
 In [our measurements](../tests/SharpCompress.Performance/parallel-zip-results.md)
 it is 2 to 8 times faster and uses up to twice the processor time. Each thread has
 its own decoder, so memory use grows with the thread count and dictionary size.
+For 7z archives with many folders it is 4 to 6 times faster. The LZMA windows of open folders
+are limited to 512 MiB in total.
 See [parallel extraction](API.md#parallel-extraction-after-051) for the differences from
 sequential extraction.
 

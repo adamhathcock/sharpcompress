@@ -187,8 +187,8 @@ public sealed record ReaderOptions : IReaderOptions
         CompressionProviderRegistry.Default;
 
     /// <summary>
-    /// When true, opts in to a format's optional parallel decode (extracting ZIP entries to a
-    /// directory, 7-Zip LZMA2 solid folders, or ahead-of-time WinZip AES key derivation when
+    /// When true, opts in to a format's optional parallel decode (extracting ZIP entries or 7-Zip
+    /// folders to a directory, decoding 7-Zip LZMA2 blocks, or ahead-of-time WinZip AES key derivation when
     /// reading Zip archives forward-only). Formats that do not implement parallel decoding
     /// ignore this setting. Default is false (sequential decode).
     /// </summary>

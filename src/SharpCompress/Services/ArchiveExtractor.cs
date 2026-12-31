@@ -38,6 +38,13 @@ internal sealed partial class ArchiveExtractor(
     {
         if (archive.IsSolid || archive.Type == ArchiveType.SevenZip)
         {
+            options ??= new ExtractionOptions();
+#if !LEGACY_DOTNET
+            if (TryExtractFoldersInParallel(archive, destinationDirectory, options, progress))
+            {
+                return;
+            }
+#endif
             using var reader = archive.ExtractAllEntries();
             readers.WriteAllToDirectory(reader, destinationDirectory, options);
         }

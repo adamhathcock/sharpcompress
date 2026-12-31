@@ -19,7 +19,7 @@ public enum ParallelExtractionSupport
     Maybe,
 
     /// <summary>
-    /// Entries can be extracted at the same time.
+    /// Entries, or the folders of a 7z archive, can be extracted at the same time.
     /// </summary>
     Yes,
 }

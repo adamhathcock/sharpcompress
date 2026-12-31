@@ -63,3 +63,25 @@ do. `WriteToDirectory` and `WriteToDirectoryAsync`, medians of 3 to 6 runs, on t
 - Small folders have one block, so they are decoded in sequence.
 - Parallel decoding of the 128 MiB file uses 1.3 to 3.3 times the processor time, and a peak
   working set of 112 to 121 MiB instead of 40 to 46 MiB.
+
+## 7z folders
+
+`WriteToDirectory` and `WriteToDirectoryAsync` with parallelism enabled, before and after folders
+were extracted in parallel. Times are medians of 3 to 7 runs. A range shows separate sets of runs.
+Same machine, 22 logical processors:
+
+| Archive | Before | After | Before, async | After, async | Peak working set |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200 files of 256 KiB, LZMA2, one folder each | 1,235 ms | 198–220 ms | 1,170 ms | 238–290 ms | 45 / 67 MiB |
+| 8 files of 32 MiB, LZMA, one folder each | 3,112 ms | 509–574 ms | 7,602 ms | 1,503–1,574 ms | 103 / 623 MiB |
+| 8 files of 32 MiB, LZMA2, one folder each | 995 ms | 559–765 ms | 1,223 ms | 569–849 ms | 135 / 136 MiB |
+| One file of 128 MiB, LZMA2, one folder | 384 ms | 409–435 ms | 548–674 ms | 450–956 ms | 112 / 114 MiB |
+
+- The archive with one folder does not use this path. In alternating runs its async medians were
+  548 to 641 ms before and 545 to 622 ms after.
+- Each open folder needs its own LZMA window. The windows are pooled, but folders that are open at
+  the same time cannot share one. The total window size is limited to 512 MiB. For 24 folders of
+  64 MiB with 64 MiB dictionaries this reduced the peak working set from 2,863 to 1,324 MiB, and
+  the time changed from 363 to 392 ms. Sequential extraction took 2,017 ms and 167 MiB.
+- The peak is higher than the limit because a window grows by doubling, and the smaller buffers
+  stay in the pool.
