@@ -17,7 +17,8 @@ public partial class RarArchiveEntry
     {
         if (FileHeader.IsFileReference)
         {
-            return await GetContentEntry()
+            var isSolid = await archive.IsSolidAsync().ConfigureAwait(false);
+            return await GetContentEntry(isSolid)
                 .OpenEntryStreamAsync(cancellationToken)
                 .ConfigureAwait(false);
         }

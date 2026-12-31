@@ -138,6 +138,50 @@ public class RarRedirectTests : TestBase
         Assert.Throws<InvalidFormatException>(() => entry.OpenEntryStream());
     }
 
+    [Fact]
+    public void Solid_Archive_Reads_The_Entries_After_A_Reference()
+    {
+        using var archive = RarArchive.OpenArchive(CreateSolidArchive());
+        var contents = new List<string>();
+        foreach (var entry in archive.Entries)
+        {
+            using var output = new MemoryStream();
+            if (entry.Key == "copy.txt")
+            {
+                Assert.Throws<ArchiveOperationException>(() => entry.WriteTo(output));
+                continue;
+            }
+            entry.WriteTo(output);
+            contents.Add(Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.Equal(3, contents.Count);
+        Assert.Equal(contents[1] + "end", contents[2]);
+    }
+
+    [Fact]
+    public async Task Solid_Archive_Reads_The_Entries_After_A_Reference_Async()
+    {
+        await using var archive = await RarArchive.OpenAsyncArchive(
+            new AsyncOnlyStream(CreateSolidArchive())
+        );
+        var contents = new List<string>();
+        await foreach (var entry in archive.EntriesAsync)
+        {
+            using var output = new MemoryStream();
+            if (entry.Key == "copy.txt")
+            {
+                await Assert.ThrowsAsync<ArchiveOperationException>(async () =>
+                    await entry.WriteToAsync(output)
+                );
+                continue;
+            }
+            await entry.WriteToAsync(output);
+            contents.Add(Encoding.ASCII.GetString(output.ToArray()));
+        }
+        Assert.Equal(3, contents.Count);
+        Assert.Equal(contents[1] + "end", contents[2]);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -193,6 +237,21 @@ public class RarRedirectTests : TestBase
         Assert.Equal([("link", "data.txt")], links);
         Assert.Equal("last", File.ReadAllText(Path.Combine(SCRATCH_FILES_PATH, "last.txt")));
     }
+
+    // Made by RAR 7.13: rar a -s -ds -oi:1 s.rar a.txt b.txt copy.txt last.txt. copy.txt is a
+    // reference to a.txt. last.txt has the text of b.txt with "end" after it, so its data needs the
+    // window with b.txt.
+    private static MemoryStream CreateSolidArchive() =>
+        new(
+            Convert.FromBase64String(
+                "UmFyIRoHAQAJ78hvCwEFBwQGAQGAgIAAHwlx7xUCAtsABM8BIGGYFg+AGwAFYS50eHTFx1g1VCND"
+                    + "+EPvKK2hG2MBlPSPUtSikSmy/0hkQpw1aOhNo34hZn8qXOBhwEZn/9ffpbXb5v9012830l25gk0g"
+                    + "VgspiakZKKDhnXBUAUBotDmro5MyirpFcSuILav0ShUCAqwABN0BILbebmDAGwAFYi50eHRHNCne"
+                    + "/f368cYIDWk4nZ+DNCBSf0y98LLvpM/7mAHhfk7JlRPJR7rYclrzGqXCGnwjAgMKgAAEzwEgAAAA"
+                    + "AMAAAAhjb3B5LnR4dAkFBQAFYS50eHTfGF1IGAICiAAE4AEgvRWedMAbAAhsYXN0LnR4dEAfBet5"
+                    + "+7gAHXdWUQMFBAA="
+            )
+        );
 
     // Entry names use the separator of the system that reads the archive.
     private static string Normalize(string? key) => key!.Replace('\\', '/');
