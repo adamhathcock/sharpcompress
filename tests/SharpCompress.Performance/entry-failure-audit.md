@@ -225,6 +225,24 @@ disposal and rejecting entries opened out of order were tried and declined. The
 [limit is documented](../../docs/FORMATS.md), and wrong bytes with `CheckCrc` off
 remain a known risk. No regression test was added.
 
+### TAR truncation and damaged listings
+
+Checked at `bc8a80b9` with first entries of 511, 512 and 513 bytes, sync and async.
+
+| Input | Reader | Archive |
+| --- | --- | --- |
+| Intact, entry closed after one byte | Advances to the next header | Lists and opens the next entry |
+| Last data byte missing | Error on a full read or on closing a partial read | Listing fails before it returns the entry |
+| Data complete, padding missing | Returns all data, then ends | Listing fails before it returns the entry |
+
+A cut TAR entry therefore cannot be opened directly from an archive. These
+results needed no change to the TAR code. `TarTruncatedEntryTests` covers them.
+
+The same check found that a **second** listing of a damaged archive ended without
+an error and returned only the entries before the damage. This affected TAR, RAR,
+ZIP and 7z through `Entries`, and RAR and 7z through `EntriesAsync`. The entry
+caches now repeat the first error. `DamagedArchiveListingTests` covers each format.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies

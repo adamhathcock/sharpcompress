@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace SharpCompress;
 
@@ -9,6 +10,7 @@ internal sealed class LazyReadOnlyCollection<T> : ICollection<T>
     private readonly List<T> _backing = new();
     private readonly IEnumerator<T> _source;
     private bool _fullyLoaded;
+    private ExceptionDispatchInfo? _failure;
 
     public LazyReadOnlyCollection(IEnumerable<T> source) => _source = source.GetEnumerator();
 
@@ -50,7 +52,7 @@ internal sealed class LazyReadOnlyCollection<T> : ICollection<T>
                 _index++;
                 return true;
             }
-            if (!_lazyReadOnlyCollection._fullyLoaded && _lazyReadOnlyCollection._source.MoveNext())
+            if (!_lazyReadOnlyCollection._fullyLoaded && _lazyReadOnlyCollection.MoveSource())
             {
                 _lazyReadOnlyCollection._backing.Add(_lazyReadOnlyCollection._source.Current);
                 _index++;
@@ -63,6 +65,22 @@ internal sealed class LazyReadOnlyCollection<T> : ICollection<T>
         public void Reset() => throw new NotSupportedException();
 
         #endregion
+    }
+
+    // An iterator that has thrown reports its end on the next call. Repeat the error instead,
+    // so that a partial list never looks complete.
+    private bool MoveSource()
+    {
+        _failure?.Throw();
+        try
+        {
+            return _source.MoveNext();
+        }
+        catch (Exception e)
+        {
+            _failure = ExceptionDispatchInfo.Capture(e);
+            throw;
+        }
     }
 
     internal void EnsureFullyLoaded()

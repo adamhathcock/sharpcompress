@@ -114,6 +114,14 @@ check `reader.Cancelled` before continuing. If it is `true`, stop reading:
 advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
 RAR can leave the reader usable when it has fully consumed the entry.
 
+### Listing a damaged archive again
+
+If listing the entries of an archive fails, listing them again on the same object
+now throws the same error. Before, the second listing ended without an error and
+looked complete, although entries were missing. This applies to `Entries`,
+`EntriesAsync` and members that use them, such as `TotalSize`. Open the archive
+again to retry after a temporary error.
+
 ### Truncated entries of other formats
 
 Reading a ZIP, RAR, ARJ, ACE, ARC or flat GZip entry whose data ends early now throws

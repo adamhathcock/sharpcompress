@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.Deflate;
@@ -193,12 +196,145 @@ public class TarTruncatedEntryTests
         Assert.Equal(position, input.Position);
     }
 
-    private static byte[] CreateArchive()
+    [Theory]
+    [InlineData(511)]
+    [InlineData(512)]
+    [InlineData(513)]
+    public async Task Tar_Partial_Close_Advances_To_The_Next_Entry(int size)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var data = CreateArchive(size);
+
+        using var archive = TarArchive.OpenArchive(new MemoryStream(data));
+        var names = new List<string>();
+        foreach (var entry in archive.Entries)
+        {
+            using var stream = entry.OpenEntryStream();
+            Assert.Equal(0, stream.ReadByte());
+            names.Add(entry.Key!);
+        }
+        Assert.Equal(["first.bin", "second.bin"], names);
+
+        await using var asyncArchive = await TarArchive.OpenAsyncArchive(
+            new MemoryStream(data),
+            cancellationToken: token
+        );
+        names.Clear();
+        await foreach (var entry in asyncArchive.EntriesAsync)
+        {
+            var stream = await entry.OpenEntryStreamAsync(token);
+            await using var scope = stream.DisposeAsyncScope();
+            Assert.Equal(1, await stream.ReadAsync(new byte[1], 0, 1, token));
+            names.Add(entry.Key!);
+        }
+        Assert.Equal(["first.bin", "second.bin"], names);
+
+        using var reader = ReaderFactory.OpenReader(new MemoryStream(data));
+        Assert.True(reader.MoveToNextEntry());
+        using (var stream = reader.OpenEntryStream())
+        {
+            Assert.Equal(0, stream.ReadByte());
+        }
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("second.bin", reader.Entry.Key);
+
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+            new MemoryStream(data),
+            cancellationToken: token
+        );
+        Assert.True(await asyncReader.MoveToNextEntryAsync(token));
+        await using (var stream = await asyncReader.OpenEntryStreamAsync(token))
+        {
+            Assert.Equal(1, await stream.ReadAsync(new byte[1], 0, 1, token));
+        }
+        Assert.True(await asyncReader.MoveToNextEntryAsync(token));
+        Assert.Equal("second.bin", asyncReader.Entry.Key);
+    }
+
+    [Theory]
+    [InlineData(511)]
+    [InlineData(512)]
+    [InlineData(513)]
+    public async Task Tar_Cut_Payload_Is_Reported(int size)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var data = CreateArchive(size).AsSpan(0, 512 + size - 1).ToArray();
+
+        await AssertArchiveListingFails(data, token);
+
+        using var reader = ReaderFactory.OpenReader(new MemoryStream(data));
+        Assert.True(reader.MoveToNextEntry());
+        var partial = reader.OpenEntryStream();
+        Assert.Equal(0, partial.ReadByte());
+        Assert.Throws<IncompleteArchiveException>(() => partial.Dispose());
+
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+            new MemoryStream(data),
+            cancellationToken: token
+        );
+        Assert.True(await asyncReader.MoveToNextEntryAsync(token));
+        var asyncPartial = await asyncReader.OpenEntryStreamAsync(token);
+        Assert.Equal(1, await asyncPartial.ReadAsync(new byte[1], 0, 1, token));
+        await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+            await asyncPartial.DisposeAsync()
+        );
+    }
+
+    [Theory]
+    [InlineData(511)]
+    [InlineData(513)]
+    public async Task Tar_Reader_Keeps_The_Entry_Data_When_Padding_Is_Cut(int size)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var data = CreateArchive(size).AsSpan(0, 512 + size).ToArray();
+
+        await AssertArchiveListingFails(data, token);
+
+        using var reader = ReaderFactory.OpenReader(new MemoryStream(data));
+        Assert.True(reader.MoveToNextEntry());
+        using (var output = new MemoryStream())
+        {
+            reader.WriteEntryTo(output);
+            Assert.Equal(size, output.Length);
+        }
+        Assert.False(reader.MoveToNextEntry());
+
+        await using var asyncReader = await ReaderFactory.OpenAsyncReader(
+            new MemoryStream(data),
+            cancellationToken: token
+        );
+        Assert.True(await asyncReader.MoveToNextEntryAsync(token));
+        using (var output = new MemoryStream())
+        {
+            await asyncReader.WriteEntryToAsync(output, token);
+            Assert.Equal(size, output.Length);
+        }
+        Assert.False(await asyncReader.MoveToNextEntryAsync(token));
+    }
+
+    // The archive checks the padded end of each entry before it returns the entry.
+    private static async Task AssertArchiveListingFails(byte[] data, CancellationToken token)
+    {
+        using var archive = TarArchive.OpenArchive(new MemoryStream(data));
+        await using var asyncArchive = await TarArchive.OpenAsyncArchive(
+            new MemoryStream(data),
+            cancellationToken: token
+        );
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Throws<IncompleteArchiveException>(() => archive.Entries.ToList());
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+                await asyncArchive.EntriesAsync.ToListAsync()
+            );
+        }
+    }
+
+    private static byte[] CreateArchive(int firstSize = 3000)
     {
         using var output = new MemoryStream();
         using (var writer = new TarWriter(output, new TarWriterOptions(CompressionType.None, true)))
         {
-            writer.Write("first.bin", new MemoryStream(new byte[3000]), null);
+            writer.Write("first.bin", new MemoryStream(new byte[firstSize]), null);
             writer.Write("second.bin", new MemoryStream(new byte[10]), null);
         }
         return output.ToArray();

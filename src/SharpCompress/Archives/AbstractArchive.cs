@@ -90,7 +90,7 @@ public abstract partial class AbstractArchive<TEntry, TVolume> : IArchive, IAsyn
     {
         if (!_disposed)
         {
-            _lazyVolumes.ForEach(v => v.Dispose());
+            _lazyVolumes.GetLoaded().ForEach(v => v.Dispose());
             _lazyEntries.GetLoaded().Cast<Entry>().ForEach(x => x.Close());
             _sourceStream?.Dispose();
 

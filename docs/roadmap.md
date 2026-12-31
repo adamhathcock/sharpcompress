@@ -38,18 +38,6 @@ or link the release decision and remaining risk if deferred.
   A solid entry opened directly from `RarArchive` after a partly read or skipped
   one can return wrong bytes when `CheckCrc` is off. See the
   [decision and results](../tests/SharpCompress.Performance/entry-failure-audit.md#solid-rar-entries-opened-directly).
-- [ ] **TAR truncation.** Extend `TarTruncatedEntryTests` beyond Reader.
-  Compare partial direct Archive disposal with Reader at 511, 512 and 513
-  bytes. Cut payload and padding separately where present. Check the first
-  error survives disposal and intact input advances to the next header.
-- [ ] **TAR writes.** #1579 covers `TarArchive.AddEntry` with an omitted size.
-  `TarWriterShortSourceTests` checks exceptions for short and positioned
-  sources. `TarWriter` still checks the byte count after copying. Check output
-  position for explicit and implicit sizes at a nonzero source position. Reject
-  provably short seekable sources before emitting a header where length and
-  position are reliable. Keep the post-copy check for changing or forward-only
-  inputs. Test subsequent writes after failure and document when output must
-  be discarded.
 - [ ] **ZIP PPMd ownership.** `ZipFilePart` wraps descriptor and ZIP64
   decoders in a non-disposing stream. `PpmdI1LifetimeTests` checks the cache
   directly and `ZipFilePartTests` covers volume isolation and closure.
