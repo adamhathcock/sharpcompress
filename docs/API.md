@@ -367,8 +367,8 @@ await writer.WriteAllAsync("C:\\source", "*", SearchOption.AllDirectories, cance
 
 `TarWriter.Write` and `WriteAsync` copy from the current position. By default
 the header uses `source.Length`. Pass an explicit `size` for a non-seekable
-stream or to copy a slice. A short source throws `ArchiveOperationException`;
-discard the incomplete output. `TarArchive.AddEntry` and
+stream or to copy a slice. A short source throws `ArchiveOperationException`.
+If it was not seekable, discard the incomplete output. `TarArchive.AddEntry` and
 `AddEntryAsync` require seekable input and saving starts at offset zero.
 See [TAR file writing](TAR_SPEC.md#file-writing) for zero-size behavior.
 

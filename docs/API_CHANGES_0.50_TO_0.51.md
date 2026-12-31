@@ -78,8 +78,9 @@ or replace a hard link target or use USTAR with long link names.
 `TarArchive.AddEntry` and `AddEntryAsync` use the full source length when
 `size` is omitted or zero. To add an empty file, provide an empty stream.
 Direct `TarWriter` calls start at the current position. Rewind first or pass
-the remaining byte count. A short source throws `ArchiveOperationException`
-after the header has been written. Discard that output and start again.
+the remaining byte count. A short source throws `ArchiveOperationException`.
+A seekable source is checked before the header is written, so the writer stays
+usable. For other sources, discard the output and start again.
 See [writing part of a stream](USAGE.md#write-a-tar-entry-from-the-current-position).
 
 ### Concatenated streams

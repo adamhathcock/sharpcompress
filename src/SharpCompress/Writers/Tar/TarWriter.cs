@@ -124,7 +124,8 @@ public partial class TarWriter : AbstractWriter
     /// A null size uses the full stream length and requires a seekable source.
     /// </summary>
     /// <exception cref="ArchiveOperationException">
-    /// The source ended early. Discard the output because the header has already been written.
+    /// The source is too short. A seekable source is checked before anything is written. If a source
+    /// ends early during the copy, discard the output, because the header has already been written.
     /// </exception>
     public void Write(string filename, Stream source, DateTime? modificationTime, long? size) =>
         Write(filename, source, modificationTime, size, null);
@@ -138,12 +139,7 @@ public partial class TarWriter : AbstractWriter
         TarHeader? link = null
     )
     {
-        if (!source.CanSeek && size is null)
-        {
-            throw new ArgumentException("Seekable stream is required if no size is given.");
-        }
-
-        var realSize = size ?? source.Length;
+        var realSize = GetSourceSize(filename, source, size);
 
         var header = new TarHeader(WriterOptions.ArchiveEncoding, _headerFormat);
 
@@ -161,6 +157,28 @@ public partial class TarWriter : AbstractWriter
         );
         ThrowIfShort(filename, written, realSize);
         PadTo512(written);
+    }
+
+    private static long GetSourceSize(string filename, Stream source, long? size)
+    {
+        if (!source.CanSeek && size is null)
+        {
+            throw new ArgumentException("Seekable stream is required if no size is given.");
+        }
+
+        var realSize = size ?? source.Length;
+        // SharpCompressStream can report the length of its rewind buffer.
+        if (source.CanSeek && source is not SharpCompressStream)
+        {
+            var available = Math.Max(0, source.Length - source.Position);
+            if (available < realSize)
+            {
+                throw new ArchiveOperationException(
+                    $"The source stream for '{filename}' has only {available} of {realSize} bytes after its current position."
+                );
+            }
+        }
+        return realSize;
     }
 
     private void SetLink(TarHeader header, TarHeader? link)
