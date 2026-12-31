@@ -35,7 +35,10 @@ public class AceFilePart : FilePart
                         _stream,
                         Header.DataStartPosition,
                         Header.PackedSize
-                    );
+                    )
+                    {
+                        ThrowOnEarlyEnd = true,
+                    };
                     break;
                 default:
                     throw new NotSupportedException(

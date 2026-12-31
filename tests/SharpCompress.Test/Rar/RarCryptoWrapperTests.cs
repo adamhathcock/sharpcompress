@@ -271,7 +271,7 @@ public class RarCryptoWrapperTests : TestBase
             ReaderOptions.ForExternalStream.WithPassword("test")
         );
 
-        await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+        await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
         {
             if (useAsync)
             {

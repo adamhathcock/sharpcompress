@@ -253,16 +253,7 @@ public partial class Decoder : ICoder, ISetDecoderProperties, IDisposable
         _rep2,
         _rep3;
 
-    private readonly bool _enforceDictionarySizeLimit;
-
-    public Decoder()
-        : this(enforceDictionarySizeLimit: true) { }
-
-    internal Decoder(bool enforceDictionarySizeLimit)
-    {
-        _enforceDictionarySizeLimit = enforceDictionarySizeLimit;
-        _dictionarySize = -1;
-    }
+    public Decoder() => _dictionarySize = -1;
 
 #if !LEGACY_DOTNET
     [MemberNotNull(nameof(_outWindow))]
@@ -274,10 +265,7 @@ public partial class Decoder : ICoder, ISetDecoderProperties, IDisposable
             throw new InvalidParamException();
         }
         var blockSize = Math.Max(_dictionarySize, (1 << 12));
-        if (_enforceDictionarySizeLimit)
-        {
-            DictionarySizeLimits.Validate(blockSize, DictionarySizeLimits.Lzma, "LZMA");
-        }
+        DictionarySizeLimits.Validate(blockSize, DictionarySizeLimits.Lzma, "LZMA");
         // Publish only a usable window so a rejected dictionary can be retried.
         var window = new OutWindow();
         window.Create(blockSize);
@@ -414,33 +402,6 @@ public partial class Decoder : ICoder, ISetDecoderProperties, IDisposable
             var window = _outWindow;
             _outWindow = null;
             window.Dispose();
-        }
-    }
-
-    internal void DecodeTrial(Stream input, int outputSize, RangeCoder.Decoder rangeDecoder)
-    {
-        if (_outWindow is null)
-        {
-            CreateDictionary();
-        }
-        else
-        {
-            // Each encoder chunk starts with an empty dictionary, even when
-            // the trial retains the backing array from the previous chunk.
-            _outWindow.Reset();
-        }
-
-        _outWindow.Init(Stream.Null);
-        _outWindow.SetLimit(outputSize);
-        try
-        {
-            rangeDecoder.Init(input);
-            Code(_dictionarySize, _outWindow, rangeDecoder);
-        }
-        finally
-        {
-            rangeDecoder.ReleaseStream(keepFastBuffer: true);
-            _outWindow.ReleaseStream();
         }
     }
 

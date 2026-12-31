@@ -1,19 +1,23 @@
 #if !LEGACY_DOTNET
 using System;
-using System.Buffers;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Compressors.LZMA.LZ;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class Lzma2AsyncBufferingTests
 {
+    // An LZMA2 chunk has at most 64 KiB of compressed payload.
+    private const int InputBufferSize = 65536;
+
     // liblzma raw LZMA2, 4 KiB dictionary, one compressed chunk followed by its end marker.
     private static byte[] Packed() =>
         Convert.FromBase64String(
@@ -160,6 +164,7 @@ public class Lzma2AsyncBufferingTests
                 cancellation.Cancel();
             }
         };
+        using var pool = new SharedArrayPoolRecorder();
         var decoder = await LzmaStream.CreateAsync(
             new byte[] { 0 },
             input,
@@ -170,11 +175,10 @@ public class Lzma2AsyncBufferingTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             decoder.ReadAsync(new byte[1], 0, 1, cancellation.Token)
         );
-        var range = GetField(decoder, "_rangeDecoder")!;
-        Assert.NotNull(GetField(range, "_fastBuffer"));
+        Assert.Contains(InputBufferSize, pool.ActiveLengths<byte>());
         await decoder.DisposeAsync();
         decoder.Dispose();
-        Assert.Null(GetField(range, "_fastBuffer"));
+        pool.AssertAllReturned();
         Assert.True(input.CanRead);
     }
 
@@ -182,6 +186,7 @@ public class Lzma2AsyncBufferingTests
     public async Task TruncatedPayloadCannotRetryUnsafeDecodingAndReturnsLease()
     {
         using var input = new RecordingInput(Packed().Take(20).ToArray(), 7);
+        using var pool = new SharedArrayPoolRecorder();
         var decoder = await LzmaStream.CreateAsync(
             new byte[] { 0 },
             input,
@@ -193,14 +198,13 @@ public class Lzma2AsyncBufferingTests
         await Assert.ThrowsAsync<DataErrorException>(() =>
             decoder.ReadAsync(buffer, 0, 1, CancellationToken.None)
         );
-        var range = GetField(decoder, "_rangeDecoder")!;
-        Assert.NotNull(GetField(range, "_fastBuffer"));
+        Assert.Contains(InputBufferSize, pool.ActiveLengths<byte>());
         await Assert.ThrowsAsync<DataErrorException>(() =>
             decoder.ReadAsync(buffer, 0, 1, CancellationToken.None)
         );
         Assert.Equal(20, input.BytesRead);
         await decoder.DisposeAsync();
-        Assert.Null(GetField(range, "_fastBuffer"));
+        pool.AssertAllReturned();
         Assert.True(input.CanRead);
     }
 
@@ -236,43 +240,37 @@ public class Lzma2AsyncBufferingTests
     }
 
     [Fact]
-    public async Task OversizedPoisonedRentUsesOnlyDeclaredPayloadBytes()
+    public async Task OversizedPoisonedBufferUsesOnlyDeclaredPayloadBytes()
     {
         var packed = Packed();
-        using var input = new RecordingInput(packed, 7);
-        await using var decoder = await LzmaStream.CreateAsync(
-            new byte[] { 0 },
-            input,
-            -1,
-            -1,
-            leaveOpen: true
-        );
+        var payloadLength = ((packed[3] << 8) | packed[4]) + 1;
+        using var input = new RecordingInput(packed.Skip(6).ToArray(), 7);
+        using var decoder = new SharpCompress.Compressors.LZMA.Decoder();
+        decoder.SetDecoderProperties(new byte[] { packed[5], 0, 0x10, 0, 0 });
+        using var window = new OutWindow();
+        window.Create(65536);
         var range = new SharpCompress.Compressors.LZMA.RangeCoder.Decoder();
-        typeof(LzmaStream)
-            .GetField("_rangeDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(decoder, range);
-        var oversized = ArrayPool<byte>.Shared.Rent(128 * 1024);
-        Array.Fill(oversized, (byte)0xCC);
-        range
-            .GetType()
-            .GetField("_fastBuffer", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(range, oversized);
-        var first = new byte[1];
-        Assert.Equal(1, await decoder.ReadAsync(first.AsMemory(), CancellationToken.None));
-        Assert.Same(oversized, GetField(range, "_fastBuffer"));
-        Assert.Equal(((packed[3] << 8) | packed[4]) + 1, GetField(range, "_fastBufferLen"));
-        using var output = new MemoryStream();
-        output.Write(first);
-        await decoder.CopyToAsync(output, 65536, CancellationToken.None);
-        Assert.Equal(Expected(), output.ToArray());
-        Assert.Null(GetField(range, "_fastBuffer"));
-    }
+        try
+        {
+            var buffer = range.FastBufferArray;
+            Assert.True(buffer.Length > payloadLength);
+            Array.Fill(buffer, (byte)0xCC);
+            await range.InitLzma2ChunkAsync(input, payloadLength, CancellationToken.None);
+            Assert.Same(buffer, range.FastBufferArray);
+            Assert.Equal(payloadLength, range.FastBufferLen);
+            Assert.Equal(payloadLength, input.BytesRead);
 
-    private static object? GetField(object instance, string name) =>
-        instance
-            .GetType()
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(instance);
+            var actual = new byte[Expected().Length];
+            window.SetLimit(actual.Length);
+            decoder.CodeFast(4096, window, range);
+            Assert.Equal(actual.Length, window.Read(actual, 0, actual.Length));
+            Assert.Equal(Expected(), actual);
+        }
+        finally
+        {
+            range.ReleaseStream();
+        }
+    }
 
     private sealed class RecordingInput(byte[] bytes, int maxRead) : Stream
     {

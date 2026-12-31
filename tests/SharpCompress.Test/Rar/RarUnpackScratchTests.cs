@@ -8,15 +8,14 @@ using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Rar;
 using SharpCompress.Common;
-using SharpCompress.Compressors.Rar;
 using SharpCompress.Compressors.Rar.UnpackV2017;
 using SharpCompress.Readers;
-using SharpCompress.Readers.Rar;
 using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Rar;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class RarUnpackScratchTests : TestBase
 {
     [Fact]
@@ -99,6 +98,7 @@ public class RarUnpackScratchTests : TestBase
     public async Task Rar_Async_Releases_Huffman_Scratch_After_Failure(bool cancel)
     {
         using var source = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Rar5.rar"));
+        using var pool = new SharedArrayPoolRecorder();
         var archive = await RarArchive.OpenAsyncArchive(
             source,
             ReaderOptions.ForExternalStream,
@@ -112,8 +112,6 @@ public class RarUnpackScratchTests : TestBase
             Assert.True(
                 await input.ReadAsync(buffer, 0, buffer.Length, CancellationToken.None) > 0
             );
-            var unpack = ((RarArchive)archive).UnpackV2017.Value;
-            Assert.NotEmpty(GetScratch(unpack, "tableReadLengths"));
             if (cancel)
             {
 #if !LEGACY_DOTNET
@@ -133,8 +131,7 @@ public class RarUnpackScratchTests : TestBase
             }
         }
         await archive.DisposeAsync();
-        Assert.Empty(GetScratch(((RarArchive)archive).UnpackV2017.Value, "tableReadBitLengths"));
-        Assert.Empty(GetScratch(((RarArchive)archive).UnpackV2017.Value, "tableReadLengths"));
+        pool.AssertAllReturned();
         Assert.True(source.CanRead);
     }
 
@@ -189,6 +186,7 @@ public class RarUnpackScratchTests : TestBase
         using var source = new ForwardOnlyStream(
             File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Rar5.solid.rar"))
         );
+        using var pool = new SharedArrayPoolRecorder();
         await using var reader = await ReaderFactory.OpenAsyncReader(
             source,
             new ReaderOptions { LeaveStreamOpen = leaveStreamOpen },
@@ -201,20 +199,15 @@ public class RarUnpackScratchTests : TestBase
                 await reader.WriteEntryToAsync(Stream.Null, CancellationToken.None);
             }
         }
-        var unpack = (
-            (Lazy<IRarUnpack>)
-                typeof(RarReader)
-                    .GetProperty("UnpackV2017", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(reader)!
-        ).Value;
-        Assert.NotEmpty(GetScratch(unpack, "tableReadLengths"));
         await reader.DisposeAsync();
         await reader.DisposeAsync();
-        Assert.Empty(GetScratch(unpack, "tableReadBitLengths"));
-        Assert.Empty(GetScratch(unpack, "tableReadLengths"));
+        pool.AssertAllReturned();
         Assert.Equal(leaveStreamOpen, source.CanRead);
     }
 
+    // The tests that use these helpers must control what a decode table buffer contains, or see
+    // what was written after its used part. The decoded output rarely shows either, and the buffers
+    // stay private to the decoder. Tests that only check ownership use SharedArrayPoolRecorder.
     private static FieldInfo GetField(string name) =>
         typeof(Unpack).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 

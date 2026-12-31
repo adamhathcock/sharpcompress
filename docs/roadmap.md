@@ -1,8 +1,7 @@
 # SharpCompress 0.51 stabilization and maintainability roadmap
 
-**Next: reproduce the [unreported short reads](#release-risks) on the release
-candidate.** Resolve confirmed correctness failures before starting new
-performance experiments.
+**Next: run [release validation](#release-validation) on the candidate.** Resolve any
+new correctness failure before starting performance experiments.
 
 ## Work order
 
@@ -14,9 +13,9 @@ the supporting tests, measurements or release decision.
 | --- | --- | --- |
 | 1. [Consolidate the roadmap](#completed-phases) | Complete | Contributors can find open risks, evidence and verification steps in one place. |
 | 2. [Reconcile public documentation](#completed-phases) | Complete | Callers can find upgrade instructions and examples for the reviewed behavior changes. |
-| 5. [Resolve correctness risks](#release-risks) | Next | Each confirmed problem has a regression and a fix or a documented release decision. |
-| 3. [Review reflection](#reflection-policy) | Open | Private access has a documented reason and the tests still cover ownership and reuse. |
-| 4. [Audit optimization complexity](#optimization-review) | Open | Each optimization has a decision backed by reproducible evidence. |
+| 5. [Resolve correctness risks](#release-risks) | Complete | Each confirmed problem has a regression and a fix or a documented release decision. |
+| 3. [Review reflection](#reflection-policy) | Complete | Private access has a documented reason and the tests still cover ownership and reuse. |
+| 4. [Audit optimization complexity](#optimization-review) | Complete | Each optimization has a decision backed by reproducible evidence. |
 | 6. [Improve contribution guidance](#planning-guidance) | In progress | Contributors have a short planning checklist and a worked example. |
 
 Run [release validation](#release-validation) on the candidate. Keep
@@ -34,52 +33,16 @@ open risk, record the revision, fixture, API, expected and observed behavior,
 and regression test in the relevant report. Remove the item here once verified,
 or link the release decision and remaining risk if deferred.
 
-- [ ] **Unreported short reads.** Repeat the [half-length reader probe](../tests/SharpCompress.Performance/entry-failure-audit.md#short-reads-reproduced-at-05d909a1)
-  on `Zip.deflate.zip` entry 5, `Arj.method4.arj` entry 2 and `Ace.store.ace`
-  entry 4. All three intact entries produced 40,372 bytes. Where the length is
-  reliable, premature EOF must raise an error and disposal must never retry the
-  decoder. `EntryStreamFaultTests` covers errors already raised by decoders.
-- [ ] **GZip, ARC and LZW.** Repeat the [other probe cases](../tests/SharpCompress.Performance/entry-failure-audit.md#other-outcomes)
-  against intact output. `GZipConcatenatedTests` and `GZipCrcExtractionTests`
-  now cover damaged members and forward-only trailers. Compare entry reads
-  with [checked file extraction](FORMATS.md#gzip-members) separately:
-  a missing trailer cannot establish the expected length. Record which paths
-  can detect truncation and document any limits.
-- [ ] **RAR entry ownership.** [`RarArchiveEntry`](../src/SharpCompress/Archives/Rar/RarArchiveEntry.cs)
-  calls `Initialize()` without cleanup on failure. The
-  [async catch](../src/SharpCompress/Archives/Rar/RarArchiveEntry.Async.cs) can lose the initialization exception
-  if disposal throws. Test both failures together, dispose once and preserve
-  the original exception.
-- [ ] **Solid RAR continuation.** The partial reads in
-  [RarMixedArchiveTests](../tests/SharpCompress.Test/Rar/RarMixedArchiveTests.cs)
-  use Reader. Close a partly read entry opened directly through the Archive API
-  and verify the next dependent solid entry by hash for RAR4 and RAR5.
-- [ ] **TAR truncation.** Extend `TarTruncatedEntryTests` beyond Reader.
-  Compare partial direct Archive disposal with Reader at 511, 512 and 513
-  bytes. Cut payload and padding separately where present. Check the first
-  error survives disposal and intact input advances to the next header.
-- [ ] **TAR writes.** #1579 covers `TarArchive.AddEntry` with an omitted size.
-  `TarWriterShortSourceTests` checks exceptions for short and positioned
-  sources. `TarWriter` still checks the byte count after copying. Check output
-  position for explicit and implicit sizes at a nonzero source position. Reject
-  provably short seekable sources before emitting a header where length and
-  position are reliable. Keep the post-copy check for changing or forward-only
-  inputs. Test subsequent writes after failure and document when output must
-  be discarded.
-- [ ] **ZIP PPMd ownership.** `ZipFilePart` wraps descriptor and ZIP64
-  decoders in a non-disposing stream. `PpmdI1LifetimeTests` checks the cache
-  directly and `ZipFilePartTests` covers volume isolation and closure.
-  Trace actual disposal and dictionary identity for two same-size
-  entries in classic ZIP, ZIP64 and non-seekable writer output through
-  Archive and Reader, sync and async. Check bytes, next header and both
-  `LeaveStreamOpen` settings. If disposal is missing, release the decoder
-  exactly once while keeping the source available for the descriptor.
-- [ ] **RAR decoder coverage.** #1590 and #1591 cover encrypted padding and
-  split volumes. Alternate RAR5 tables and short/long entries,
-  including malformed, split and solid inputs. Check checksums, cancellation
-  and early close in both APIs. Identify fixtures that actually exercise RAR
-  PPMd H and legacy audio suspension across solid continuation. Keep the
-  [prefix and full-read controls](../tests/SharpCompress.Performance/partial-read-results.md#acceptance-checks).
+- [x] **7z LZMA2 writer.** Fixed. Blocks that compress to more than 64 KiB were
+  stored without compression. See the
+  [results](../tests/SharpCompress.Performance/optimization-review.md#lzma2-writer-stored-compressible-data).
+- [x] **Solid RAR continuation.** Confirmed and accepted as a documented limit.
+  A solid entry opened directly from `RarArchive` after a partly read or skipped
+  one can return wrong bytes when `CheckCrc` is off. See the
+  [decision and results](../tests/SharpCompress.Performance/entry-failure-audit.md#solid-rar-entries-opened-directly).
+- [x] **RAR errors for malformed input.** Damage is always reported, but two rare
+  cases use `NullReferenceException` or `OverflowException`. See the
+  [remaining limits](../tests/SharpCompress.Performance/entry-failure-audit.md#rar-decoder-coverage).
 
 ## Release validation
 
@@ -104,36 +67,33 @@ compatibility and service composition tests can inspect metadata when that
 is what they verify. Keep benchmark setup that uses reflection outside timed
 regions. Document why any remaining private lookup or mutation is necessary.
 
-- [ ] Start with the private writes in `OversizedPoisonedRentUsesOnlyDeclaredPayloadBytes`
-  in [Lzma2AsyncBufferingTests](../tests/SharpCompress.Test/Streams/Lzma2AsyncBufferingTests.cs).
-  Then review the other string-based lookups from #1525 in that file,
-  [Lzma2EncoderBufferTests](../tests/SharpCompress.Test/Streams/Lzma2EncoderBufferTests.cs)
-  and [LzmaScratchTests](../tests/SharpCompress.Test/Streams/LzmaScratchTests.cs).
-- [ ] Prefer observable behavior, instrumented streams, controlled pools or
-  existing typed internals available through `InternalsVisibleTo`, such as
-  `FastBufferLen`, `BufferCapacity` and `ReusableLzma2Window`. Avoid adding
-  public APIs or a production property for each test assertion.
-- [ ] Preserve lazy allocation, ownership, reuse, cancellation, oversized
-  rental and disposal coverage. Move performance-only assertions to benchmarks
-  only when they provide equivalent evidence.
-- [ ] Review the helper in [SevenZipLifetimeTests](../tests/SharpCompress.Test/Streams/SevenZipLifetimeTests.cs)
-  and older RAR, TAR, XZ, LZMA and 7z reflection separately.
+Do not make a private member internal, or add a member, only so that a test can
+reach it. In order of preference, a test can use:
+
+1. Observable behavior, such as output, exceptions and stream state.
+2. Members that are already internal because the library uses them.
+3. A pool that the test supplies, or [SharedArrayPoolRecorder](../tests/SharpCompress.Test/Mocks/SharedArrayPoolRecorder.cs)
+   for buffers from `ArrayPool<T>.Shared`. It checks that every rented buffer is
+   returned once, and it needs no change to the library.
+4. Private reflection, with a comment that gives the reason.
+
+Two test classes still use private reflection:
+
+- [RarUnpackScratchTests](../tests/SharpCompress.Test/Rar/RarUnpackScratchTests.cs)
+  fills decode table buffers with known bytes and checks what was written to them.
+- [LzmaDecoderSafetyTests](../tests/SharpCompress.Test/Streams/LzmaDecoderSafetyTests.cs)
+  sets match distances that the unsafe decoder must reject.
 
 ## Optimization review
 
-For each area, record the problem, measured benefit, added complexity, retained
-memory and ownership guarantees. Decide whether to retain, simplify, revert or
-investigate further. Compare one change at a time using the
-[performance workflow](../.agents/skills/sharpcompress-performance/SKILL.md).
-Verify that simplifications preserve stream behavior and measured performance.
+Each area has a decision in the
+[optimization review](../tests/SharpCompress.Performance/optimization-review.md#decisions),
+with new Windows x64 results for most of them. No optimization is reverted.
+Follow-up work:
 
-- [ ] LZMA and LZMA2 scratch buffer ownership and lazy initialization.
-- [ ] 7z folder reuse, metadata and invalidation of earlier entry streams.
-- [ ] ZIP batching, data descriptors and PPMd caching.
-- [ ] RAR partial reads and adaptive decode tables.
-- [ ] TAR probe reuse and entry alignment.
-- [ ] Shared stream pooling, cancellation, cleanup and error propagation.
-- [ ] Pooled async builders and [generated sync methods](SYNC_METHOD_GENERATION.md).
+- [ ] Clear only the used part of a reused ZIP PPMd dictionary. The cache makes
+  [small entries](../tests/SharpCompress.Performance/optimization-review.md#ppmd-dictionary-cache-and-small-entries)
+  24–27% slower.
 
 ## Planning guidance
 
@@ -154,22 +114,18 @@ Before adding complexity, identify the workload and compare the simplest
 alternative using the [benchmark commands](../tests/SharpCompress.Performance/README.md#running-benchmarks).
 Record the results as part of the [optimization review](#optimization-review).
 
-- [ ] **Decoder reuse and async buffering.** The [archive comparison](../tests/SharpCompress.Performance/archive-performance-results.md)
-  measured several optimizations together. Isolate LZMA2 scratch reuse, 7z
-  folder reuse and pooled async builders before attributing gains to each.
-  Measure first use, steady state and memory held during and after concurrent
-  reads. The
+- [ ] **Async buffering.** The
   [7z LZMA measurements](../tests/SharpCompress.Performance/decoder-results.md#validation-after-merging-master)
   show higher initial heap growth and only three yielding source calls. Use
-  a larger input to verify suspension inside the decoder.
+  a larger input to verify suspension inside the decoder, and measure memory
+  held during and after concurrent reads.
 - [ ] **CRC-32.** Compare Deflate's slicing-by-8 fallback with the
   `Crc32Stream` table factory and slicing-by-16 update. Share dispatch and
   remove duplicate code only if ARM64 and x64 controls hold with intrinsics
   on and off. Test vectors, split updates, offsets, tails, seeds, custom
   polynomials, byte counts, raw and complemented state and `Combine`.
   Measure small buffers, stored ZIP and Zstandard writes and stored RAR reads.
-- [ ] **Cache integration.** First establish ZIP PPMd ownership above.
-  Compare `ZipVolume`'s replacement provider
+- [ ] **Cache integration.** Compare `ZipVolume`'s replacement provider
   registry with passing its cache through the decompression context. Adopt
   only if simpler across both enumeration paths. Preserve custom providers,
   caller options, encryption exclusions and exclusive leases. Allow one
@@ -211,8 +167,7 @@ to validate the following tooling.
 
 ## Deferred experiments
 
-Use fresh profiles before committing to any of these changes. The
-[cross-format profile](../tests/SharpCompress.Performance/allocation-results-15.md) predates decoder reuse.
+Use fresh profiles before committing to any of these changes.
 
 | Area | Question and controls |
 | --- | --- |
@@ -239,6 +194,10 @@ The initial review was static. The measurements and failure reproductions
 below apply to the revisions in their reports. The review did not rerun the
 probes on `b80063f1`.
 
+After that baseline, about 80 more merges landed up to `203e4760` (December 31).
+Most are correctness or security fixes. The performance changes are part of the
+[optimization review](#optimization-review).
+
 ## Completed phases
 
 - **Phase 1 (`e47086e9`).** Reconciled the roadmap with the 21 merges since
@@ -253,12 +212,20 @@ probes on `b80063f1`.
   XML comments and compiled the revised examples. See [stream ownership and failures](ARCHITECTURE.md#stream-ownership-and-failure-handling)
   and [performance guidance](PERFORMANCE.md) for decoder lifetime, pooling,
   cancellation and memory use.
+- **Phase 3.** Replaced private reflection in 13 test classes with pool recording,
+  members that were already internal and observable behavior. Two classes keep it
+  for the reasons in the [reflection policy](#reflection-policy). The library did
+  not change.
+- **Phase 4.** Recorded a decision for each [optimization](../tests/SharpCompress.Performance/optimization-review.md),
+  with new Windows x64 measurements for most of them. The review found and
+  fixed the LZMA2 writer problem in [release risks](#release-risks).
 
 ## Completed studies
 
 | Area | Implementation and evidence |
 | --- | --- |
 | Allocation studies 0–11, 15–16 | [Results index](../tests/SharpCompress.Performance/allocation-guidelines.md#completed-studies), including bounded BZip2 and LZW TAR probe replay (`TarLifetimeTests`). |
+| 7z writer encoder reuse | `SevenZipWriter` keeps one LZMA encoder per archive. [Results](../tests/SharpCompress.Performance/sevenzip-writer-results.md) cover small and large files. |
 | PPMd H (17) and decoder I/O | `PpmContext.Rescale` reuses scratch. [Decoder results](../tests/SharpCompress.Performance/decoder-results.md) cover local byte buffers, ring and multipart reads, RLE90 and pooled async builders. |
 | Shrink (12) and RAR5 (18) | `HwUnshrink` reuses scratch and `UnpackBlockTables.Reset` resets existing tables. [Partial-read results](../tests/SharpCompress.Performance/partial-read-results.md) also cover legacy RAR early writes. Shrink still decodes a whole entry for a prefix. |
 | JPEG workloads | [All four changes](../tests/SharpCompress.Performance/image-optimization-results.md) landed: passthrough `WriteByte`, ARM64 IEEE CRC-32, BZip2 move-to-front changes and ZIP PPMd I1 cache plus compact offsets. Cache reuse reduced allocations; compact offsets produced most of the time savings. |

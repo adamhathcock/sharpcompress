@@ -389,6 +389,33 @@ public class RarCrcExtractionTests : ArchiveTests
         );
     }
 
+    [Theory]
+    [InlineData("Rar.rar")]
+    [InlineData("Rar5.rar")]
+    [InlineData("Rar5.crc_blake2.rar")]
+    public async Task Checksum_Mismatch_Message_Contains_Entry_Name(string archiveName)
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, archiveName);
+
+        using (var archive = RarArchive.OpenArchive(path))
+        {
+            var entry = CorruptFirstFileCrc(archive);
+            var ex = Assert.Throws<InvalidFormatException>(() => entry.WriteTo(Stream.Null));
+            Assert.Contains(entry.Key.NotNull(), ex.Message);
+        }
+
+        await using (var archive = await RarArchive.OpenAsyncArchive(path))
+        {
+            var entry = (RarArchiveEntry)
+                await archive.EntriesAsync.Where(e => !e.IsDirectory).FirstAsync();
+            CorruptCrc(entry);
+            var ex = await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+                await entry.WriteToAsync(Stream.Null, cancellationToken: CancellationToken.None)
+            );
+            Assert.Contains(entry.Key.NotNull(), ex.Message);
+        }
+    }
+
     private static RarArchiveEntry CorruptFirstFileCrc(IArchive archive)
     {
         var entry = archive.Entries.OfType<RarArchiveEntry>().First(e => !e.IsDirectory);

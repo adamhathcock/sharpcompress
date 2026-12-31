@@ -78,8 +78,9 @@ or replace a hard link target or use USTAR with long link names.
 `TarArchive.AddEntry` and `AddEntryAsync` use the full source length when
 `size` is omitted or zero. To add an empty file, provide an empty stream.
 Direct `TarWriter` calls start at the current position. Rewind first or pass
-the remaining byte count. A short source throws `ArchiveOperationException`
-after the header has been written. Discard that output and start again.
+the remaining byte count. A short source throws `ArchiveOperationException`.
+A seekable source is checked before the header is written, so the writer stays
+usable. For other sources, discard the output and start again.
 See [writing part of a stream](USAGE.md#write-a-tar-entry-from-the-current-position).
 
 ### Concatenated streams
@@ -96,6 +97,8 @@ See [writing part of a stream](USAGE.md#write-a-tar-entry-from-the-current-posit
 
 ### Truncated TAR entries and reader failures
 
+This section also applies to [truncated entries of other formats](#truncated-entries-of-other-formats).
+
 In 0.50.12, a TAR entry could return fewer bytes than its header declared
 without reporting an error. In 0.51, reading or skipping the entry throws
 `IncompleteArchiveException` if the source ends early. For compressed TAR
@@ -110,6 +113,34 @@ Discard partial output. After disposing a forward-only reader's entry stream,
 check `reader.Cancelled` before continuing. If it is `true`, stop reading:
 advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
 RAR can leave the reader usable when it has fully consumed the entry.
+
+### Listing a damaged archive again
+
+If listing the entries of an archive fails, listing them again on the same object
+now throws the same error. Before, the second listing ended without an error and
+looked complete, although entries were missing. This applies to `Entries`,
+`EntriesAsync` and members that use them, such as `TotalSize`. Open the archive
+again to retry after a temporary error.
+
+### Truncated entries of other formats
+
+Reading a ZIP, RAR, ARJ, ACE, ARC or flat GZip entry whose data ends early now throws
+`IncompleteArchiveException`, also with `CheckCrc = false`. Before, forward-only ZIP entries with a data
+descriptor returned the available bytes and then the end of the stream. Other
+entries did the same when the CRC check was off, and reported a CRC mismatch
+when it was on. A truncated RAR entry could even return its full size with wrong
+bytes. ZIP and RAR decoders that already failed on truncated input now throw
+this exception instead of `InvalidFormatException` or `ArchiveOperationException`.
+Truncation of a flat [`.Z` file](FORMATS.md#truncated-lzw-files) cannot be detected.
+
+Moving a forward-only reader past an unread entry now reports truncation too.
+Before, ARJ, ACE, ARC and RAR readers ended without an error and left out the
+remaining entries. To list a damaged archive as far as possible, catch the
+exception and keep the entries already returned.
+
+After a read fails with any `SharpCompressException`, disposing the reader's
+entry stream no longer decodes the entry again. Code that caught a second
+exception from disposal now sees only the first one.
 
 ### Entry checksum validation
 

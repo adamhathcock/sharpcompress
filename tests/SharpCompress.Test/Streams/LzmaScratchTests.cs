@@ -2,32 +2,28 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common.SevenZip;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.LZMA.LZ;
+using SharpCompress.Compressors.LZMA.RangeCoder;
 using SharpCompress.Compressors.LZMA.Utilities;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class LzmaScratchTests
 {
     [Fact]
     public void Encoder_Price_Tables_Track_Active_Position_States()
     {
+        using var pool = new SharedArrayPoolRecorder();
         using var encoder = new SharpCompress.Compressors.LZMA.Encoder();
-        var table = encoder
-            .GetType()
-            .GetField("_lenEncoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(encoder)!;
-        var prices = table
-            .GetType()
-            .GetField("_prices", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Assert.Empty((uint[])prices.GetValue(table)!);
+        Assert.Equal(0, pool.RentCount);
 
         foreach (var positionBits in new[] { 2, 4, 2 })
         {
@@ -37,15 +33,21 @@ public class LzmaScratchTests
             );
             encoder.SetStreams(null!, Stream.Null, -1, -1);
             var logicalLength = 272 << positionBits;
-            var buffer = (uint[])prices.GetValue(table)!;
-            Assert.InRange(buffer.Length, logicalLength, (2 * logicalLength) - 1);
+            // The match and repeated match encoders each own one table. The other uint
+            // rentals belong to the match finder and are larger than any price table.
+            var tables = pool.ActiveLengths<uint>().Where(length => length <= 8192).ToArray();
+            Assert.Equal(2, tables.Length);
+            Assert.All(tables, length =>
+                Assert.InRange(length, logicalLength, (2 * logicalLength) - 1)
+            );
 
+            var rentCount = pool.RentCountOf<uint>();
             encoder.SetStreams(null!, Stream.Null, -1, -1);
-            Assert.Same(buffer, prices.GetValue(table));
+            Assert.Equal(rentCount, pool.RentCountOf<uint>());
         }
 
         encoder.Dispose();
-        Assert.Empty((uint[])prices.GetValue(table)!);
+        pool.AssertAllReturned();
     }
 
     [Theory]
@@ -56,6 +58,7 @@ public class LzmaScratchTests
         using var decoder = new SharpCompress.Compressors.LZMA.Decoder();
         decoder.SetDecoderProperties(new byte[] { 0x5D, 0, 0, 1, 0 });
         using var input = new FailingInput();
+        using var pool = new SharedArrayPoolRecorder();
         if (useAsync)
         {
             await Assert.ThrowsAsync<IOException>(async () =>
@@ -66,12 +69,7 @@ public class LzmaScratchTests
         {
             Assert.Throws<IOException>(() => decoder.Code(input, Stream.Null, 32, 4096, null!));
         }
-        Assert.Null(
-            decoder
-                .GetType()
-                .GetField("_outWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(decoder)
-        );
+        pool.AssertAllReturned();
     }
 
     private sealed class FailingInput : MemoryStream
@@ -95,39 +93,58 @@ public class LzmaScratchTests
 
     [Theory]
     [InlineData(false)]
-#if !LEGACY_DOTNET
     [InlineData(true)]
-#endif
-    public void Smaller_Literal_Properties_Release_Oversized_Banks(bool fast)
+    public async Task Smaller_Literal_Properties_Release_Oversized_Banks(bool useAsync)
     {
         using var decoder = new SharpCompress.Compressors.LZMA.Decoder();
-        object target = decoder;
-        var methodName = "CreateFastModel";
-        var fieldName = "_fLiteral";
-        if (!fast)
+        using var pool = new SharedArrayPoolRecorder();
+        var large = await DecodeAsync(8);
+        var small = await DecodeAsync(0);
+        Assert.True(small < large);
+        Assert.InRange(small, 768, 4096);
+
+        async Task<int> DecodeAsync(byte literalContextBits)
         {
-            target = decoder
-                .GetType()
-                .GetField("_literalDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(decoder)!;
-            methodName = "Create";
-            fieldName = "_models";
+            using var packed = new MemoryStream();
+            using (var encoder = new SharpCompress.Compressors.LZMA.Encoder())
+            {
+                encoder.SetCoderProperties(
+                    new[]
+                    {
+                        CoderPropId.DictionarySize,
+                        CoderPropId.LitContextBits,
+                        CoderPropId.PosStateBits,
+                    },
+                    new object[] { 4096, (int)literalContextBits, 0 }
+                );
+                using var source = new MemoryStream(new byte[64]);
+                encoder.Code(source, packed, source.Length, -1, null!);
+            }
+            packed.Position = 0;
+            decoder.SetDecoderProperties(new byte[] { literalContextBits, 0, 0x10, 0, 0 });
+            if (useAsync)
+            {
+                await decoder.CodeAsync(
+                    packed,
+                    Stream.Null,
+                    packed.Length,
+                    64,
+                    null!,
+                    CancellationToken.None
+                );
+            }
+            else
+            {
+                decoder.Code(packed, Stream.Null, packed.Length, 64, null!);
+            }
+#if !LEGACY_DOTNET
+            if (!useAsync)
+            {
+                return Assert.Single(pool.ActiveLengths<ushort>());
+            }
+#endif
+            return Assert.Single(pool.ActiveLengths<BitDecoder>());
         }
-        var method = target
-            .GetType()
-            .GetMethod(
-                methodName,
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-            )!;
-        var field = target
-            .GetType()
-            .GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Instance)!;
-        method.Invoke(target, new object[] { 0, 8 });
-        var large = (Array)field.GetValue(target)!;
-        method.Invoke(target, new object[] { 0, 0 });
-        var small = (Array)field.GetValue(target)!;
-        Assert.True(small.Length < large.Length);
-        Assert.InRange(small.Length, 768, 4096);
     }
 
     [Theory]
@@ -172,6 +189,7 @@ public class LzmaScratchTests
             encoder.Write(new byte[8192], 0, 8192);
         }
         packed.Position = 0;
+        using var pool = new SharedArrayPoolRecorder();
         using var stream = LzmaStream.Create(
             properties,
             packed,
@@ -188,10 +206,7 @@ public class LzmaScratchTests
         {
             stream.Read(bytes, 0, 1);
         }
-        var decoder = stream
-            .GetType()
-            .GetField("_decoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(stream)!;
+        Assert.True(pool.RentCountOf<ushort>() + pool.RentCountOf<BitDecoder>() > 0);
         if (useAsync)
         {
             await stream.DisposeAsync();
@@ -201,24 +216,7 @@ public class LzmaScratchTests
             stream.Dispose();
         }
         stream.Dispose();
-        var literal = decoder
-            .GetType()
-            .GetField("_literalDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(decoder)!;
-        Assert.Null(
-            literal
-                .GetType()
-                .GetField("_models", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(literal)
-        );
-#if !LEGACY_DOTNET
-        Assert.Null(
-            decoder
-                .GetType()
-                .GetField("_fLiteral", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(decoder)
-        );
-#endif
+        pool.AssertAllReturned();
         Assert.True(packed.CanRead);
     }
 
@@ -243,46 +241,16 @@ public class LzmaScratchTests
         }
 
         using var packed = new MemoryStream();
+        using var pool = new SharedArrayPoolRecorder();
         using var encoder = new Lzma2EncoderStream(packed, 1 << 16, 32);
         var properties = encoder.Properties;
-        var outputField = typeof(Lzma2EncoderStream).GetField(
-            "_compressedOutput",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        var trialField = typeof(Lzma2EncoderStream).GetField(
-            "_trialDecoder",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        var rangeField = typeof(Lzma2EncoderStream).GetField(
-            "_trialRangeDecoder",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        var windowField = typeof(SharpCompress.Compressors.LZMA.Decoder).GetField(
-            "_outWindow",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
 
         await WriteAsync(0, chunkSize);
-        var scratch = Assert.IsAssignableFrom<MemoryStream>(outputField.GetValue(encoder));
-        Assert.Equal(0, scratch.Length);
-        Assert.Equal(0, scratch.Position);
-        Assert.InRange(scratch.Capacity, 1, 65536);
-        var firstTrial = trialField.GetValue(encoder);
-        var firstRange = rangeField.GetValue(encoder);
-        var firstWindow = firstTrial is null ? null : windowField.GetValue(firstTrial);
+        // The compressed output of a block must not be kept for the next one.
+        var activeBuffers = pool.ActiveLengths<byte>().OrderBy(x => x).ToArray();
 
         await WriteAsync(chunkSize, expected.Length - chunkSize);
-        Assert.Same(scratch, outputField.GetValue(encoder));
-        var trial = trialField.GetValue(encoder)!;
-        var range = rangeField.GetValue(encoder);
-        Assert.NotNull(range);
-        var window = Assert.IsType<OutWindow>(windowField.GetValue(trial));
-        Assert.True(window.BufferCapacity > 0);
-        if (!random)
-        {
-            Assert.Same(firstRange, range);
-            Assert.Same(firstWindow, window);
-        }
+        Assert.Equal(activeBuffers, pool.ActiveLengths<byte>().OrderBy(x => x));
 
         if (useAsync)
         {
@@ -292,27 +260,7 @@ public class LzmaScratchTests
         {
             encoder.Dispose();
         }
-        Assert.False(scratch.CanWrite);
-        Assert.Null(rangeField.GetValue(encoder));
-        Assert.Equal(0, window.BufferCapacity);
-        var literals = trial
-            .GetType()
-            .GetField("_literalDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(trial)!;
-        Assert.Null(
-            literals
-                .GetType()
-                .GetField("_models", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(literals)
-        );
-#if !LEGACY_DOTNET
-        Assert.Null(
-            trial
-                .GetType()
-                .GetField("_fLiteral", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(trial)
-        );
-#endif
+        pool.AssertAllReturned();
         packed.Position = 0;
         using var decoder = LzmaStream.Create(
             properties,
@@ -355,25 +303,33 @@ public class LzmaScratchTests
         var expected = Enumerable.Range(0, 4).SelectMany(_ => bytes.Skip(7).Take(4096)).ToArray();
         using var memory = new NonArrayMemory(bytes);
         using var packed = new MemoryStream();
-        var encoder = LzmaStream.Create(new LzmaEncoderProperties(true, 1 << 16), false, packed);
+        var coreEncoder = new SharpCompress.Compressors.LZMA.Encoder();
+        var encoder = LzmaStream.Create(
+            new LzmaEncoderProperties(true, 1 << 16),
+            false,
+            null,
+            packed,
+            coreEncoder
+        );
+        Stream input;
+        using (var borrowed = coreEncoder.BorrowInput(bytes, 0, 1))
+        {
+            input = borrowed.Stream;
+        }
         var properties = encoder.Properties;
         await using (encoder)
         {
             encoder.Write(bytes, 7, 4096);
-            var coreEncoder = typeof(LzmaStream)
-                .GetField("_encoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(encoder)!;
-            var inputField = coreEncoder
-                .GetType()
-                .GetField("_inputAdapter", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var input = Assert.IsAssignableFrom<Stream>(inputField.GetValue(coreEncoder));
             Assert.Equal(0, input.Length);
 
             await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
             await encoder.WriteAsync(bytes, 7, 4096, CancellationToken.None);
             await encoder.WriteAsync(memory.Memory.Slice(7, 4096), CancellationToken.None);
-            Assert.Same(input, inputField.GetValue(coreEncoder));
             Assert.Equal(0, input.Length);
+            using (var borrowed = coreEncoder.BorrowInput(bytes, 0, 1))
+            {
+                Assert.Same(input, borrowed.Stream);
+            }
 
             using var cancelled = new CancellationTokenSource();
             cancelled.Cancel();
@@ -412,17 +368,14 @@ public class LzmaScratchTests
     [Fact]
     public void Encoder_Workspace_Is_Lazy_And_Returned_On_Dispose()
     {
-        using var encoder = new SharpCompress.Compressors.LZMA.Encoder();
-        var field = encoder
-            .GetType()
-            .GetField("_optimum", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Assert.Null(field.GetValue(encoder));
         using var input = new MemoryStream(new byte[4096]);
+        using var pool = new SharedArrayPoolRecorder();
+        using var encoder = new SharpCompress.Compressors.LZMA.Encoder();
+        Assert.Equal(0, pool.RentCount);
         encoder.Code(input, Stream.Null, input.Length, -1, null!);
-        Assert.NotNull(field.GetValue(encoder));
         encoder.Dispose();
         encoder.Dispose();
-        Assert.Null(field.GetValue(encoder));
+        pool.AssertAllReturned();
     }
 
     [Fact]

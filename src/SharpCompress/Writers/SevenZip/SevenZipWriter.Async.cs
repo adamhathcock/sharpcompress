@@ -29,6 +29,7 @@ public partial class SevenZipWriter
         {
             finalized = true;
             await FinalizeArchiveAsync().ConfigureAwait(false);
+            compressor.Dispose();
         }
         if (OutputStream is IAsyncDisposable asyncDisposable)
         {
@@ -83,8 +84,7 @@ public partial class SevenZipWriter
 
         // Compress header using LZMA (always LZMA, not LZMA2, matching 7-Zip standard behavior)
         rawHeaderStream.Position = 0;
-        var headerCompressor = new SevenZipStreamsCompressor(output);
-        var headerPacked = await headerCompressor
+        var headerPacked = await compressor
             .CompressAsync(
                 rawHeaderStream,
                 CompressionType.LZMA,
@@ -198,7 +198,6 @@ public partial class SevenZipWriter
 
         var output = OutputStream.NotNull();
         var outputPosBefore = output.Position;
-        var compressor = new SevenZipStreamsCompressor(output);
         var packed = await compressor
             .CompressAsync(
                 progressStream,

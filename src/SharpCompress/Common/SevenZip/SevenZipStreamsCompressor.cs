@@ -26,8 +26,13 @@ internal sealed class PackedStream
 /// Uses SharpCompress's existing LzmaStream encoder. With <see cref="SevenZipAesEncryption" />,
 /// the compressed data is also encrypted (LZMA/LZMA2 -> 7zAES), as 7-Zip does.
 /// </summary>
-internal sealed class SevenZipStreamsCompressor(Stream outputStream)
+internal sealed class SevenZipStreamsCompressor(Stream outputStream) : IDisposable
 {
+    // Its fixed tables take about 17 KB, so entries share one instance.
+    private readonly Encoder _encoder = new();
+
+    public void Dispose() => _encoder.Dispose();
+
     /// <summary>
     /// Compresses the input stream to the output stream using the specified method.
     /// Returns a PackedStream containing folder metadata, compressed size, and CRCs.
@@ -64,7 +69,8 @@ internal sealed class SevenZipStreamsCompressor(Stream outputStream)
             using var lzma2Stream = new Lzma2EncoderStream(
                 codecOutput,
                 encoderProperties.DictionarySize,
-                encoderProperties.NumFastBytes
+                encoderProperties.NumFastBytes,
+                _encoder
             );
 
             CopyWithCrc(inputStream, lzma2Stream, out var inputCrc2, out var inputSize2);
@@ -86,7 +92,13 @@ internal sealed class SevenZipStreamsCompressor(Stream outputStream)
         }
 
         // LZMA
-        using var lzmaStream = LzmaStream.Create(encoderProperties, false, codecOutput);
+        using var lzmaStream = LzmaStream.Create(
+            encoderProperties,
+            false,
+            null,
+            codecOutput,
+            _encoder
+        );
         properties = lzmaStream.Properties;
 
         CopyWithCrc(inputStream, lzmaStream, out var inputCrc, out var inputSize);
@@ -149,7 +161,8 @@ internal sealed class SevenZipStreamsCompressor(Stream outputStream)
                 await using var lzma2Stream = new Lzma2EncoderStream(
                     codecOutput,
                     encoderProperties.DictionarySize,
-                    encoderProperties.NumFastBytes
+                    encoderProperties.NumFastBytes,
+                    _encoder
                 );
 
                 (inputCrc2, inputSize2) = await CopyWithCrcAsync(
@@ -183,7 +196,13 @@ internal sealed class SevenZipStreamsCompressor(Stream outputStream)
         uint inputCrc;
         long inputSize;
         {
-            await using var lzmaStream = LzmaStream.Create(encoderProperties, false, codecOutput);
+            await using var lzmaStream = LzmaStream.Create(
+                encoderProperties,
+                false,
+                null,
+                codecOutput,
+                _encoder
+            );
             properties = lzmaStream.Properties;
 
             (inputCrc, inputSize) = await CopyWithCrcAsync(

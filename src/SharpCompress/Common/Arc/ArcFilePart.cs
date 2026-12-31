@@ -39,17 +39,19 @@ public partial class ArcFilePart : FilePart
             switch (Header.CompressionMethod)
             {
                 case CompressionType.None:
-                    compressedStream = new ReadOnlySubStream(
-                        _stream,
-                        Header.DataStartPosition,
-                        Header.CompressedSize
-                    );
+                    compressedStream = CreatePackedStream(_stream);
                     break;
                 case CompressionType.Packed:
-                    compressedStream = new RunLength90Stream(_stream, (int)Header.CompressedSize);
+                    compressedStream = new RunLength90Stream(
+                        CreatePackedStream(_stream),
+                        (int)Header.CompressedSize
+                    );
                     break;
                 case CompressionType.Squeezed:
-                    compressedStream = SqueezeStream.Create(_stream, (int)Header.CompressedSize);
+                    compressedStream = SqueezeStream.Create(
+                        CreatePackedStream(_stream),
+                        (int)Header.CompressedSize
+                    );
                     break;
                 case CompressionType.Crunched:
                     if (Header.CompressedSize > int.MaxValue)
@@ -75,6 +77,9 @@ public partial class ArcFilePart : FilePart
         }
         return _stream.NotNull();
     }
+
+    private ReadOnlySubStream CreatePackedStream(Stream stream) =>
+        new(stream, Header.DataStartPosition, Header.CompressedSize) { ThrowOnEarlyEnd = true };
 
     internal override Stream? GetRawStream() => _stream;
 }

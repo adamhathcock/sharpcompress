@@ -199,7 +199,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
         }
     }
 
-    private LzmaStream(LzmaEncoderProperties properties, bool isLzma2)
+    private LzmaStream(LzmaEncoderProperties properties, bool isLzma2, Encoder encoder)
     {
         _outWindow = new OutWindow();
         _isLzma2 = isLzma2;
@@ -211,7 +211,7 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
             throw new NotImplementedException();
         }
 
-        _encoder = new Encoder();
+        _encoder = encoder;
         _encoder.SetCoderProperties(properties.PropIDs, properties.Properties);
         var prop = new byte[5];
         _encoder.WriteCoderProperties(prop);
@@ -229,9 +229,18 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable, IFault
         bool isLzma2,
         Stream? presetDictionary,
         Stream outputStream
+    ) => Create(properties, isLzma2, presetDictionary, outputStream, new Encoder());
+
+    // Disposal returns the encoder's pooled buffers, after which the caller can reuse it.
+    internal static LzmaStream Create(
+        LzmaEncoderProperties properties,
+        bool isLzma2,
+        Stream? presetDictionary,
+        Stream outputStream,
+        Encoder encoder
     )
     {
-        var lzma = new LzmaStream(properties, isLzma2);
+        var lzma = new LzmaStream(properties, isLzma2, encoder);
         try
         {
             lzma._encoder!.SetStreams(null, outputStream, -1, -1);

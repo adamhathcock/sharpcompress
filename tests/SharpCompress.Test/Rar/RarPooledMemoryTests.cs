@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Rar;
 using SharpCompress.Common.Rar;
@@ -15,7 +14,10 @@ namespace SharpCompress.Test.Rar;
 public class RarPooledMemoryTests : TestBase
 {
     [Theory]
+#if !LEGACY_DOTNET
+    // This 4 MiB window is above the .NET Framework limit for pooled arrays.
     [InlineData("Rar.rar", false)]
+#endif
     [InlineData("Rar5.rar", true)]
     public void Unwritten_Window_Starts_Cleared(string name, bool rar5)
     {
@@ -26,14 +28,10 @@ public class RarPooledMemoryTests : TestBase
             ? Math.Max(0x40000, (int)((RarEntry)entry).FileHeader.WindowSize)
             : 0x400000;
         Assert.InRange(entry.Size, 1, size - 1);
-        FillRental(size);
+        var window = FillRental(size);
         entry.WriteTo(Stream.Null);
 
-        var unpack = (rar5 ? archive.UnpackV2017 : archive.UnpackV1).Value;
-        var field = unpack
-            .GetType()
-            .GetField(rar5 ? "Window" : "window", BindingFlags.NonPublic | BindingFlags.Instance);
-        var window = Assert.IsType<byte[]>(field!.GetValue(unpack));
+        // The pool gives this thread the poisoned array back as the window.
         Assert.Equal(0, window[size - 1]);
     }
 
@@ -56,10 +54,11 @@ public class RarPooledMemoryTests : TestBase
         Assert.True(input.InBuf.Take(size).All(b => b == 0));
     }
 
-    private static void FillRental(int size)
+    private static byte[] FillRental(int size)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(size);
         buffer.AsSpan().Fill(0xAA);
         ArrayPool<byte>.Shared.Return(buffer);
+        return buffer;
     }
 }

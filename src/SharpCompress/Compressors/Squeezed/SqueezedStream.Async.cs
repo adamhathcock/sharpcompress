@@ -58,13 +58,9 @@ public partial class SqueezeStream
     private async ValueTask<Stream> BuildDecodedStreamAsync(CancellationToken cancellationToken)
     {
         byte[] numNodesBytes = new byte[2];
-        int bytesRead = await _stream
-            .ReadAsync(numNodesBytes, 0, 2, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (bytesRead != 2)
+        if (!await _stream.ReadFullyAsync(numNodesBytes, cancellationToken).ConfigureAwait(false))
         {
-            return new PooledMemoryStream();
+            throw new IncompleteArchiveException("Unexpected end of stream.");
         }
 
         int numnodes = numNodesBytes[0] | (numNodesBytes[1] << 8);
@@ -78,11 +74,7 @@ public partial class SqueezeStream
         for (int j = 0; j < numnodes; j++)
         {
             byte[] nodeBytes = new byte[4];
-            bytesRead = await _stream
-                .ReadAsync(nodeBytes, 0, 4, cancellationToken)
-                .ConfigureAwait(false);
-
-            if (bytesRead != 4)
+            if (!await _stream.ReadFullyAsync(nodeBytes, cancellationToken).ConfigureAwait(false))
             {
                 throw new IncompleteArchiveException("Unexpected end of stream.");
             }

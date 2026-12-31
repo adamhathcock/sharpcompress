@@ -790,20 +790,16 @@ public class RarArchiveTests : ArchiveTests
 
         // Opening the archive should work, but extracting should throw
         // when we try to read beyond the truncated data
-        var exception = Assert.Throws<ArchiveOperationException>(() =>
+        Assert.Throws<IncompleteArchiveException>(() =>
         {
             using var archive = RarArchive.OpenArchive(truncatedStream);
             foreach (var entry in archive.Entries.Where(e => !e.IsDirectory))
             {
                 using var entryStream = entry.OpenEntryStream();
                 using var ms = new MemoryStream();
-                // This should throw InvalidOperationException when it can't read all expected bytes
                 entryStream.CopyTo(ms);
             }
         });
-
-        // Verify the exception message matches our expectation
-        Assert.Contains("unpacked file size does not match header", exception.Message);
     }
 
     /// <summary>

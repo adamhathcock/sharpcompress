@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using System.Reflection;
+using System.Linq;
 using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
 using SharpCompress.Compressors.LZMA.Utilities;
@@ -58,34 +58,27 @@ public class SevenZipCompressionLookupTests
     [Fact]
     public void UncachedLookupDoesNotAllocate()
     {
-        var part = CreatePart(true, true);
-        // Bind once to bypass the public property's cache without measuring reflection/boxing.
-        var lookup =
-            (Func<CompressionType>)
-                Delegate.CreateDelegate(
-                    typeof(Func<CompressionType>),
-                    part,
-                    typeof(SevenZipFilePart).GetMethod(
-                        "GetCompression",
-                        BindingFlags.Instance | BindingFlags.NonPublic
-                    )!
-                );
+        // The property caches its result, so each lookup needs its own part.
+        var samples = Enumerable
+            .Range(0, 4)
+            .Select(_ => Enumerable.Range(0, 1_000).Select(_ => CreatePart(true, true)).ToArray())
+            .ToArray();
         // Warm up the full loop. One-time runtime costs can still affect a batch,
         // but a per-lookup allocation would appear in every batch.
-        _ = MeasureBatch(lookup);
+        _ = MeasureBatch(samples[0]);
         var allocated = long.MaxValue;
-        for (var sample = 0; sample < 3; sample++)
+        for (var sample = 1; sample < samples.Length; sample++)
         {
-            allocated = Math.Min(allocated, MeasureBatch(lookup));
+            allocated = Math.Min(allocated, MeasureBatch(samples[sample]));
         }
         Assert.Equal(0L, allocated);
 
-        static long MeasureBatch(Func<CompressionType> lookup)
+        static long MeasureBatch(SevenZipFilePart[] parts)
         {
             var start = GC.GetAllocatedBytesForCurrentThread();
-            for (var i = 0; i < 10_000; i++)
+            foreach (var part in parts)
             {
-                _ = lookup();
+                _ = part.CompressionType;
             }
             return GC.GetAllocatedBytesForCurrentThread() - start;
         }
