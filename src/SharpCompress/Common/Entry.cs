@@ -85,6 +85,9 @@ public abstract class Entry : IEntry
     // Most formats have no directory payload. ZIP can store a compressed empty stream.
     internal virtual bool HasData => !IsDirectory;
 
+    // True when the entry can be opened and read while other entries of the archive are read.
+    internal virtual bool CanOpenConcurrently => false;
+
     public bool IsSolid { get; set; }
 
     internal virtual void Close() { }

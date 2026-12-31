@@ -23,7 +23,7 @@ internal partial class SeekableZipFilePart
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask LoadLocalHeaderAsync(CancellationToken cancellationToken = default) =>
         Header = await _headerFactory
-            .GetLocalHeaderAsync(BaseStream, _directoryEntryHeader)
+            .GetLocalHeaderAsync(OpenInput(LocalHeaderBufferSize), _directoryEntryHeader)
             .ConfigureAwait(false);
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]

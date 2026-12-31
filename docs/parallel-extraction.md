@@ -7,11 +7,11 @@
 ## Stages (one commit or PR each)
 0. **Branch.** Create `perf/parallel-entry-extraction` from `perf/optimization-review`. Commit this plan as `docs/parallel-extraction.md` and link it from `docs/roadmap.md`.
 1. **Shared positional input, no behaviour change.** Move `RandomAccessBlockStream` out of `Lzma2ParallelDecoder` and `TryGetPositionallyEquivalentInputFile` out of `ArchiveDatabase` into `IO/`. Add seek and async reads. 7z uses the moved code.
-2. **Independent ZIP entries.** With parallelism on and a single-file archive, `SeekableZipFilePart` opens its own positional stream for each open and releases it with the entry stream. Cover both `LoadEntries` and `LoadEntriesAsync`.
-   - Add `internal virtual bool CanOpenConcurrently => false` to `Entry`; `ZipArchiveEntry` overrides it. No public API change.
+2. **Independent ZIP entries.** With parallelism on and a single-file archive, `SeekableZipFilePart` opens its own positional stream for each open. Its buffer is sized to the entry and not pooled, because not every decoder disposes its input. Cover both `LoadEntries` and `LoadEntriesAsync`.
+   - Add `internal virtual bool CanOpenConcurrently => false` to `Entry`; `ZipEntry` overrides it. No public API change.
 3. **Parallel extraction** in `Services/ArchiveExtractor` (sync and async), up to `min(ProcessorCount, 32)` workers, as 7z does.
    - First pass, in order on the calling thread: list entries, check paths, create directories. Workers then write files and repeat the link checks.
-   - Go sequential if any file entry cannot open concurrently, two entries share a destination, or there are fewer than two files.
+   - Go sequential if any file entry cannot open concurrently, two entries share a destination (ignoring case), or there are fewer than two files.
    - Make `ExtractionBudget` thread-safe so `MaxTotalBytes` still holds across workers. Report progress under a lock, in completion order.
    - On failure, start no new entries and rethrow the original exception of the earliest failed entry, not `AggregateException`. Later entries may already be on disk.
 4. **Measure and document.** Benchmark many small files, a few large files, stored data and WinZip AES: time, CPU, peak memory. Add a minimum-size threshold only if small archives get slower. Update `API.md`, `USAGE.md`, `PERFORMANCE.md` and the `EnableParallelism` comment.
@@ -20,7 +20,7 @@
 ## Tests
 - Same output as sequential, sync and async, for every ZIP codec fixture, encrypted, data descriptor and Zip64 archives.
 - Fallbacks: memory stream, split ZIP, modified archive, duplicate and case-only-different names.
-- Corrupt entry, cancellation, both byte limits, path traversal, `LeaveStreamOpen`, and pooled buffers returned once. Existing 7z parallel tests stay green.
+- Corrupt entry, cancellation, both byte limits, path traversal, and `LeaveStreamOpen`. Existing 7z parallel tests stay green.
 
 ## Limits
 - .NET 8 and 10 only, like 7z; older targets, split archives and non-file streams stay sequential. The forward-only Reader API is unchanged.

@@ -23,6 +23,7 @@ public partial class ZipArchive
     {
         var vols = await volumes.ToListAsync().ConfigureAwait(false);
         var volsArray = vols.ToArray();
+        var openIndependentInput = GetIndependentInput(volsArray);
 
         await foreach (
             var h in headerFactory.NotNull().ReadSeekableHeaderAsync(volsArray.Last().Stream)
@@ -61,7 +62,8 @@ public partial class ZipArchive
                                     deh,
                                     s,
                                     // Share one cache even when entries span multiple volumes.
-                                    volsArray[0].GetProviders(deh)
+                                    volsArray[0].GetProviders(deh),
+                                    openIndependentInput
                                 ),
                                 ReaderOptions
                             );
