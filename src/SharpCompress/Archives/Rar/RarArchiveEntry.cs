@@ -17,17 +17,20 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
     private readonly ICollection<RarFilePart> parts;
     private readonly RarArchive archive;
     private readonly ReaderOptions readerOptions;
+    private readonly RarArchiveEntry? previous;
 
     internal RarArchiveEntry(
         RarArchive archive,
         IEnumerable<RarFilePart> parts,
-        ReaderOptions readerOptions
+        ReaderOptions readerOptions,
+        RarArchiveEntry? previous = null
     )
         : base(readerOptions)
     {
         this.parts = parts.ToList();
         this.archive = archive;
         this.readerOptions = readerOptions;
+        this.previous = previous;
         IsSolid = FileHeader.IsSolid;
     }
 
@@ -68,8 +71,44 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
         }
     }
 
+    /// <summary>
+    /// Finds the entry with the data of this one. A RAR5 hard link or reference to an identical
+    /// file only names an earlier entry; every other entry has its own data.
+    /// </summary>
+    private RarArchiveEntry GetContentEntry(bool isSolid)
+    {
+        if (isSolid)
+        {
+            // Reading the target again would change the decoder state that later entries need.
+            throw new ArchiveOperationException(
+                $"The RAR entry '{Key}' has the content of '{RedirTargetName}', which can't be read again in a solid archive."
+            );
+        }
+
+        var content = this;
+        while (content.FileHeader.IsFileReference)
+        {
+            var target = content.RedirTargetName;
+            var candidate = content.previous;
+            while (candidate is not null && (candidate.IsDirectory || candidate.Key != target))
+            {
+                candidate = candidate.previous;
+            }
+            content = candidate
+                ?? throw new InvalidFormatException(
+                    $"The RAR entry '{Key}' refers to '{target}', which is not in the archive before it."
+                );
+        }
+        return content;
+    }
+
     public Stream OpenEntryStream()
     {
+        if (FileHeader.IsFileReference)
+        {
+            return GetContentEntry(archive.IsSolid).OpenEntryStream();
+        }
+
         ThrowIfCannotDecrypt();
         var readStream = new MultiVolumeReadOnlyStream(Parts.Cast<RarFilePart>());
         var stream = CreateDecoder(

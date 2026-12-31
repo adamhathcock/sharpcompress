@@ -47,7 +47,15 @@ public abstract class RarEntry : Entry
     /// </summary>
     public override string? Key => FileHeader.FileName;
 
-    public override string? LinkTarget => null;
+    /// <summary>
+    /// The target of a RAR5 symbolic link or junction. Null for hard links and references to an
+    /// identical file, see <see cref="RedirTargetName"/>.
+    /// </summary>
+    public override string? LinkTarget =>
+        FileHeader.IsSymbolicLink ? FileHeader.RedirTargetName : null;
+
+    // Links and references to other entries have a header only.
+    internal override bool HasData => !IsDirectory && !IsRedir;
 
     /// <summary>
     /// The entry last modified time in the archive, if recorded
@@ -109,9 +117,9 @@ public abstract class RarEntry : Entry
     internal override int? WindowsAttributes => FileHeader.IsUnixHost ? null : Attrib;
 
     /// <summary>
-    /// Entry is a directory
+    /// Entry is a directory. False for symbolic links to a directory, as in TAR.
     /// </summary>
-    public override bool IsDirectory => FileHeader.IsDirectory;
+    public override bool IsDirectory => FileHeader.IsDirectory && !FileHeader.IsSymbolicLink;
 
     public override bool IsSplitAfter => FileHeader.IsSplitAfter;
 
