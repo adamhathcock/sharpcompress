@@ -96,7 +96,7 @@ See [writing part of a stream](USAGE.md#write-a-tar-entry-from-the-current-posit
 
 ### Truncated TAR entries and reader failures
 
-This section also applies to [truncated ZIP, ARJ and ACE entries](#truncated-zip-arj-and-ace-entries).
+This section also applies to [truncated entries of other formats](#truncated-entries-of-other-formats).
 
 In 0.50.12, a TAR entry could return fewer bytes than its header declared
 without reporting an error. In 0.51, reading or skipping the entry throws
@@ -113,14 +113,15 @@ check `reader.Cancelled` before continuing. If it is `true`, stop reading:
 advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
 RAR can leave the reader usable when it has fully consumed the entry.
 
-### Truncated ZIP, ARJ and ACE entries
+### Truncated entries of other formats
 
-Reading an entry whose data ends early now throws `IncompleteArchiveException`,
-also with `CheckCrc = false`. Before, forward-only ZIP entries with a data
+Reading a ZIP, ARJ, ACE, ARC or flat GZip entry whose data ends early now throws
+`IncompleteArchiveException`, also with `CheckCrc = false`. Before, forward-only ZIP entries with a data
 descriptor returned the available bytes and then the end of the stream. Other
 entries did the same when the CRC check was off, and reported a CRC mismatch
 when it was on. ZIP decoders that already failed on truncated input now throw
 this exception instead of `InvalidFormatException` or `ArchiveOperationException`.
+Truncation of a flat [`.Z` file](FORMATS.md#truncated-lzw-files) cannot be detected.
 
 After a read fails with any `SharpCompressException`, disposing the reader's
 entry stream no longer decodes the entry again. Code that caught a second

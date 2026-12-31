@@ -111,7 +111,12 @@ A GZip file can consist of several members, one after another, for example when 
 - On seekable input, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. When the file ends at a member trailer, these give that member's size modulo 2³² and CRC. Trailing padding can make both values misleading. On non-seekable input, `Entry.Size` is zero and `Entry.Crc` is `null`.
 - `GZipStream` checks each member's CRC and size. Read to the end and dispose the stream to check the final trailer. For flat `.gz` files, `ReaderOptions.CheckCrc` (enabled by default) checks each member during direct reads and extraction.
 - For flat `.gz` files, SharpCompress uses its built-in DEFLATE decoder even when `SystemDeflateCompressionProvider` is configured. This lets it find each member's trailer on both seekable and forward-only streams.
+- Compressed data that ends early throws `IncompleteArchiveException`. A missing or cut trailer is reported only when `CheckCrc` is enabled. All data has then been returned, but nothing confirms it.
 - Other custom DEFLATE decoders may return only the first member. Even checked extraction can silently return partial data if the first and last members have the same CRC and size. Use the built-in decoder for concatenated files.
+
+## Truncated LZW Files
+
+A `.Z` file stores no length, checksum or end marker. If it is cut, `LzwReader` and `LzwStream` return the data up to that point and report no error. Compare the size or a hash from another source when this matters. LZW compressed TAR files are not affected, because TAR headers store each entry size.
 
 ## Compression Streams
 

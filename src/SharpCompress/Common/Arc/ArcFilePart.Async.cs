@@ -22,18 +22,21 @@ public partial class ArcFilePart
             switch (Header.CompressionMethod)
             {
                 case CompressionType.None:
-                    compressedStream = new ReadOnlySubStream(
-                        _stream,
-                        Header.DataStartPosition,
-                        Header.CompressedSize
-                    );
+                    compressedStream = CreatePackedStream(_stream);
                     break;
                 case CompressionType.Packed:
-                    compressedStream = new RunLength90Stream(_stream, (int)Header.CompressedSize);
+                    compressedStream = new RunLength90Stream(
+                        CreatePackedStream(_stream),
+                        (int)Header.CompressedSize
+                    );
                     break;
                 case CompressionType.Squeezed:
                     compressedStream = await SqueezeStream
-                        .CreateAsync(_stream, (int)Header.CompressedSize, cancellationToken)
+                        .CreateAsync(
+                            CreatePackedStream(_stream),
+                            (int)Header.CompressedSize,
+                            cancellationToken
+                        )
                         .ConfigureAwait(false);
                     break;
                 case CompressionType.Crunched:

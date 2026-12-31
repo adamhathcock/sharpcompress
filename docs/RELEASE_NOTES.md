@@ -10,7 +10,7 @@ replacements and target framework changes. Check these behaviors before upgradin
 - [TAR saves](API_CHANGES_0.50_TO_0.51.md#tar-metadata) preserve links. Review
   [source positions and sizes](API_CHANGES_0.50_TO_0.51.md#tar-source-streams)
   and handle [truncation during reads or disposal](API_CHANGES_0.50_TO_0.51.md#truncated-tar-entries-and-reader-failures).
-- [Truncated ZIP, ARJ and ACE entries](API_CHANGES_0.50_TO_0.51.md#truncated-zip-arj-and-ace-entries)
+- [Truncated entries of ZIP, ARJ, ACE, ARC and GZip files](API_CHANGES_0.50_TO_0.51.md#truncated-entries-of-other-formats)
   now throw `IncompleteArchiveException`, including when the CRC check is off.
 - [Concatenated streams](API_CHANGES_0.50_TO_0.51.md#concatenated-streams) can
   produce more output than before. Check standalone GZip provider selection,

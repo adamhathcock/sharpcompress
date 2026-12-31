@@ -34,12 +34,6 @@ open risk, record the revision, fixture, API, expected and observed behavior,
 and regression test in the relevant report. Remove the item here once verified,
 or link the release decision and remaining risk if deferred.
 
-- [ ] **GZip, ARC and LZW.** Repeat the [other probe cases](../tests/SharpCompress.Performance/entry-failure-audit.md#other-outcomes)
-  against intact output. `GZipConcatenatedTests` and `GZipCrcExtractionTests`
-  now cover damaged members and forward-only trailers. Compare entry reads
-  with [checked file extraction](FORMATS.md#gzip-members) separately:
-  a missing trailer cannot establish the expected length. Record which paths
-  can detect truncation and document any limits.
 - [ ] **RAR entry ownership.** [`RarArchiveEntry`](../src/SharpCompress/Archives/Rar/RarArchiveEntry.cs)
   calls `Initialize()` without cleanup on failure. The
   [async catch](../src/SharpCompress/Archives/Rar/RarArchiveEntry.Async.cs) can lose the initialization exception

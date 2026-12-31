@@ -160,6 +160,26 @@ failed entry again. After the change no cut returned a short entry or a second
 exception. `EntryStreamFaultTests` covers ten of these fixtures in both modes with
 the CRC check off.
 
+### GZip, ARC and LZW resolved
+
+Repeated at `716da5be` with the same method. `Tar.tar.gz` holds 105,472 bytes and
+was opened with `GZipReader`, seekable and forward-only.
+
+| Input | Before | Now |
+| --- | --- | --- |
+| GZip data cut, `CheckCrc` on | `IncompleteArchiveException` | Unchanged |
+| GZip data cut, `CheckCrc` off | 60,470 bytes, no error | `IncompleteArchiveException` |
+| GZip trailer cut, `CheckCrc` on | `IncompleteArchiveException` after all data | Unchanged |
+| GZip trailer cut, `CheckCrc` off | All 105,472 bytes, no error | Unchanged: only the check values are missing |
+| ARC stored or packed, `CheckCrc` off | Short entry, no error | `IncompleteArchiveException` |
+| ARC squeezed or crunched | Error from the decoder | Unchanged type |
+| `large_test.txt.Z` | Short entry, no error | [Documented limit](../../docs/FORMATS.md#truncated-lzw-files) |
+
+`OpenEntryStream` and extraction to a file report the same errors. The async
+squeezed decoder also took a one-byte read of its header for an empty entry.
+`EntryStreamFaultTests`, `GZipCrcExtractionTests` and `ArcReaderAsyncTests` cover
+these cases.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies
