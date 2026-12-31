@@ -104,6 +104,7 @@ internal partial class RarBLAKE2spStream : RarStream, IEntryChecksum
 
     private BLAKE2SP? _blake2sp;
     private byte[]? _hash;
+    private readonly string? _key;
 
     internal RarBLAKE2spStream(
         IRarUnpack unpack,
@@ -113,6 +114,7 @@ internal partial class RarBLAKE2spStream : RarStream, IEntryChecksum
         : base(unpack, fileHeader, readStream)
     {
         this.readStream = readStream;
+        _key = fileHeader.FileName;
 
         // TODO: rar uses a modified hash xor'ed with encryption key?
         disableCRCCheck = fileHeader.IsEncrypted;
@@ -346,7 +348,7 @@ internal partial class RarBLAKE2spStream : RarStream, IEntryChecksum
             if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
             {
                 // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch");
+                throw ChecksumMismatch("file crc mismatch: " + _key);
             }
         }
 
