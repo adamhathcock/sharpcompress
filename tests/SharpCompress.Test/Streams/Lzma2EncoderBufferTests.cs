@@ -101,6 +101,60 @@ public class Lzma2EncoderBufferTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Block_Larger_Than_One_Compressed_Chunk_Is_Compressed(bool useAsync)
+    {
+        // Letters use four of eight bits. The noise between them does not compress, so
+        // chunks also have to cross from one kind of data to the other.
+        const int blockSize = 2 << 20;
+        var random = new Random(1677);
+        var data = new byte[blockSize + 300_000];
+        random.NextBytes(data);
+        for (var i = 0; i < data.Length; i++)
+        {
+            if (i / 50_000 % 4 != 3)
+            {
+                data[i] = (byte)('A' + data[i] % 16);
+            }
+        }
+
+        using var packed = new MemoryStream();
+        var encoder = new Lzma2EncoderStream(packed, 1 << 20, 32);
+        var properties = encoder.Properties;
+        if (useAsync)
+        {
+            await encoder.WriteAsync(data, 0, data.Length, CancellationToken.None);
+            await encoder.DisposeAsync();
+        }
+        else
+        {
+            encoder.Write(data, 0, data.Length);
+            encoder.Dispose();
+        }
+        Assert.InRange(packed.Length, 1, data.Length * 3 / 4);
+
+        packed.Position = 0;
+        using var decoded = new MemoryStream();
+        if (useAsync)
+        {
+            await using var decoder = await LzmaStream.CreateAsync(
+                properties,
+                packed,
+                packed.Length,
+                data.Length
+            );
+            await decoder.CopyToAsync(decoded, 81920, CancellationToken.None);
+        }
+        else
+        {
+            using var decoder = LzmaStream.Create(properties, packed, packed.Length, data.Length);
+            decoder.CopyTo(decoded);
+        }
+        Assert.Equal(data, decoded.ToArray());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -125,11 +179,6 @@ public class Lzma2EncoderBufferTests
             encoder.Write(data, 0, data.Length);
             encoder.Dispose();
         }
-        // Incompressible data is stored without starting the trial decoder.
-        Assert.Equal(
-            incompressible,
-            pool.RentCountOf<ushort>() + pool.RentCountOf<BitDecoder>() == 0
-        );
         pool.AssertAllReturned();
         packed.Position = 0;
         using var decoded = new MemoryStream();

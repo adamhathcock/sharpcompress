@@ -1,8 +1,7 @@
 # SharpCompress 0.51 stabilization and maintainability roadmap
 
-**Next: fix the [7z LZMA2 writer](#release-risks), then run
-[release validation](#release-validation) on the candidate.** Resolve any new
-correctness failure before starting performance experiments.
+**Next: run [release validation](#release-validation) on the candidate.** Resolve any
+new correctness failure before starting performance experiments.
 
 ## Work order
 
@@ -14,7 +13,7 @@ the supporting tests, measurements or release decision.
 | --- | --- | --- |
 | 1. [Consolidate the roadmap](#completed-phases) | Complete | Contributors can find open risks, evidence and verification steps in one place. |
 | 2. [Reconcile public documentation](#completed-phases) | Complete | Callers can find upgrade instructions and examples for the reviewed behavior changes. |
-| 5. [Resolve correctness risks](#release-risks) | One open item | Each confirmed problem has a regression and a fix or a documented release decision. |
+| 5. [Resolve correctness risks](#release-risks) | Complete | Each confirmed problem has a regression and a fix or a documented release decision. |
 | 3. [Review reflection](#reflection-policy) | Complete | Private access has a documented reason and the tests still cover ownership and reuse. |
 | 4. [Audit optimization complexity](#optimization-review) | Complete | Each optimization has a decision backed by reproducible evidence. |
 | 6. [Improve contribution guidance](#planning-guidance) | In progress | Contributors have a short planning checklist and a worked example. |
@@ -34,11 +33,9 @@ open risk, record the revision, fixture, API, expected and observed behavior,
 and regression test in the relevant report. Remove the item here once verified,
 or link the release decision and remaining risk if deferred.
 
-- [ ] **7z LZMA2 writer.** Blocks that compress to more than 64 KiB are stored
-  without compression, so most real files do not shrink. LZMA2 is the default for
-  this writer. The archives are valid. See the
-  [measurements](../tests/SharpCompress.Performance/optimization-review.md#lzma2-writer-stores-compressible-data).
-  Split such a block into smaller chunks and compare the size with the LZMA writer.
+- [x] **7z LZMA2 writer.** Fixed. Blocks that compress to more than 64 KiB were
+  stored without compression. See the
+  [results](../tests/SharpCompress.Performance/optimization-review.md#lzma2-writer-stored-compressible-data).
 - [x] **Solid RAR continuation.** Confirmed and accepted as a documented limit.
   A solid entry opened directly from `RarArchive` after a partly read or skipped
   one can return wrong bytes when `CheckCrc` is off. See the
@@ -94,8 +91,6 @@ Each area has a decision in the
 with new Windows x64 results for most of them. No optimization is reverted.
 Follow-up work:
 
-- [ ] Remove LZMA2 writer scratch reuse, which has no measurable benefit, together
-  with the LZMA2 fix in [release risks](#release-risks).
 - [ ] Clear only the used part of a reused ZIP PPMd dictionary. The cache makes
   [small entries](../tests/SharpCompress.Performance/optimization-review.md#ppmd-dictionary-cache-and-small-entries)
   24–27% slower.
@@ -222,8 +217,8 @@ Most are correctness or security fixes. The performance changes are part of the
   for the reasons in the [reflection policy](#reflection-policy). The library did
   not change.
 - **Phase 4.** Recorded a decision for each [optimization](../tests/SharpCompress.Performance/optimization-review.md),
-  with new Windows x64 measurements for most of them. The review found the LZMA2
-  writer problem in [release risks](#release-risks).
+  with new Windows x64 measurements for most of them. The review found and
+  fixed the LZMA2 writer problem in [release risks](#release-risks).
 
 ## Completed studies
 
