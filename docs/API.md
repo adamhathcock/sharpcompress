@@ -471,8 +471,8 @@ var hintedSevenZip = ReaderOptions.ForExternalStream.WithExtensionHint("7z");
 // Override the rewind buffer for a non-seekable stream with a large detection probe
 var buffered = ReaderOptions.ForExternalStream.WithRewindableBufferSize(1_048_576);
 
-// Opt in to parallel ZIP extraction to a directory and to parallel 7z LZMA2 decoding of
-// a solid folder; the default is sequential
+// Opt in to parallel 7z LZMA2 decoding of a solid folder and, after 0.51, to parallel ZIP
+// extraction to a directory; the default is sequential
 var parallel = ReaderOptions.ForExternalStream.WithEnableParallelism(true);
 
 // Extraction presets
@@ -620,7 +620,9 @@ using var writer = WriterFactory.OpenWriter(outputStream, ArchiveType.Zip, optio
 
 `ZipArchiveEntry.OpenEntryStreamAsync` and `TarArchiveEntry.OpenEntryStreamAsync` are virtual and support newly added writable entries as well as entries read from an archive. Opening a new writable entry checks cancellation, rewinds its supplied stream, and returns a non-owning wrapper. Disposing that wrapper leaves the supplied stream open; archive disposal follows the entry's `closeStream` setting.
 
-#### Parallel extraction
+#### Parallel extraction (after 0.51)
+
+This is not part of 0.51, where the option does not affect ZIP extraction to a directory.
 
 With `ReaderOptions.EnableParallelism`, `WriteToDirectory` and `WriteToDirectoryAsync`
 extract the entries of a ZIP archive at the same time. All of these must be true.
