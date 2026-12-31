@@ -204,6 +204,27 @@ that cleanup replaced the original one, in sync and async. Now the original
 exception is kept. `RarArchiveEntryStreamTests` fails the read and the disposal
 together for RAR4 and RAR5, and checks that the decryptor is disposed once.
 
+### Solid RAR entries opened directly
+
+Checked at `391bc0e2` with 15 RAR archives, sync and async. Every other entry was
+closed after 0, 1, 100 or 5,000 bytes. In a second run, earlier entries were not
+opened at all.
+
+| Case | `CheckCrc` on | `CheckCrc` off |
+| --- | --- | --- |
+| Partly read, then next solid entry | Can fail with a CRC or decoder error | Can return wrong bytes without an error |
+| Skipped, then next solid entry (RAR5) | CRC or size error | Can return wrong bytes without an error |
+| Skipped, then next solid entry (RAR4) | `NullReferenceException` | `NullReferenceException` |
+
+Skipping an empty RAR4 entry that has packed data also breaks the next entry.
+Examples are `Rar5.mixed.best_solid.rar` entry 2 and `Rar4.mixed.ppm_solid.rar`
+entry 4. `RarReader` and `ExtractAllEntries()` return the correct data.
+
+**Decision:** no code change for this release. Decoding the rest of an entry on
+disposal and rejecting entries opened out of order were tried and declined. The
+[limit is documented](../../docs/FORMATS.md), and wrong bytes with `CheckCrc` off
+remain a known risk. No regression test was added.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies

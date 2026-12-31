@@ -34,10 +34,10 @@ open risk, record the revision, fixture, API, expected and observed behavior,
 and regression test in the relevant report. Remove the item here once verified,
 or link the release decision and remaining risk if deferred.
 
-- [ ] **Solid RAR continuation.** The partial reads in
-  [RarMixedArchiveTests](../tests/SharpCompress.Test/Rar/RarMixedArchiveTests.cs)
-  use Reader. Close a partly read entry opened directly through the Archive API
-  and verify the next dependent solid entry by hash for RAR4 and RAR5.
+- [x] **Solid RAR continuation.** Confirmed and accepted as a documented limit.
+  A solid entry opened directly from `RarArchive` after a partly read or skipped
+  one can return wrong bytes when `CheckCrc` is off. See the
+  [decision and results](../tests/SharpCompress.Performance/entry-failure-audit.md#solid-rar-entries-opened-directly).
 - [ ] **TAR truncation.** Extend `TarTruncatedEntryTests` beyond Reader.
   Compare partial direct Archive disposal with Reader at 511, 512 and 513
   bytes. Cut payload and padding separately where present. Check the first
