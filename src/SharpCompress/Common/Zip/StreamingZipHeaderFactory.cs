@@ -60,51 +60,60 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
                         : null;
 
                     var crc = reader.ReadUInt32();
-                    if (crc == POST_DATA_DESCRIPTOR)
+                    // Some writers set the descriptor flag but leave the descriptor out; the next
+                    // header then follows the data directly. See IsDataDescriptorMissing.
+                    if (IsDataDescriptorMissing(_lastEntryHeader, crc))
                     {
-                        crc = reader.ReadUInt32();
-                    }
-                    _lastEntryHeader.Crc = crc;
-                    _lastEntryHeader.IsCrcAvailable = true;
-
-                    ulong compSize;
-                    ulong uncompSize;
-
-                    // A ZIP64 size's low word can equal a header signature. Honor the
-                    // declared width rather than mistaking that word for the next header,
-                    // even if the record following the descriptor is unrecognized.
-                    if (_lastEntryHeader.UsesZip64Sizes)
-                    {
-                        compSize = reader.ReadUInt64();
-                        uncompSize = reader.ReadUInt64();
-                        headerBytes = reader.ReadUInt32();
+                        headerBytes = crc;
                     }
                     else
                     {
-                        // Without ZIP64 metadata, retain compatibility with older writers
-                        // that emitted 64-bit descriptors without declaring them locally.
-                        compSize = reader.ReadUInt32();
-                        uncompSize = reader.ReadUInt32();
-                        headerBytes = reader.ReadUInt32();
-
-                        // Keep the legacy probe limited to local/central headers: other
-                        // record signatures can be the low word of a 64-bit size.
-                        if (
-                            headerBytes != ENTRY_HEADER_BYTES
-                            && headerBytes != DIRECTORY_START_HEADER_BYTES
-                        )
+                        if (crc == POST_DATA_DESCRIPTOR)
                         {
-                            // Descriptor words are size data, including 0xFFFFFFFF; unlike
-                            // local headers, descriptors do not contain size sentinels.
-                            compSize = (uncompSize << 32) | compSize;
-                            // headerBytes holds the low word; the high word follows on the wire.
-                            uncompSize = headerBytes | ((ulong)reader.ReadUInt32() << 32);
+                            crc = reader.ReadUInt32();
+                        }
+                        _lastEntryHeader.Crc = crc;
+                        _lastEntryHeader.IsCrcAvailable = true;
+
+                        ulong compSize;
+                        ulong uncompSize;
+
+                        // A ZIP64 size's low word can equal a header signature. Honor the
+                        // declared width rather than mistaking that word for the next header,
+                        // even if the record following the descriptor is unrecognized.
+                        if (_lastEntryHeader.UsesZip64Sizes)
+                        {
+                            compSize = reader.ReadUInt64();
+                            uncompSize = reader.ReadUInt64();
                             headerBytes = reader.ReadUInt32();
                         }
-                    }
+                        else
+                        {
+                            // Without ZIP64 metadata, retain compatibility with older writers
+                            // that emitted 64-bit descriptors without declaring them locally.
+                            compSize = reader.ReadUInt32();
+                            uncompSize = reader.ReadUInt32();
+                            headerBytes = reader.ReadUInt32();
 
-                    _lastEntryHeader.CompressedSize = (long)compSize;
-                    _lastEntryHeader.UncompressedSize = (long)uncompSize;
+                            // Keep the legacy probe limited to local/central headers: other
+                            // record signatures can be the low word of a 64-bit size.
+                            if (
+                                headerBytes != ENTRY_HEADER_BYTES
+                                && headerBytes != DIRECTORY_START_HEADER_BYTES
+                            )
+                            {
+                                // Descriptor words are size data, including 0xFFFFFFFF; unlike
+                                // local headers, descriptors do not contain size sentinels.
+                                compSize = (uncompSize << 32) | compSize;
+                                // headerBytes holds the low word; the high word follows on the wire.
+                                uncompSize = headerBytes | ((ulong)reader.ReadUInt32() << 32);
+                                headerBytes = reader.ReadUInt32();
+                            }
+                        }
+
+                        _lastEntryHeader.CompressedSize = (long)compSize;
+                        _lastEntryHeader.UncompressedSize = (long)uncompSize;
+                    }
 
                     if (pos.HasValue)
                     {
@@ -276,6 +285,19 @@ internal sealed partial class StreamingZipHeaderFactory : ZipHeaderFactory
             reader.Dispose();
         }
     }
+
+    /// <summary>
+    /// Bandizip sets the data descriptor flag on ZipCrypto entries, the Info-ZIP convention for
+    /// using the DOS time as the password verifier, but writes the CRC and sizes in the local header
+    /// and no descriptor after the data. When the entry's end came from a known compressed size, a
+    /// local or central directory header signature right after the data means the descriptor is
+    /// missing. A descriptor without its optional signature starts with the CRC, so a CRC equal to
+    /// that signature is still read as a descriptor.
+    /// </summary>
+    private static bool IsDataDescriptorMissing(LocalEntryHeader entryHeader, uint nextBytes) =>
+        entryHeader.CompressedSize > 0
+        && (nextBytes == ENTRY_HEADER_BYTES || nextBytes == DIRECTORY_START_HEADER_BYTES)
+        && nextBytes != entryHeader.Crc;
 
     private bool IsDirectoryWithoutData(LocalEntryHeader localHeader) =>
         IsResolvedDirectory(localHeader)
