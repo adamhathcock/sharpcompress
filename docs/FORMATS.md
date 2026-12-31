@@ -94,6 +94,7 @@ doesn't compute the CRC again. See [7z entry integrity](API.md#7z-entry-integrit
 ### LZip Format Notes
 
 - An LZip file can hold several members, for example when `plzip` or `tarlz` made it. `LZipStream` reads all of them. Other data after the last member is ignored.
+- `LZipStream` compresses with a 104 KiB dictionary by default. `LZipStream.Create` and `LZipStream.CreateAsync` have overloads that take a dictionary size from 4 KiB to 512 MiB. To read a file with a dictionary over 64 MiB, raise `DictionarySizeLimits.Lzma` first.
 
 ## Compressed TAR streams
 

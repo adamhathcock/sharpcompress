@@ -19,6 +19,30 @@ public sealed partial class LZipStream
         return new LZipStream(stream, mode, leaveOpen);
     }
 
+    /// <summary>
+    /// Creates a compressing stream that uses the given dictionary size instead of the default
+    /// of 104 KiB. A larger dictionary can compress better, but needs more memory: about
+    /// twenty times its size to compress, and up to its size to decompress.
+    /// </summary>
+    /// <param name="stream">The stream to write the compressed data to.</param>
+    /// <param name="mode">Must be <see cref="CompressionMode.Compress"/>.</param>
+    /// <param name="dictionarySize">
+    /// The dictionary size in bytes, from 4 KiB to 512 MiB. It is rounded up to the next size
+    /// that the LZip header can hold.
+    /// </param>
+    /// <param name="leaveOpen">Whether to leave <paramref name="stream"/> open on dispose.</param>
+    public static LZipStream Create(
+        Stream stream,
+        CompressionMode mode,
+        int dictionarySize,
+        bool leaveOpen = false
+    )
+    {
+        var header = CreateHeader(mode, dictionarySize);
+        stream.Write(header, 0, header.Length);
+        return new LZipStream(stream, mode, leaveOpen, DecodeDictionarySize(header[5]));
+    }
+
     public static async ValueTask<LZipStream> CreateAsync(
         Stream stream,
         CompressionMode mode,
@@ -33,6 +57,34 @@ public sealed partial class LZipStream
             await WriteHeaderSizeAsync(stream).ConfigureAwait(false);
         }
         return new LZipStream(stream, mode, leaveOpen);
+    }
+
+    /// <summary>
+    /// Creates a compressing stream that uses the given dictionary size instead of the default
+    /// of 104 KiB. A larger dictionary can compress better, but needs more memory: about
+    /// twenty times its size to compress, and up to its size to decompress.
+    /// </summary>
+    /// <param name="stream">The stream to write the compressed data to.</param>
+    /// <param name="mode">Must be <see cref="CompressionMode.Compress"/>.</param>
+    /// <param name="dictionarySize">
+    /// The dictionary size in bytes, from 4 KiB to 512 MiB. It is rounded up to the next size
+    /// that the LZip header can hold.
+    /// </param>
+    /// <param name="leaveOpen">Whether to leave <paramref name="stream"/> open on dispose.</param>
+    /// <param name="cancellationToken">Cancels writing the header.</param>
+    public static async ValueTask<LZipStream> CreateAsync(
+        Stream stream,
+        CompressionMode mode,
+        int dictionarySize,
+        bool leaveOpen = false,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var header = CreateHeader(mode, dictionarySize);
+        await stream.WriteAsync(header, 0, header.Length, cancellationToken).ConfigureAwait(false);
+        return new LZipStream(stream, mode, leaveOpen, DecodeDictionarySize(header[5]));
     }
 
     public async ValueTask FinishAsync(CancellationToken cancellationToken)
