@@ -1,0 +1,108 @@
+# RAR 7: compression version 1 read support
+
+**Status:** planned. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
+verifies a RAR 7.22 solid archive using compression version 0. Use that fixture
+as a regression control once available. This work covers the two version 1
+modes. Keep RAR5 signature detection, the read-only API and the default 64 MiB
+`DictionarySizeLimits.Rar5` unchanged.
+
+## 1. Establish independent test cases
+
+Use the [RARLAB format note](https://www.rarlab.com/technote.htm) for file and
+service headers. Compare the implementation with [UnRAR 7.3.3](https://www.rarlab.com/rar/unrarsrc-7.3.3.tar.gz),
+especially `arcread.cpp`, `compress.hpp`, `unpack.cpp` and `unpack50.cpp`.
+The bundled reference predates version 1.
+
+Inspect the raw compression information vint for **every** entry, including
+solid predecessors and split parts. Select the mode per entry:
+
+| `info & 0x3f` | `info & 0x100000` | Dictionary fields | Distance codes for compressed data |
+| --- | --- | --- | --- |
+| 0 | — | Version 0 | 64 (control) |
+| 1 | Set | Version 1 | 64 (compatibility) |
+| 1 | Clear | Version 1 | 80 (native) |
+| 2–63 | Either | Unknown | Reject extraction |
+
+- Generate known inputs and record writer version, commands, raw fields, names,
+  lengths and input SHA-256 hashes. Verify with `rar t` and compare reference
+  extraction with the originals. Record baseline SharpCompress results.
+- Try appending to a version 0 solid archive with a larger dictionary for
+  compatibility mode. If needed, construct a small compatibility fixture by
+  updating the dictionary metadata, header length and CRC of a version 0 file.
+  Identify any constructed fixtures explicitly and verify them independently.
+- Obtain native compressed data with an 80-code table. Relabeling a version 0
+  payload cannot exercise this path. If the writer requires a large window,
+  seek a small reference-verified test vector whose matches fit a CI-sized
+  window. Keep large reference archives outside the normal test run.
+- A version 0 result satisfies only the control. Track missing fixtures as
+  blockers for the corresponding support claims.
+
+## 2. Parse both modes and enable compatibility extraction
+
+In `Common/Rar/Headers/FileHeader.cs` and `FileHeader.Async.cs`, read a wide
+vint with range checks and share one parser across sync/async file and service
+headers. Keep the encoded version separate from decoder selection. Preserve
+method, solid flag, directory handling and legacy RAR dispatch.
+
+- Version 0 uses `N = (info >> 10) & 15` and `F = 0`. Version 1 uses
+  `N = (info >> 10) & 31` and `F = (info >> 15) & 31`.
+  Compute `baseBytes = 131072UL << N` and
+  `bytes = baseBytes + (baseBytes / 32) * F` in wide arithmetic.
+- Reject declarations above 1 TiB as malformed. Preserve listing for valid
+  unsupported sizes and unknown versions where possible. Check the configured
+  limit and implementation bounds before narrowing, renting or reusing a
+  window. Preserve existing limit errors. Reject unsupported features explicitly.
+- Route compatibility entries through the existing version 0 decoder. Stored
+  entries require no distance table. Reject unsupported compressed modes before
+  extraction until their decoder is ready.
+- Initially reject fractional windows for compressed extraction: `MaxWinMask`
+  relies on a power of two. Never round or discard `F`.
+
+Test synthetic headers without allocating declared windows: version 0 exponent
+15, version 1 exponents 15/16, fractions 0/1/31, exactly 64 MiB and just above,
+exactly 1 TiB and above, truncated vints, and versions 2 and 63. Verify a real
+compatibility payload through both APIs before claiming compatibility support.
+
+## 3. Decode native version 1
+
+Update both dispatch paths in `Compressors/Rar/UnpackV2017/Unpack.unpack_cpp.cs`.
+In `PackDef.compress_hpp.cs`, shared table storage and both `Unpack.unpack50_*`
+implementations, allow space for 80 distance codes. Use the selected count for
+the actual table length and offsets of the low-distance and repeat tables.
+Select by effective compression mode even for small dictionaries.
+
+- Read extended distance bits with wide unsigned arithmetic. Validate new and
+  repeated distances against the window and initialized history before copying
+  or narrowing. Test table reuse, truncated tables and high distance symbols
+  without allocating multi-gigabyte windows.
+- Preserve solid history and valid table state across entries, partial reads
+  and volume boundaries. Match UnRAR's table replacement rules on mode changes.
+  Reset state for independent streams.
+- Verify native extraction, a mixed-mode solid stream and a split archive
+  separately. Record gaps explicitly if any reference fixture is unavailable.
+
+## 4. Decide window support separately
+
+For fractional windows, replace mask-based wrapping consistently across match
+copies, filters, output and solid history. Require wraparound tests for each
+before enabling extraction. For sizes beyond array/index limits, plan segmented
+storage, wide positions, explicit memory budgets and opt-in large-memory tests
+only if needed by real archives. Raising the configured limit alone is insufficient.
+
+## Acceptance for each enabled mode
+
+Add fixtures under `tests/TestArchives/Archives` and tests under
+`tests/SharpCompress.Test/Rar`. Assert raw header bits independently of the
+parser. Compare entry order, names, sizes and full output hashes through sync
+and async Archive and forward-only Reader APIs. Include non-seekable input,
+cancellation, `LeaveStreamOpen`, partial reads and deterministic error cases.
+Update `docs/FORMATS.md`, `docs/USAGE.md` and the RAR skill reference with
+verified combinations, limits and remaining exclusions.
+
+```sh
+dotnet csharpier format .
+dotnet test tests/SharpCompress.Test -f net10.0 --filter FullyQualifiedName~Rar
+dotnet test tests/SharpCompress.Test -f net10.0
+dotnet build src/SharpCompress
+dotnet csharpier check .
+```
