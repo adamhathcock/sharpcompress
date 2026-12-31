@@ -45,14 +45,21 @@ internal sealed class Lzma2EncoderStream : Stream
     /// <param name="output">The stream to write LZMA2-framed compressed data to.</param>
     /// <param name="dictionarySize">Dictionary size for LZMA compression.</param>
     /// <param name="numFastBytes">Number of fast bytes for LZMA compression.</param>
-    public Lzma2EncoderStream(Stream output, int dictionarySize, int numFastBytes)
-        : this(output, dictionarySize, numFastBytes, ArrayPool<byte>.Shared) { }
+    /// <param name="encoder">Encoder to reuse once this stream is disposed, or null for a new one.</param>
+    public Lzma2EncoderStream(
+        Stream output,
+        int dictionarySize,
+        int numFastBytes,
+        Encoder? encoder = null
+    )
+        : this(output, dictionarySize, numFastBytes, ArrayPool<byte>.Shared, encoder) { }
 
     internal Lzma2EncoderStream(
         Stream output,
         int dictionarySize,
         int numFastBytes,
-        ArrayPool<byte> bufferPool
+        ArrayPool<byte> bufferPool,
+        Encoder? encoder = null
     )
     {
         _output = output;
@@ -62,7 +69,7 @@ internal sealed class Lzma2EncoderStream : Stream
         _bufferPosition = 0;
 
         var encoderProps = new LzmaEncoderProperties(eos: false, _dictionarySize, _numFastBytes);
-        _encoder = new Encoder();
+        _encoder = encoder ?? new Encoder();
         _encoder.SetCoderProperties(encoderProps.PropIDs, encoderProps.Properties);
 
         Span<byte> lzmaProperties = stackalloc byte[5];

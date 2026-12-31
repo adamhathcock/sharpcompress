@@ -208,6 +208,54 @@ public class GZipCrcExtractionTests : TestBase
         Assert.Throws<InvalidFormatException>(() => reader.WriteEntryToFile(destination));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GZipReader_Reports_Truncated_Data_When_CheckCrc_Is_False(
+        bool useAsync,
+        bool writeToFile
+    )
+    {
+        var token = TestContext.Current.CancellationToken;
+        var bytes = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar.gz"));
+        using var stream = new MemoryStream(bytes, 0, bytes.Length / 2);
+        var options = ReaderOptions.ForExternalStream with { CheckCrc = false };
+        var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
+
+        if (useAsync)
+        {
+            await using var reader = await GZipReader.OpenAsyncReader(stream, options, token);
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+            {
+                if (writeToFile)
+                {
+                    await reader.WriteEntryToFileAsync(destination, cancellationToken: token);
+                    return;
+                }
+                await using var entry = await reader.OpenEntryStreamAsync(token);
+                await entry.CopyToAsync(Stream.Null, 81920, token);
+            });
+        }
+        else
+        {
+            using var reader = GZipReader.OpenReader(stream, options);
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Throws<IncompleteArchiveException>(() =>
+            {
+                if (writeToFile)
+                {
+                    reader.WriteEntryToFile(destination);
+                    return;
+                }
+                using var entry = reader.OpenEntryStream();
+                entry.CopyTo(Stream.Null);
+            });
+        }
+    }
+
     [Fact]
     public void GZipArchive_WriteToFile_Skips_Trailer_Validation_When_CheckCrc_Is_False()
     {

@@ -139,6 +139,163 @@ disposal. Both reader modes returned the same counts.
 | `Arj.method4.arj` | 2 | 40,372 | 11,463 | 11,463 |
 | `Ace.store.ace` | 4 | 40,372 | 5,319 | 5,319 |
 
+### Short reads resolved
+
+Repeated at `41e698ed` on Windows x64, .NET 10 Release, with every ZIP, ARJ and
+ACE fixture cut at 11 evenly spaced lengths. Each intact entry was hashed and
+compared with the truncated read, sync and async, with `CheckCrc` on and off.
+
+- With `CheckCrc` on, the three entries above already failed with a CRC mismatch.
+  With it off they still ended early without an error. The `Arj.method4.arj` entry
+  is stored, so its method 4 decoder is not involved.
+- Forward-only ZIP entries with a data descriptor have no CRC to check yet, and
+  ended early in both modes: `Zip.deflate.dd.zip` returned 14,174 of 15,498 bytes.
+- PPMd, Reduce, Shrink, Implode, BZip2 and ARJ method 4 reported the truncation,
+  but disposal decoded again and threw a second exception.
+
+ZIP, ARJ and ACE packed data now reports an early end through
+`ReadOnlySubStream.ThrowOnEarlyEnd`, whichever decoder reads it. `EntryStream`
+records any `SharpCompressException` from a read, so disposal never decodes a
+failed entry again. After the change no cut returned a short entry or a second
+exception. `EntryStreamFaultTests` covers ten of these fixtures in both modes with
+the CRC check off.
+
+### GZip, ARC and LZW resolved
+
+Repeated at `716da5be` with the same method. `Tar.tar.gz` holds 105,472 bytes and
+was opened with `GZipReader`, seekable and forward-only.
+
+| Input | Before | Now |
+| --- | --- | --- |
+| GZip data cut, `CheckCrc` on | `IncompleteArchiveException` | Unchanged |
+| GZip data cut, `CheckCrc` off | 60,470 bytes, no error | `IncompleteArchiveException` |
+| GZip trailer cut, `CheckCrc` on | `IncompleteArchiveException` after all data | Unchanged |
+| GZip trailer cut, `CheckCrc` off | All 105,472 bytes, no error | Unchanged: only the check values are missing |
+| ARC stored or packed, `CheckCrc` off | Short entry, no error | `IncompleteArchiveException` |
+| ARC squeezed or crunched | Error from the decoder | Unchanged type |
+| `large_test.txt.Z` | Short entry, no error | [Documented limit](../../docs/FORMATS.md#truncated-lzw-files) |
+
+`OpenEntryStream` and extraction to a file report the same errors. The async
+squeezed decoder also took a one-byte read of its header for an empty entry.
+`EntryStreamFaultTests`, `GZipCrcExtractionTests` and `ArcReaderAsyncTests` cover
+these cases.
+
+### Skipped entries and RAR data
+
+The same cuts exposed two more silent losses at `e2fcbafd`, in sync and async.
+
+- **Skipping.** `MoveToNextEntry` past an unread truncated entry ended the ARJ,
+  ACE, ARC and RAR readers without an error, so later entries were missing. ZIP
+  and TAR already failed. Every reader that skips raw data now checks that the
+  last byte of the entry exists.
+- **RAR data.** With `CheckCrc` off, a truncated RAR4 entry could return its full
+  declared size with wrong bytes. For example, `Rar.solid.rar` cut at 20,000 bytes
+  returned 45,056 bytes for its second entry. The volume streams compared a read
+  count with a negative number, so they never noticed the end of the input. They
+  now throw `IncompleteArchiveException`, for reader and archive entries.
+
+A cut between two entries stays undetectable in formats without a required end
+marker. `EntryStreamFaultTests` covers both fixes.
+
+### Failed RAR entry opens
+
+`RarArchiveEntry` released its stream after a failed open, but an exception from
+that cleanup replaced the original one, in sync and async. Now the original
+exception is kept. `RarArchiveEntryStreamTests` fails the read and the disposal
+together for RAR4 and RAR5, and checks that the decryptor is disposed once.
+
+### Solid RAR entries opened directly
+
+Checked at `391bc0e2` with 15 RAR archives, sync and async. Every other entry was
+closed after 0, 1, 100 or 5,000 bytes. In a second run, earlier entries were not
+opened at all.
+
+| Case | `CheckCrc` on | `CheckCrc` off |
+| --- | --- | --- |
+| Partly read, then next solid entry | Can fail with a CRC or decoder error | Can return wrong bytes without an error |
+| Skipped, then next solid entry (RAR5) | CRC or size error | Can return wrong bytes without an error |
+| Skipped, then next solid entry (RAR4) | `NullReferenceException` | `NullReferenceException` |
+
+Skipping an empty RAR4 entry that has packed data also breaks the next entry.
+Examples are `Rar5.mixed.best_solid.rar` entry 2 and `Rar4.mixed.ppm_solid.rar`
+entry 4. `RarReader` and `ExtractAllEntries()` return the correct data.
+
+**Decision:** no code change for this release. Decoding the rest of an entry on
+disposal and rejecting entries opened out of order were tried and declined. The
+[limit is documented](../../docs/FORMATS.md), and wrong bytes with `CheckCrc` off
+remain a known risk. No regression test was added.
+
+### TAR truncation and damaged listings
+
+Checked at `bc8a80b9` with first entries of 511, 512 and 513 bytes, sync and async.
+
+| Input | Reader | Archive |
+| --- | --- | --- |
+| Intact, entry closed after one byte | Advances to the next header | Lists and opens the next entry |
+| Last data byte missing | Error on a full read or on closing a partial read | Listing fails before it returns the entry |
+| Data complete, padding missing | Returns all data, then ends | Listing fails before it returns the entry |
+
+A cut TAR entry therefore cannot be opened directly from an archive. These
+results needed no change to the TAR code. `TarTruncatedEntryTests` covers them.
+
+The same check found that a **second** listing of a damaged archive ended without
+an error and returned only the entries before the damage. This affected TAR, RAR,
+ZIP and 7z through `Entries`, and RAR and 7z through `EntriesAsync`. The entry
+caches now repeat the first error. `DamagedArchiveListingTests` covers each format.
+
+### ZIP decoder ownership
+
+Two 100,000-byte entries were read at `2b3940a8` through Archive and Reader, sync
+and async, completely and partly. A counting provider recorded each decoder.
+
+| Layout from `ZipWriter` | Bytes and next header | Decoders disposed before | Now |
+| --- | --- | --- | --- |
+| Classic and ZIP64, seekable output | Correct | Once each | Once each |
+| Data descriptor, non-seekable output | Correct | Never | Once each |
+
+The non-disposing wrapper around descriptor entries affected every compression
+method except the built-in ZStandard decoder. For PPMd it also kept the dictionary
+out of the volume cache. The wrapper now owns the decoder, and the packed stream
+below it still keeps the source open. `ZipDecoderDisposalTests` covers PPMd with
+both `LeaveStreamOpen` values and checks that two entries use the same dictionary.
+
+### Cut ZIP archive that contains a stored ZIP
+
+`Zip.none.issue86.zip`, cut to between 60% and 90%, opens as an archive with one entry
+instead of seven and no error. It contains another ZIP file stored without
+compression. When the outer directory is missing, the search from the end finds the
+directory of the inner file. The result is a valid archive, so this stays as it is.
+
+### RAR decoder coverage
+
+An instrumented copy of the library recorded which single-volume RAR fixtures reach
+the older decoders.
+
+| Path | Fixture |
+| --- | --- |
+| PPMd H, paused and resumed, solid | Only `Rar4.mixed.ppm_solid.rar`, entries 1 to 3 |
+| RAR 2.0 audio | None. `Rar.Audio_program.rar` uses a filter instead |
+
+`RarLegacyAudioTests` builds a RAR 2.0 audio stream with one channel. It checks that
+one long entry and two solid entries give the same bytes for several read sizes.
+It does not compare the result with unrar, and does not cover several channels.
+
+Existing tests cover short and long RAR5 entries with different tables
+(`RarMixedArchiveTests`, `RarUnpackScratchTests`), split and encrypted entries
+(`RarCryptoWrapperTests`), checksums (`RarCrcExtractionTests`), and partial reads
+(`RarPartialReadTests`).
+
+A corruption probe changed or cut 42 RAR fixtures in 1,105 random ways, with
+`CheckCrc` on. Archive and Reader, sync and async, never returned wrong bytes for an
+entry with a stored checksum, and none stopped responding. Remaining limits:
+
+- A changed bit at offset 245 of `Rar.malformed_512byte.rar` gives a
+  `NullReferenceException` from Reader.
+- Random bytes at offset 57,199 of `Rar.encrypted_filesAndHeader.rar` give an
+  `OverflowException`.
+- For some cut headers, sync throws `EndOfStreamException` where async throws
+  `IncompleteArchiveException`.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies

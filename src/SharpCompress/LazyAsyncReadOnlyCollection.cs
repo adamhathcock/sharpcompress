@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,6 +13,7 @@ internal sealed class LazyAsyncReadOnlyCollection<T>(IAsyncEnumerable<T> source)
     private readonly List<T> _backing = new();
     private readonly IAsyncEnumerator<T> _source = source.GetAsyncEnumerator();
     private bool _fullyLoaded;
+    private ExceptionDispatchInfo? _failure;
 
     private class LazyLoader(
         LazyAsyncReadOnlyCollection<T> lazyReadOnlyCollection,
@@ -40,7 +42,7 @@ internal sealed class LazyAsyncReadOnlyCollection<T>(IAsyncEnumerable<T> source)
             }
             if (
                 !lazyReadOnlyCollection._fullyLoaded
-                && await lazyReadOnlyCollection._source.MoveNextAsync().ConfigureAwait(false)
+                && await lazyReadOnlyCollection.MoveSourceAsync().ConfigureAwait(false)
             )
             {
                 lazyReadOnlyCollection._backing.Add(lazyReadOnlyCollection._source.Current);
@@ -68,6 +70,22 @@ internal sealed class LazyAsyncReadOnlyCollection<T>(IAsyncEnumerable<T> source)
         }
 
         #endregion
+    }
+
+    // An iterator that has thrown reports its end on the next call. Repeat the error instead,
+    // so that a partial list never looks complete.
+    private async ValueTask<bool> MoveSourceAsync()
+    {
+        _failure?.Throw();
+        try
+        {
+            return await _source.MoveNextAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _failure = ExceptionDispatchInfo.Capture(e);
+            throw;
+        }
     }
 
     internal async ValueTask EnsureFullyLoaded()

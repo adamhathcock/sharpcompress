@@ -22,6 +22,7 @@ public partial class SevenZipWriter : AbstractWriter
     private readonly SevenZipWriterOptions sevenZipOptions;
     private readonly List<SevenZipWriteEntry> entries = [];
     private readonly List<PackedStream> packedStreams = [];
+    private readonly SevenZipStreamsCompressor compressor;
     private bool finalized;
     private bool _placeholderWritten;
     private SevenZipAesEncryption? _encryption;
@@ -62,6 +63,7 @@ public partial class SevenZipWriter : AbstractWriter
         }
 
         InitializeStream(destination);
+        compressor = new SevenZipStreamsCompressor(destination);
     }
 
     /// <summary>
@@ -144,7 +146,6 @@ public partial class SevenZipWriter : AbstractWriter
         // Compress file data to output stream
         var output = OutputStream.NotNull();
         var outputPosBefore = output.Position;
-        var compressor = new SevenZipStreamsCompressor(output);
         var packed = compressor.Compress(
             progressStream,
             sevenZipOptions.CompressionType,
@@ -214,6 +215,7 @@ public partial class SevenZipWriter : AbstractWriter
         {
             finalized = true;
             FinalizeArchive();
+            compressor.Dispose();
         }
         base.Dispose(isDisposing);
     }
@@ -256,8 +258,7 @@ public partial class SevenZipWriter : AbstractWriter
 
         // Compress header using LZMA (always LZMA, not LZMA2, matching 7-Zip standard behavior)
         rawHeaderStream.Position = 0;
-        var headerCompressor = new SevenZipStreamsCompressor(output);
-        var headerPacked = headerCompressor.Compress(
+        var headerPacked = compressor.Compress(
             rawHeaderStream,
             CompressionType.LZMA,
             sevenZipOptions.LzmaProperties,

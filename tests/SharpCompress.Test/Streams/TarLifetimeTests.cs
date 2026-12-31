@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,8 +20,12 @@ using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class TarLifetimeTests : TestBase
 {
+    // The length that the pool rounds Constants.RewindableBufferSize up to.
+    private const int DefaultRingLength = 131072;
+
     [Theory]
     [InlineData(false, "tar.zst", false)]
     [InlineData(true, "tar.zst", false)]
@@ -420,10 +424,12 @@ public class TarLifetimeTests : TestBase
         }
         source.Position = 0;
         using var cancellation = new CancellationTokenSource();
-        var rings = new List<RingBuffer>();
+        var probed = false;
+        using var pool = new SharedArrayPoolRecorder();
         var provider = new ProbeLZipProvider(stream =>
         {
-            rings.AddRange(GetRings(stream));
+            probed = true;
+            Assert.NotEmpty(ActiveRings(pool));
             if (failure == "throw")
             {
                 throw new IOException("Probe creation failed.");
@@ -460,12 +466,8 @@ public class TarLifetimeTests : TestBase
         {
             Assert.IsAssignableFrom<OperationCanceledException>(exception);
         }
-        Assert.NotEmpty(rings);
-        var buffer = typeof(RingBuffer).GetField(
-            "_buffer",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        Assert.All(rings, ring => Assert.Null(buffer.GetValue(ring)));
+        Assert.True(probed);
+        pool.AssertAllReturned();
         Assert.Equal(leaveOpen, source.CanRead);
     }
 
@@ -578,11 +580,11 @@ public class TarLifetimeTests : TestBase
     {
         using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar.lz"));
         using var input = new ForwardOnlyStream(file);
-        var rings = new List<RingBuffer>();
+        using var pool = new SharedArrayPoolRecorder();
         var probes = new List<SharpCompressStream>();
         var provider = new ProbeLZipProvider(stream =>
         {
-            rings.AddRange(GetRings(stream));
+            Assert.NotEmpty(ActiveRings(pool));
             var decompressed = LZipStream.Create(
                 stream,
                 SharpCompress.Compressors.CompressionMode.Decompress
@@ -616,12 +618,9 @@ public class TarLifetimeTests : TestBase
                     using var reader = new TarFactory().OpenReader(input, options);
                 });
             }
-            Assert.NotEmpty(rings);
-            var buffer = typeof(RingBuffer).GetField(
-                "_buffer",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )!;
-            Assert.All(rings, ring => Assert.Null(buffer.GetValue(ring)));
+            Assert.NotEmpty(probes);
+            // The probe refuses to close, so its decoder still holds other buffers.
+            Assert.Empty(ActiveRings(pool));
             Assert.True(input.CanRead);
         }
         finally
@@ -711,17 +710,19 @@ public class TarLifetimeTests : TestBase
         using var file = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, filename));
         using Stream input = seekable ? file : new ForwardOnlyStream(file);
         var options = new ReaderOptions { LeaveStreamOpen = leaveOpen };
+        using var pool = new SharedArrayPoolRecorder();
         var reader = async
             ? (TarReader)await OpenAsyncReader(input, options, factory)
             : (TarReader)OpenReader(input, options, factory);
-        var rings = GetRings(reader.Volume.Stream);
+
+        var rings = ActiveRings(pool);
         if (seekable && !(async && filename == "Tar.tar.lz"))
         {
             Assert.Empty(rings);
         }
         else if (!seekable)
         {
-            Assert.Contains(rings, ring => ring.Capacity >= TarWrapper.MaximumRewindBufferSize);
+            Assert.Contains(rings, length => length >= TarWrapper.MaximumRewindBufferSize);
         }
         else
         {
@@ -762,11 +763,11 @@ public class TarLifetimeTests : TestBase
         }
 
         Assert.True(entries > 0);
-        var buffer = typeof(RingBuffer).GetField(
-            "_buffer",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        Assert.All(rings, ring => Assert.Null(buffer.GetValue(ring)));
+        // Reading a plain seekable archive does not rent on every framework.
+        if (pool.RentCount > 0)
+        {
+            pool.AssertAllReturned();
+        }
         Assert.Equal(leaveOpen, input.CanRead);
     }
 
@@ -872,21 +873,10 @@ public class TarLifetimeTests : TestBase
             _ => TarReader.OpenAsyncReader(input, options, CancellationToken.None),
         };
 
-    private static List<RingBuffer> GetRings(Stream stream)
-    {
-        var rings = new List<RingBuffer>();
-        var field = typeof(SharpCompressStream).GetField(
-            "_ringBuffer",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        while (stream is SharpCompressStream wrapper)
-        {
-            if (field.GetValue(wrapper) is RingBuffer ring)
-            {
-                rings.Add(ring);
-            }
-            stream = wrapper.BaseStream();
-        }
-        return rings;
-    }
+    private static int[] ActiveRings(SharedArrayPoolRecorder pool) =>
+        pool.ActiveLengths<byte>()
+            .Where(length =>
+                length == DefaultRingLength || length >= TarWrapper.MaximumRewindBufferSize
+            )
+            .ToArray();
 }

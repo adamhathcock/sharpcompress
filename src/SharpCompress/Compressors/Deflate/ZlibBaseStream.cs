@@ -549,7 +549,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         if (!_readCompleted)
         {
             // The compressed data is cut off. GZipStream reports that when it is disposed.
-            if (_gzipEntryName is not null)
+            if (_gzipHeaderRead)
             {
                 throw new IncompleteArchiveException("Unexpected end of GZIP data.");
             }

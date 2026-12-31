@@ -640,6 +640,8 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         _literalEncoder.Dispose();
         _matchFinder?.Dispose();
         _matchFinder = null;
+        // A reused encoder must size its new match finder even if the properties are unchanged.
+        _dictionarySizePrev = 0xFFFFFFFF;
     }
 
     internal InputScope BorrowInput(byte[] buffer, int index, int count)

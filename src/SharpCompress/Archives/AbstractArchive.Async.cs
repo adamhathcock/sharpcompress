@@ -33,7 +33,7 @@ public abstract partial class AbstractArchive<TEntry, TVolume>
     {
         if (!_disposed)
         {
-            await foreach (var v in _lazyVolumesAsync.ConfigureAwait(false))
+            foreach (var v in _lazyVolumesAsync.GetLoaded())
             {
                 v.Dispose();
             }

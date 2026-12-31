@@ -37,8 +37,8 @@ internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStrea
     internal bool IsFullyRead => BytesLeftToRead <= 0;
 
     /// <summary>
-    /// Throw when the inner stream ends before <c>bytesToRead</c> bytes. Set this for entries
-    /// with a declared size, where a decoder that stops early means damaged data.
+    /// Throw when the inner stream ends before <c>bytesToRead</c> bytes. Set this for entry data,
+    /// where an early end means a truncated archive or damaged data.
     /// </summary>
     internal bool ThrowOnEarlyEnd { get; init; }
 
@@ -48,7 +48,7 @@ internal partial class ReadOnlySubStream : Stream, IStreamStack, IFaultableStrea
         {
             _endedEarly = true;
             throw new IncompleteArchiveException(
-                $"Entry data ended {BytesLeftToRead} bytes before its declared size."
+                $"Unexpected end of entry data after {_position} bytes."
             );
         }
         return read;

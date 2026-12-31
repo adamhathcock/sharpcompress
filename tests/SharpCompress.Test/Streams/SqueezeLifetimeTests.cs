@@ -1,14 +1,15 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.PPMd;
 using SharpCompress.Compressors.Squeezed;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class SqueezeLifetimeTests
 {
     [Theory]
@@ -18,16 +19,13 @@ public class SqueezeLifetimeTests
     {
         // One Huffman node: literal A on zero, end marker on one.
         using var source = new MemoryStream(new byte[] { 1, 0, 190, 255, 255, 254, 2 });
+        using var pool = new SharedArrayPoolRecorder();
         var stream = asyncOpen
             ? await SqueezeStream.CreateAsync(source, 7, CancellationToken.None)
             : SqueezeStream.Create(source, 7);
-        var owned = (Stream)
-            typeof(SqueezeStream)
-                .GetField("_huffmanDecoded", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(stream)!;
-        Assert.True(owned.CanRead);
+        Assert.NotEmpty(pool.ActiveLengths<byte>());
         stream.Dispose();
-        Assert.False(owned.CanRead);
+        pool.AssertAllReturned();
         Assert.True(source.CanRead);
     }
 

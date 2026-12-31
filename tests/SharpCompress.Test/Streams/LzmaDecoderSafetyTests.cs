@@ -132,25 +132,23 @@ public class LzmaDecoderSafetyTests
     [Fact]
     public void FastDecoderRetryAfterCorruptionRejectsInvalidDistance()
     {
-        // Use valid chunk properties (0x5D) so decoding reaches the corrupt match distance;
-        // the original 0x7B (lc + lp > 4) is rejected before the decoder is created.
+        // The last chunk of the raw input: a six-byte header, then the corrupt payload.
         using var original = CreateInput(true);
         var bytes = original.ToArray();
         Assert.Equal(0x7B, bytes[26]);
-        bytes[26] = 0x5D;
-        using var input = new MemoryStream(bytes);
-        using var stream = LzmaStream.Create(new byte[] { 0 }, input, leaveOpen: true);
-        Assert.Throws<DataErrorException>(() => Drain(stream, new byte[65536]));
-
-        // Exercise the unsafe decoder directly after corruption to verify its bounds checks.
-        var decoder = GetField<Decoder>(stream, "_decoder");
-        var window = GetField<OutWindow>(stream, "_outWindow");
-        var range = GetField<SharpCompress.Compressors.LZMA.RangeCoder.Decoder>(
-            stream,
-            "_rangeDecoder"
-        );
+        using var input = new MemoryStream(bytes, 27, bytes.Length - 27);
+        // The header's 0x7B (lc + lp > 4) would be rejected before decoding. Use 0x5D
+        // so that decoding reaches the corrupt match distance.
+        using var decoder = new Decoder();
+        decoder.SetDecoderProperties(new byte[] { 0x5D, 0, 0x10, 0, 0 });
+        using var window = new OutWindow();
+        window.Create(4096);
+        window.SetLimit(4096);
+        var range = new SharpCompress.Compressors.LZMA.RangeCoder.Decoder();
         try
         {
+            range.Init(input);
+            Assert.Throws<DataErrorException>(() => decoder.CodeFast(4096, window, range));
             Assert.Throws<DataErrorException>(() => decoder.CodeFast(4096, window, range));
         }
         finally
@@ -187,13 +185,6 @@ public class LzmaDecoderSafetyTests
         }
     }
 
-    private static T GetField<T>(object instance, string name) =>
-        (T)
-            instance
-                .GetType()
-                .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(instance)!;
-
     [Theory]
     [InlineData(0u)]
     [InlineData(4095u)]
@@ -225,6 +216,8 @@ public class LzmaDecoderSafetyTests
         }
     }
 
+    // Decoding valid or corrupt input cannot leave most of these distances behind, and the
+    // unsafe loop must still reject them. Set the private state instead of widening its access.
     private static void SetField<T>(object instance, string name, T value) =>
         instance
             .GetType()

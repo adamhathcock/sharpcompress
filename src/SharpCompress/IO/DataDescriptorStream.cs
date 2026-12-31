@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using SharpCompress.Common;
 
 namespace SharpCompress.IO;
 
@@ -149,6 +150,12 @@ public class DataDescriptorStream : Stream, IStreamStack
         }
 
         var read = _stream.Read(buffer, offset, count);
+        if (read == 0)
+        {
+            throw new IncompleteArchiveException(
+                "Unexpected end of ZIP entry data before its data descriptor."
+            );
+        }
 
         for (var i = 0; i < read; i++)
         {

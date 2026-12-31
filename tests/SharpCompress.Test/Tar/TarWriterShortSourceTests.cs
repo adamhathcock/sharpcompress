@@ -1,6 +1,9 @@
 using System.IO;
 using System.Threading.Tasks;
+using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
+using SharpCompress.IO;
+using SharpCompress.Test.Mocks;
 using SharpCompress.Writers.Tar;
 using Xunit;
 
@@ -53,6 +56,90 @@ public class TarWriterShortSourceTests
                 writer.Write("positioned.bin", source, null)
             );
         }
+    }
+
+    [Theory]
+    [InlineData(0, 1200L, false)]
+    [InlineData(0, 1200L, true)]
+    [InlineData(300, 700L, false)]
+    [InlineData(300, 700L, true)]
+    [InlineData(300, null, false)]
+    [InlineData(300, null, true)]
+    public async Task Tar_Write_Rejects_Short_Seekable_Source_Before_The_Header(
+        int position,
+        long? size,
+        bool useAsync
+    )
+    {
+        using var output = new MemoryStream();
+        using (var writer = new TarWriter(output, new TarWriterOptions(CompressionType.None, true)))
+        {
+            using var source = new MemoryStream(new byte[700]);
+            source.Position = position;
+            if (useAsync)
+            {
+                await Assert.ThrowsAsync<ArchiveOperationException>(async () =>
+                    await writer.WriteAsync("short.bin", source, null, size)
+                );
+            }
+            else
+            {
+                Assert.Throws<ArchiveOperationException>(() =>
+                    writer.Write("short.bin", source, null, size)
+                );
+            }
+            Assert.Equal(0, output.Length);
+            Assert.Equal(position, source.Position);
+
+            writer.Write("next.bin", source, null, 700 - position);
+        }
+
+        output.Position = 0;
+        using var archive = TarArchive.OpenArchive(output);
+        var entry = Assert.Single(archive.Entries);
+        Assert.Equal("next.bin", entry.Key);
+        Assert.Equal(700 - position, entry.Size);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tar_Write_Throws_When_Forward_Only_Source_Ends_Early(bool useAsync)
+    {
+        using var output = new MemoryStream();
+        using var writer = new TarWriter(output, new TarWriterOptions(CompressionType.None, true));
+        using var source = new ForwardOnlyStream(new MemoryStream(new byte[600]));
+        if (useAsync)
+        {
+            await Assert.ThrowsAsync<ArchiveOperationException>(async () =>
+                await writer.WriteAsync("short.bin", source, null, 1200)
+            );
+        }
+        else
+        {
+            Assert.Throws<ArchiveOperationException>(() =>
+                writer.Write("short.bin", source, null, 1200)
+            );
+        }
+        // The header is already written, so the caller must discard the output.
+        Assert.Equal(512 + 600, output.Length);
+    }
+
+    [Fact]
+    public void Tar_Write_Accepts_A_Buffered_Source()
+    {
+        using var output = new MemoryStream();
+        using (var writer = new TarWriter(output, new TarWriterOptions(CompressionType.None, true)))
+        {
+            using var source = SharpCompressStream.Create(
+                new ForwardOnlyStream(new MemoryStream(new byte[300_000]))
+            );
+            writer.Write("buffered.bin", source, null, 300_000);
+        }
+
+        output.Position = 0;
+        using var archive = TarArchive.OpenArchive(output);
+        Assert.Equal(300_000, Assert.Single(archive.Entries).Size);
     }
 
     [Theory]

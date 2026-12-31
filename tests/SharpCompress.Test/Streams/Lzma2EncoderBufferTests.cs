@@ -1,13 +1,15 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Compressors.LZMA.RangeCoder;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class Lzma2EncoderBufferTests
 {
 #if !LEGACY_DOTNET
@@ -38,7 +40,7 @@ public class Lzma2EncoderBufferTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Range_Decoder_Is_Allocated_Only_For_Compressed_Chunks(
+    public async Task Decoder_Buffers_Are_Rented_Only_For_Compressed_Chunks(
         bool useAsync,
         bool appendCompressed
     )
@@ -59,6 +61,7 @@ public class Lzma2EncoderBufferTests
 
         packed.Position = 0;
         byte[] properties = [8];
+        using var pool = new SharedArrayPoolRecorder();
         await using var decoder = useAsync
             ? await LzmaStream.CreateAsync(
                 properties,
@@ -67,11 +70,7 @@ public class Lzma2EncoderBufferTests
                 expectedTail.Length + 1
             )
             : LzmaStream.Create(properties, packed, packed.Length, expectedTail.Length + 1);
-        var rangeField = typeof(LzmaStream).GetField(
-            "_rangeDecoder",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        Assert.Null(rangeField.GetValue(decoder));
+        AssertOnlyWindowRented();
 
         using var actualTail = new MemoryStream();
         if (useAsync)
@@ -79,17 +78,26 @@ public class Lzma2EncoderBufferTests
             var first = new byte[1];
             Assert.Equal(1, await decoder.ReadAsync(first, 0, 1, CancellationToken.None));
             Assert.Equal(0x42, first[0]);
-            Assert.Null(rangeField.GetValue(decoder));
+            AssertOnlyWindowRented();
             await decoder.CopyToAsync(actualTail, 81920, CancellationToken.None);
         }
         else
         {
             Assert.Equal(0x42, decoder.ReadByte());
-            Assert.Null(rangeField.GetValue(decoder));
+            AssertOnlyWindowRented();
             decoder.CopyTo(actualTail);
         }
         Assert.Equal(expectedTail, actualTail.ToArray());
-        Assert.Equal(appendCompressed, rangeField.GetValue(decoder) is not null);
+        Assert.Equal(
+            appendCompressed,
+            pool.RentCountOf<ushort>() + pool.RentCountOf<BitDecoder>() > 0
+        );
+
+        void AssertOnlyWindowRented()
+        {
+            Assert.Equal(0, pool.RentCountOf<ushort>() + pool.RentCountOf<BitDecoder>());
+            Assert.All(pool.ActiveLengths<byte>(), length => Assert.InRange(length, 1, 4096));
+        }
     }
 
     [Theory]
@@ -105,6 +113,7 @@ public class Lzma2EncoderBufferTests
             new Random(42).NextBytes(data);
         }
         using var packed = new MemoryStream();
+        using var pool = new SharedArrayPoolRecorder();
         using var encoder = new Lzma2EncoderStream(packed, 1 << 16, 32);
         if (useAsync)
         {
@@ -116,10 +125,12 @@ public class Lzma2EncoderBufferTests
             encoder.Write(data, 0, data.Length);
             encoder.Dispose();
         }
-        var trialDecoder = typeof(Lzma2EncoderStream)
-            .GetField("_trialDecoder", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(encoder);
-        Assert.Equal(incompressible, trialDecoder is null);
+        // Incompressible data is stored without starting the trial decoder.
+        Assert.Equal(
+            incompressible,
+            pool.RentCountOf<ushort>() + pool.RentCountOf<BitDecoder>() == 0
+        );
+        pool.AssertAllReturned();
         packed.Position = 0;
         using var decoded = new MemoryStream();
         if (useAsync)
