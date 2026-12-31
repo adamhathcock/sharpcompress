@@ -1,7 +1,6 @@
 # RAR 7: compression version 1 read support
 
-**Status:** phases 1–3 implemented for power-of-two windows. The phase 4 decision
-is to defer fractional and segmented windows. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
+**Status:** all four phases implemented. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
 verifies a RAR 7.22 solid archive using compression version 0. Use that fixture
 as a regression control once available. This work covers the two version 1
 modes. Keep RAR5 signature detection, the read-only API and the default 64 MiB
@@ -84,8 +83,7 @@ method, solid flag, directory handling and legacy RAR dispatch.
 - Route compatibility entries through the existing version 0 decoder. Stored
   entries require no distance table. Reject unsupported compressed modes before
   extraction until their decoder is ready.
-- Initially reject fractional windows for compressed extraction: `MaxWinMask`
-  relies on a power of two. Never round or discard `F`.
+- Preserve the exact fractional size for the segmented window in phase 4.
 
 Test synthetic headers without allocating declared windows: version 0 exponent
 15, version 1 exponents 15/16, fractions 0/1/31, exactly 64 MiB and just above,
@@ -110,18 +108,34 @@ Select by effective compression mode even for small dictionaries.
 - Verify native extraction, a mixed-mode solid stream and a split archive
   separately. Record gaps explicitly if any reference fixture is unavailable.
 
-## 4. Decide window support separately
+## 4. Fractional and segmented windows
 
-The verified vectors fit the current array-backed implementation. Keep the
-64 MiB default and reject fractional windows and windows above 1 GiB on
-compressed extraction. The 1 GiB ceiling follows from the power-of-two and
-signed array-index requirements; tests avoid allocating such a window.
+`Rar5Window` tracks absolute 64-bit positions. Only storage access wraps, at
+the exact declared size. Segments are allocated sequentially as needed, up to
+1 MiB each. The minimum first allocation remains 256 KiB. The configured limit
+applies to the full declaration before allocation or reuse, with a 64 MiB
+default. Solid entries can change compression mode while retaining the same
+dictionary size. Independent entries reset history and repeated distances.
 
-For fractional windows, replace mask-based wrapping consistently across match
-copies, filters, output and solid history. Require wraparound tests for each
-before enabling extraction. For sizes beyond array/index limits, plan segmented
-storage, wide positions, explicit memory budgets and opt-in large-memory tests
-only if needed by real archives. Raising the configured limit alone is insufficient.
+Two constructed fixtures were verified with RAR 7.22:
+
+- `Rar7.fraction.rar` (`rar t`): a 1,081,344-byte native dictionary, two delta
+  filters spanning the 1 MiB segment boundary and the fractional wrap, then a
+  compatibility entry relying on solid history. SHA-256 of concatenated output
+  from `rar p -inul` is `f39d9f23c8da072e5cf5c4b9b4bb878c71d2567ec6d9bf70e1b59e6e1d22b2ad`.
+- `Rar7.wide.rar` (`rar t -mdx5g`): a 4,224 MiB native dictionary and a slot 64
+  match at distance 4 GiB + 1 byte. The output begins with `B`, then 4 GiB of
+  `A`, followed by the match copying `B` and 3,588 `A` bytes (CRC32 `208441fe`).
+  The normal suite checks default-limit rejection. The opt-in tests extract
+  through the sync Archive and async non-seekable Reader and check the distant
+  marker and full length. Run on a 64-bit process with at least 5 GiB available:
+
+```sh
+SHARPCOMPRESS_RAR_LARGE=1 dotnet test tests/SharpCompress.Test -f net10.0 --filter FullyQualifiedName~Wide_Distance_Extraction
+```
+
+The 1 TiB format boundary is tested with a small payload. The largest actual
+history exercised is just over 4 GiB.
 
 ## Acceptance for each enabled mode
 

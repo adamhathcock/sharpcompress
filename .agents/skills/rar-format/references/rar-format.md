@@ -288,9 +288,12 @@ across mode changes. `Rar7CompressionTests` covers both modes, mixed solid
 entries and a native split table using constructed archives verified by RAR 7.22.
 
 `WindowSize` stays wide through validation. `DictionarySizeLimits.Rar5` defaults
-to 64 MiB. The mask-based decoder rejects fractional windows and the array
-implementation limits power-of-two windows to 1 GiB. Stored entries bypass
-window allocation. See [UnRAR 7.3.3](https://www.rarlab.com/rar/unrarsrc-7.3.3.tar.gz)
+to 64 MiB. `Rar5Window` uses 64-bit positions and allocates segments of up to
+1 MiB on demand. Matches, filters and output wrap at the exact declared size.
+Solid continuations must keep the same dictionary size. Stored entries bypass
+window allocation. Windows above 2 GiB require a 64-bit process. Opt in to
+the 4,224 MiB extraction tests with `SHARPCOMPRESS_RAR_LARGE=1`.
+See [UnRAR 7.3.3](https://www.rarlab.com/rar/unrarsrc-7.3.3.tar.gz)
 for `arcread.cpp`, `compress.hpp`, `unpack.cpp` and `unpack50.cpp`.
 
 RAR4 and older algorithm values are distinct. `RarEntry.IsRarV3` currently treats algorithm values `15`, `20`, `26`, `29`, and `36` as legacy RAR code paths.
