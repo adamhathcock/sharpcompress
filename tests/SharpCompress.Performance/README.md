@@ -27,15 +27,12 @@ The benchmarks test all major archive formats supported by SharpCompress:
 - **XZ / BCJ**: XZ decompression and isolated x86, ARM, ARM-Thumb, PowerPC, SPARC, and IA-64 filters, using sync and both async read overloads
 - **File-backed async I/O**: ZIP extraction with Deflate, Deflate64, BZip2, and LZMA; 7z extraction with LZMA and LZMA2; Tar.XZ and Tar.ZStandard streaming extraction; ZIP writing with BZip2 and ZStandard
 
-For the controlled XZ pooling evaluation, workload details, and remaining hotspots,
-see [XZ profiling](../../docs/XZ_PROFILING.md). `XzBcjBenchmarks` uses built-in synthetic
+`XzBcjBenchmarks` uses built-in synthetic
 inputs by default; set `SHARPCOMPRESS_XZ_PROFILE_FILE` to profile a local `.xz` file
 for its XZ cases. Filter cases remain independent of that file.
 
 `SevenZipEncryptionBenchmarks` covers a 256 KiB file and 100 small files, with
-unencrypted data, encrypted data, and encrypted data plus headers. See
-[7z allocation profiling](../../docs/SEVENZIP_ALLOCATION_PROFILING.md) for the
-controlled before/after results and measurement boundaries.
+unencrypted data, encrypted data, and encrypted data plus headers.
 
 ## Running Benchmarks
 

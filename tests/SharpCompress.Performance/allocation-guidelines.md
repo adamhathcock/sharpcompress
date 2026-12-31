@@ -3,8 +3,8 @@
 Use the [performance workflow](../../.agents/skills/sharpcompress-performance/SKILL.md) for new changes.
 The [roadmap](../../docs/roadmap.md) tracks open work. This page records what
 the numbered studies changed and which experiments failed. Their measurements
-described older revisions and were removed; see the Git history of this
-directory for the original reports.
+described older revisions and were removed, along with the October 2026 RAR,
+ZIP, XZ and 7z profiles from `docs/`. See the Git history for the originals.
 
 ## Completed studies
 
@@ -43,6 +43,25 @@ directory for the original reports.
   change the number of reads or writes, and gave no consistent speedup.
 - **RAR3/4 key derivation: unchanged.** It dominates the roughly 35 MB allocated
   per encrypted-header scan. A rewrite needs separate correctness work.
+- **Checksum lookup tables: do not pool.** They are cached and shared, so there is
+  no per-block allocation to remove, and live checksum streams still use them.
+
+## Unresolved lead
+
+**Deflate decoding was slower than .NET.** On 200 MiB of output in October 2026,
+without CRC work, raw extraction took 163–169 ms versus 102–103 ms for the
+native-backed `System.IO.Compression`. Stored entries were close, which points to
+the inflater rather than the ZIP container. Later allocation work did not show
+that the gap closed. Measure the inflater separately from stream and copy costs.
+
+## Profiling traps
+
+- Test Reader on forward-only input too. Seekable benchmarks missed a ring buffer
+  path that allocated as much as the compressed payload.
+- Async array reads allocate a `Task<int>` for most result sizes. Tiny reads make
+  this dominate, so compare them with the `Memory<byte>` overload.
+- Sampled thread time includes waits. A large `Monitor` or memory-clearing share
+  is not proof of CPU cost. Never remove required initialization because of it.
 
 ## Known retention costs
 
