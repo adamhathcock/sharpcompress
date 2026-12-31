@@ -50,6 +50,8 @@ public abstract partial class AbstractReader<TEntry, TVolume>
         {
             throw new ReaderCancelledException("Reader has been cancelled.");
         }
+        // Buffered headers can be consumed without any cancellable stream I/O.
+        cancellationToken.ThrowIfCancellationRequested();
         CurrentMoveCancellationToken = cancellationToken;
         try
         {
