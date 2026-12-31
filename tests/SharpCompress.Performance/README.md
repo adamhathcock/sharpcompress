@@ -9,11 +9,12 @@ when evaluating a change. The workflow is also available to agents as
 
 ## Measurement reports
 
-- [Archive comparisons](archive-performance-results.md) and [allocation studies](allocation-guidelines.md#completed-studies)
+- [7z writer encoder reuse](sevenzip-writer-results.md)
+- [Completed studies, rejected experiments and retention costs](allocation-guidelines.md#completed-studies)
 - [Decoder scratch, buffering and async I/O](decoder-results.md)
 - [Choosing `IndexOf`, `IndexOfAny` or a scalar scan](span-searches.md)
 - [Partial entry reads](partial-read-results.md) and [entry failure audit](entry-failure-audit.md)
-- [JPEG baseline](image-measurements.md) and [optimization results](image-optimization-results.md)
+- [JPEG optimization results](image-optimization-results.md)
 
 ## Overview
 
@@ -71,9 +72,8 @@ Allow several minutes per PPMd case.
 
 #### Measure allocations and trace CPU
 
-See the [JPEG measurements](image-measurements.md) for the baseline and
-method-level profiles, and the [optimization results](image-optimization-results.md)
-for before/after comparisons. For a quick comparison, use the same fixtures and
+See the [optimization results](image-optimization-results.md) for before/after
+comparisons. For a quick comparison, use the same fixtures and
 benchmark methods directly:
 
 ```bash
@@ -117,8 +117,7 @@ dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.c
 
 Use `--filter "*AsyncFileBenchmarks*"` to measure real `FileStream` I/O separately
 from the memory-backed archive benchmarks. The write cases use temporary files
-deleted on close. See [the comparison with master](performance-vs-master.md)
-for the selected workloads and results.
+deleted on close.
 
 ### Run with specific job configuration
 ```bash

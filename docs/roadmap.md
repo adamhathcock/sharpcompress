@@ -154,7 +154,7 @@ Before adding complexity, identify the workload and compare the simplest
 alternative using the [benchmark commands](../tests/SharpCompress.Performance/README.md#running-benchmarks).
 Record the results as part of the [optimization review](#optimization-review).
 
-- [ ] **Decoder reuse and async buffering.** The [archive comparison](../tests/SharpCompress.Performance/archive-performance-results.md)
+- [ ] **Decoder reuse and async buffering.** Earlier archive comparisons
   measured several optimizations together. Isolate LZMA2 scratch reuse, 7z
   folder reuse and pooled async builders before attributing gains to each.
   Measure first use, steady state and memory held during and after concurrent
@@ -211,8 +211,7 @@ to validate the following tooling.
 
 ## Deferred experiments
 
-Use fresh profiles before committing to any of these changes. The
-[cross-format profile](../tests/SharpCompress.Performance/allocation-results-15.md) predates decoder reuse.
+Use fresh profiles before committing to any of these changes.
 
 | Area | Question and controls |
 | --- | --- |
@@ -259,6 +258,7 @@ probes on `b80063f1`.
 | Area | Implementation and evidence |
 | --- | --- |
 | Allocation studies 0–11, 15–16 | [Results index](../tests/SharpCompress.Performance/allocation-guidelines.md#completed-studies), including bounded BZip2 and LZW TAR probe replay (`TarLifetimeTests`). |
+| 7z writer encoder reuse | `SevenZipWriter` keeps one LZMA encoder per archive. [Results](../tests/SharpCompress.Performance/sevenzip-writer-results.md) cover small and large files. |
 | PPMd H (17) and decoder I/O | `PpmContext.Rescale` reuses scratch. [Decoder results](../tests/SharpCompress.Performance/decoder-results.md) cover local byte buffers, ring and multipart reads, RLE90 and pooled async builders. |
 | Shrink (12) and RAR5 (18) | `HwUnshrink` reuses scratch and `UnpackBlockTables.Reset` resets existing tables. [Partial-read results](../tests/SharpCompress.Performance/partial-read-results.md) also cover legacy RAR early writes. Shrink still decodes a whole entry for a prefix. |
 | JPEG workloads | [All four changes](../tests/SharpCompress.Performance/image-optimization-results.md) landed: passthrough `WriteByte`, ARM64 IEEE CRC-32, BZip2 move-to-front changes and ZIP PPMd I1 cache plus compact offsets. Cache reuse reduced allocations; compact offsets produced most of the time savings. |

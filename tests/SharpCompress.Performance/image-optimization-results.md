@@ -1,6 +1,6 @@
 # JPEG archive optimization results
 
-Use the [baseline measurements](image-measurements.md) and the
+Baseline: `4a65b21`, Apple M4, macOS ARM64, .NET 10.0.16, Release. Use the
 [profiling commands](README.md#measure-allocations-and-trace-cpu). Keep the
 same 22 JPEGs across revisions. Measure each change independently in Release
 and keep fixture generation, hashing and trace collection out of timed runs.
