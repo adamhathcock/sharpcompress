@@ -264,6 +264,10 @@ public partial class SharpCompressStream
             {
                 _ringBuffer?.Dispose();
                 _ringBuffer = null;
+                if (_ownedInput is not null)
+                {
+                    await _ownedInput.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
 #if STREAM_DISPOSEASYNC

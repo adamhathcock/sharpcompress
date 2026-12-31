@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
 using SharpCompress.Common.Zip;
+using SharpCompress.IO;
 using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using SharpCompress.Writers;
@@ -194,6 +195,106 @@ public class ZipEncryptedWriterTests
         Assert.Throws<InvalidFormatException>(() =>
             Read(reopened.Entries.Single().OpenEntryStream())
         );
+    }
+
+    public static TheoryData<CompressionType, bool, bool> DamagedTagCases()
+    {
+        var data = new TheoryData<CompressionType, bool, bool>();
+        foreach (
+            var compression in new[]
+            {
+                CompressionType.None,
+                CompressionType.Deflate,
+                CompressionType.BZip2,
+                CompressionType.PPMd,
+                CompressionType.ZStandard,
+            }
+        )
+        {
+            foreach (var readAll in new[] { false, true })
+            {
+                data.Add(compression, readAll, false);
+                data.Add(compression, readAll, true);
+            }
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(DamagedTagCases))]
+    public async Task Zip_Aes_Rejects_Damaged_Tag(
+        CompressionType compression,
+        bool readAll,
+        bool useAsync
+    )
+    {
+        using var output = new MemoryStream();
+        var options = new ZipWriterOptions(compression)
+        {
+            Password = Password,
+            EncryptionType = ZipEncryptionType.Aes256,
+        };
+        using (var writer = new ZipWriter(output, options))
+        using (var source = new MemoryStream(Payload()))
+        {
+            writer.Write("a", source, Modified);
+        }
+        var zip = output.ToArray();
+        var central = BinaryPrimitives.ReadInt32LittleEndian(zip.AsSpan(zip.Length - 6));
+
+        // The unchanged archive is valid, so only the tag can cause the error.
+        await ReadArchive();
+        await ReadForward();
+        zip[central - 1] ^= 1;
+        await Assert.ThrowsAsync<InvalidFormatException>(ReadArchive);
+        await Assert.ThrowsAsync<InvalidFormatException>(ReadForward);
+
+        async Task ReadArchive()
+        {
+            using var archive = ZipArchive.OpenArchive(
+                new MemoryStream(zip),
+                new ReaderOptions { Password = Password }
+            );
+            var entry = archive.Entries.Single();
+            await ReadEntry(
+                useAsync
+                    ? await entry.OpenEntryStreamAsync(TestContext.Current.CancellationToken)
+                    : entry.OpenEntryStream()
+            );
+        }
+
+        async Task ReadForward()
+        {
+            using var reader = ReaderFactory.OpenReader(
+                new MemoryStream(zip),
+                new ReaderOptions { Password = Password }
+            );
+            Assert.True(reader.MoveToNextEntry());
+            await ReadEntry(reader.OpenEntryStream());
+        }
+
+        async Task ReadEntry(Stream stream)
+        {
+            using var result = new MemoryStream();
+            if (useAsync)
+            {
+                await using var scope = stream.DisposeAsyncScope();
+                await stream.ReadAsync(new byte[10], 0, 10, TestContext.Current.CancellationToken);
+                if (readAll)
+                {
+                    await stream.CopyToAsync(result, 4096, TestContext.Current.CancellationToken);
+                }
+            }
+            else
+            {
+                using var scope = stream;
+                _ = stream.Read(new byte[10], 0, 10);
+                if (readAll)
+                {
+                    stream.CopyTo(result);
+                }
+            }
+        }
     }
 
     [Fact]
