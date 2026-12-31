@@ -23,9 +23,10 @@ internal abstract partial class ZipFilePart
         {
             return Stream.Null;
         }
+        var inputStream = await GetCryptoStreamAsync(CreateBaseStream(), cancellationToken)
+            .ConfigureAwait(false);
         var decompressionStream = await CreateDecompressionStreamAsync(
-                await GetCryptoStreamAsync(CreateBaseStream(), cancellationToken)
-                    .ConfigureAwait(false),
+                inputStream,
                 Header.CompressionMethod,
                 cancellationToken
             )
@@ -34,8 +35,12 @@ internal abstract partial class ZipFilePart
         {
             // Only an unbounded ZIP entry shares its input with the following descriptor.
             zstandard.StopsAfterLastFrame = Header.UsesDataDescriptor && Header.CompressedSize == 0;
-            // The decoder leaves its source open and must release its native memory with the entry.
-            return zstandard;
+        }
+        if (Header.IsEncrypted)
+        {
+            // Not every decoder disposes its input. The AES stream needs it, because disposal checks
+            // the authentication tag of an entry that was not read to its end.
+            return SharpCompressStream.CreateOwning(decompressionStream, inputStream);
         }
         if (LeaveStreamOpen)
         {

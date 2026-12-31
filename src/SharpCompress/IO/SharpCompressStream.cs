@@ -26,6 +26,7 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
     bool IFaultableStream.IsFaulted => stream is IFaultableStream { IsFaulted: true };
 
     private readonly Stream stream;
+    private Stream? _ownedInput;
     private bool isDisposed;
     private long streamPosition;
 
@@ -118,6 +119,7 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
             {
                 _ringBuffer?.Dispose();
                 _ringBuffer = null;
+                _ownedInput?.Dispose();
             }
         }
     }
