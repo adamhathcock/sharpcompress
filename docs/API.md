@@ -665,7 +665,11 @@ var options = ReaderOptions.ForFilePath with
 ```
 
 The value does not depend on how you open the archive. Extraction is still sequential if the
-input is not a file, for ZIP entries with the same destination, and for the async 7z methods.
+input is not a file, or for ZIP entries with the same destination.
+
+`EnableParallelism` also applies to the async 7z methods. In 0.51 it affects only the sync ones.
+The first read of a folder decodes the whole folder to a temporary file, so opening an entry
+can take longer than in sequential decoding.
 
 ```csharp
 var options = new ExtractionOptions

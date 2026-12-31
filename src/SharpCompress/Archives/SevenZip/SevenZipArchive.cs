@@ -242,9 +242,7 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             }
 
             // Create the folder stream once per folder. LZMA, PPMd and BZip2 read their first
-            // input bytes here, so this uses the async decoders. Like the archive entries'
-            // OpenEntryStreamAsync, it decodes sequentially: the parallel LZMA2 decoder reads
-            // the input synchronously.
+            // input bytes here, so this uses the async decoders.
             if (_currentFolderStream is null)
             {
                 _currentFolderStream = await _archive
@@ -252,7 +250,8 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
                         _archive.Volumes.Single().Stream,
                         folder,
                         _archive._database.PasswordProvider,
-                        cancellationToken
+                        cancellationToken,
+                        Options.EnableParallelism
                     )
                     .ConfigureAwait(false);
             }

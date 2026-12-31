@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA;
@@ -16,9 +18,22 @@ internal sealed partial class ArchiveDatabase
         CFolder folder,
         IPasswordProvider pw,
         CancellationToken cancellationToken,
+        bool enableParallelism = false,
         OutWindow? reusableWindow = null
     )
     {
+#if !LEGACY_DOTNET
+        if (
+            enableParallelism
+            && await TryDecodeFolderInParallelAsync(stream, folder, cancellationToken)
+                .ConfigureAwait(false)
+                is { } parallelStream
+        )
+        {
+            return parallelStream;
+        }
+#endif
+
         var folderStartPackPos = GetFolderStreamPos(folder, 0);
         return await DecoderStreamHelper
             .CreateDecoderStreamAsync(
@@ -34,6 +49,97 @@ internal sealed partial class ArchiveDatabase
             .ConfigureAwait(false);
     }
 
+#if !LEGACY_DOTNET
+    /// <summary>
+    /// Attempts to decode <paramref name="folder"/> entirely up front using
+    /// <see cref="Lzma2ParallelDecoder"/>, writing the result to a temp file and returning a
+    /// stream over it. Returns null whenever the folder's shape, the host stream, or the current
+    /// hardware make parallel decoding inapplicable or not worthwhile -- callers must fall back to
+    /// sequential decoding.
+    /// </summary>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<Stream?> TryDecodeFolderInParallelAsync(
+        Stream stream,
+        CFolder folder,
+        CancellationToken cancellationToken
+    )
+    {
+        // Matches 7-Zip's own behavior: with a single available core there is nothing to gain
+        // from splitting work across threads, so skip straight to the sequential path.
+        if (Environment.ProcessorCount <= 1)
+        {
+            return null;
+        }
+
+        if (!folder.IsPlainLzma2)
+        {
+            return null;
+        }
+
+        // packStart is an offset in the logical byte sequence of this stream, so positional I/O
+        // needs that sequence to be exactly one file.
+        if (!RandomAccessStream.TryGetFile(stream, out var inputFile))
+        {
+            return null;
+        }
+
+        var packStart = GetFolderStreamPos(folder, 0);
+        var packSize = _packSizes[folder._firstPackStreamId];
+        var unpackSize = folder.GetUnpackSize();
+
+        var blocks = await Lzma2ParallelDecoder
+            .TryScanBlocksAsync(stream, packStart, packSize, unpackSize, cancellationToken)
+            .ConfigureAwait(false);
+        if (blocks is null || blocks.Count <= 1)
+        {
+            return null;
+        }
+
+        var tempFile = new FileStream(
+            Path.GetTempFileName(),
+            FileMode.Create,
+            FileAccess.ReadWrite,
+            FileShare.None,
+            4096,
+            FileOptions.DeleteOnClose
+        );
+
+        try
+        {
+            tempFile.SetLength(unpackSize);
+            await Lzma2ParallelDecoder
+                .DecodeBlocksParallelAsync(
+                    inputFile.SafeFileHandle,
+                    folder._coders[0]._props.NotNull(),
+                    packStart,
+                    blocks,
+                    tempFile.SafeFileHandle,
+                    Math.Min(Environment.ProcessorCount, Lzma2ParallelDecoder.MaxThreads),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            await tempFile.DisposeAsync().ConfigureAwait(false);
+            // History limits are checked during decoding. Keep the same format error as
+            // sequential extraction when every failed worker reports a format error.
+            if (
+                exception is AggregateException aggregate
+                && aggregate.InnerExceptions.Count > 0
+                && aggregate.InnerExceptions.All(error => error is InvalidFormatException)
+            )
+            {
+                ExceptionDispatchInfo.Capture(aggregate.InnerExceptions[0]).Throw();
+            }
+            throw;
+        }
+
+        tempFile.Position = 0;
+        return tempFile;
+    }
+#endif
+
     /// <summary>
     /// Async counterpart of the caching <c>GetFolderStream</c> overload. Reuses a cached decoder
     /// stream for the folder when possible instead of recreating and re-decoding from the start.
@@ -44,7 +150,8 @@ internal sealed partial class ArchiveDatabase
         IPasswordProvider pw,
         long skipSize,
         long entrySize,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool enableParallelism = false
     )
     {
         if (
@@ -71,6 +178,7 @@ internal sealed partial class ArchiveDatabase
                 folder,
                 pw,
                 cancellationToken,
+                enableParallelism,
                 previous?.ReusableLzma2Window
             )
             .ConfigureAwait(false);

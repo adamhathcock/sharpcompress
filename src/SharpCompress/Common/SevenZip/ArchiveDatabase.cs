@@ -161,12 +161,9 @@ internal partial class ArchiveDatabase
         // (multi-coder chains, BCJ/delta filters, encryption, a non-file stream, a single-core
         // machine, or too few independent restart points to make parallelizing worthwhile) safely
         // falls back to the existing sequential decode below.
-        if (
-            enableParallelism
-            && TryGetParallelDecodedFolderStream(stream, folder, out var parallelStream)
-        )
+        if (enableParallelism && TryDecodeFolderInParallel(stream, folder) is { } parallelStream)
         {
-            return parallelStream!;
+            return parallelStream;
         }
 #endif
 
@@ -181,94 +178,6 @@ internal partial class ArchiveDatabase
             reusableWindow: reusableWindow
         );
     }
-
-#if !LEGACY_DOTNET
-    /// <summary>
-    /// Attempts to decode <paramref name="folder"/> entirely up front using
-    /// <see cref="Lzma2ParallelDecoder"/>, writing the result to a temp file and returning a
-    /// stream over it. Returns false (and leaves <paramref name="decodedStream"/> null) whenever
-    /// the folder's shape, the host stream, or the current hardware make parallel decoding
-    /// inapplicable or not worthwhile -- callers must fall back to sequential decoding.
-    /// </summary>
-    private bool TryGetParallelDecodedFolderStream(
-        Stream stream,
-        CFolder folder,
-        out Stream? decodedStream
-    )
-    {
-        decodedStream = null;
-
-        // Matches 7-Zip's own behavior: with a single available core there is nothing to gain
-        // from splitting work across threads, so skip straight to the sequential path.
-        if (Environment.ProcessorCount <= 1)
-        {
-            return false;
-        }
-
-        if (!folder.IsPlainLzma2)
-        {
-            return false;
-        }
-
-        // packStart is an offset in the logical byte sequence of this stream, so positional I/O
-        // needs that sequence to be exactly one file.
-        if (!RandomAccessStream.TryGetFile(stream, out var inputFile))
-        {
-            return false;
-        }
-
-        var packStart = GetFolderStreamPos(folder, 0);
-        var packSize = _packSizes[folder._firstPackStreamId];
-        var unpackSize = folder.GetUnpackSize();
-
-        var blocks = Lzma2ParallelDecoder.TryScanBlocks(stream, packStart, packSize, unpackSize);
-        if (blocks is null || blocks.Count <= 1)
-        {
-            return false;
-        }
-
-        var tempFile = new FileStream(
-            Path.GetTempFileName(),
-            FileMode.Create,
-            FileAccess.ReadWrite,
-            FileShare.None,
-            4096,
-            FileOptions.DeleteOnClose
-        );
-
-        try
-        {
-            tempFile.SetLength(unpackSize);
-            Lzma2ParallelDecoder.DecodeBlocksParallel(
-                inputFile.SafeFileHandle,
-                folder._coders[0]._props.NotNull(),
-                packStart,
-                blocks,
-                tempFile.SafeFileHandle,
-                Math.Min(Environment.ProcessorCount, Lzma2ParallelDecoder.MaxThreads)
-            );
-        }
-        catch (Exception exception)
-        {
-            tempFile.Dispose();
-            // History limits are checked during decoding. Keep the same format error as
-            // sequential extraction when every failed worker reports a format error.
-            if (
-                exception is AggregateException aggregate
-                && aggregate.InnerExceptions.Count > 0
-                && aggregate.InnerExceptions.All(error => error is InvalidFormatException)
-            )
-            {
-                ExceptionDispatchInfo.Capture(aggregate.InnerExceptions[0]).Throw();
-            }
-            throw;
-        }
-
-        tempFile.Position = 0;
-        decodedStream = tempFile;
-        return true;
-    }
-#endif
 
     // Cache used to avoid re-decoding a solid folder from scratch for every file it contains.
     // Without this, extracting N files from the same solid folder decodes O(N^2) bytes since each

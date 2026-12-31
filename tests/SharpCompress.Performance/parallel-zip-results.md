@@ -47,3 +47,19 @@ range of the medians of 2 runs, or 6 runs for small files with async.
 | 8 files of 32 MiB, stored | 115–117 ms | 99 ms | 0.6 MiB | 0.1 MiB |
 | 16 files of 4 MiB, LZMA | 166–168 ms | 136–137 ms | 1.2–1.7 MiB | 0.2 MiB |
 | 16 files of 4 MiB, LZMA, async | 336–342 ms | 341–349 ms | 3.8–4.2 MiB | 2.2–2.9 MiB |
+
+## Async 7z LZMA2
+
+The async 7z methods now decode the blocks of an LZMA2 folder in parallel, as the sync methods
+do. `WriteToDirectory` and `WriteToDirectoryAsync`, medians of 3 to 6 runs, on the same machine:
+
+| Archive | Sequential | Parallel | Sequential async | Parallel async |
+| --- | ---: | ---: | ---: | ---: |
+| One file of 128 MiB | 2,244 ms | 452–570 ms | 2,292–2,329 ms | 486–743 ms |
+| One file of 32 MiB | 613 ms | 137 ms | 596 ms | 186 ms |
+| 200 files of 256 KiB, one folder each | 1,204 ms | 1,206 ms | 1,170 ms | 1,201 ms |
+
+- Before this change, async took 2,361 ms for the 128 MiB file with parallelism on or off.
+- Small folders have one block, so they are decoded in sequence.
+- Parallel decoding of the 128 MiB file uses 1.3 to 3.3 times the processor time, and a peak
+  working set of 112 to 121 MiB instead of 40 to 46 MiB.

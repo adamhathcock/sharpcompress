@@ -77,7 +77,8 @@ internal class SevenZipFilePart : FilePart
                     _database.PasswordProvider,
                     Header.OffsetInFolder,
                     Header.Size,
-                    cancellationToken
+                    cancellationToken,
+                    _enableParallelism
                 )
                 .ConfigureAwait(false)
         );

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.SevenZip;
@@ -621,6 +622,105 @@ public class SevenZipArchiveTests : ArchiveTests
             )
         );
         Assert.Equal(typeof(FileStream), parallelFolderStreamType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SevenZipArchive_EnableParallelism_AsyncDecodesInParallel(bool parallel)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var archivePath = Path.Combine(SCRATCH_FILES_PATH, "parallel-decode-async.7z");
+        var payload = CreateParallelDecodeTestArchive(archivePath);
+        await using var archive = await SevenZipArchive.OpenAsyncArchive(
+            archivePath,
+            ReaderOptions.ForFilePath.WithEnableParallelism(parallel),
+            token
+        );
+        await using var reader = await archive.ExtractAllEntriesAsync();
+        var sevenZipReader = Assert.IsType<SevenZipArchive.SevenZipReader>(reader);
+        sevenZipReader.DiagnosticsEnabled = true;
+
+        Assert.True(await reader.MoveToNextEntryAsync(token));
+        using var output = new MemoryStream();
+        await using (var entryStream = await reader.OpenEntryStreamAsync(token))
+        {
+            await entryStream.CopyToAsync(output, token);
+            Assert.Equal(parallel, sevenZipReader.DiagnosticsCurrentFolderStream is FileStream);
+        }
+
+        Assert.Equal(payload, output.ToArray());
+    }
+
+    [Fact]
+    public async Task SevenZipArchive_EnableParallelism_AsyncEntryStreamAndDirectory()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var archivePath = Path.Combine(SCRATCH_FILES_PATH, "parallel-decode-async.7z");
+        var payload = CreateParallelDecodeTestArchive(archivePath);
+        var destination = Path.Combine(SCRATCH_FILES_PATH, "out");
+        await using var archive = await SevenZipArchive.OpenAsyncArchive(
+            archivePath,
+            ReaderOptions.ForFilePath.WithEnableParallelism(true),
+            token
+        );
+
+        await foreach (var entry in archive.EntriesAsync)
+        {
+            using var output = new MemoryStream();
+            await using var stream = await entry.OpenEntryStreamAsync(token);
+            await stream.CopyToAsync(output, token);
+            Assert.Equal(payload, output.ToArray());
+        }
+        Directory.CreateDirectory(destination);
+        await archive.WriteToDirectoryAsync(destination, cancellationToken: token);
+
+        Assert.Equal(payload, File.ReadAllBytes(Path.Combine(destination, "payload.bin")));
+    }
+
+    [Fact]
+    public async Task SevenZipArchive_EnableParallelism_AsyncDamagedBlock_SameErrorAsSequential()
+    {
+        var archivePath = Path.Combine(SCRATCH_FILES_PATH, "parallel-decode-damaged.7z");
+        CreateParallelDecodeTestArchive(archivePath);
+        var bytes = File.ReadAllBytes(archivePath);
+        // The payload of the first chunk starts after the 7z header and the chunk header.
+        bytes.AsSpan(32 + 6, 16).Fill(0xFF);
+        File.WriteAllBytes(archivePath, bytes);
+
+        var sequential = await Assert.ThrowsAnyAsync<SharpCompressException>(() => Read(false));
+        var parallel = await Assert.ThrowsAnyAsync<SharpCompressException>(() => Read(true));
+
+        Assert.IsType(sequential.GetType(), parallel);
+
+        async Task Read(bool enableParallelism)
+        {
+            var token = TestContext.Current.CancellationToken;
+            await using var archive = await SevenZipArchive.OpenAsyncArchive(
+                archivePath,
+                ReaderOptions.ForFilePath.WithEnableParallelism(enableParallelism),
+                token
+            );
+            var entry = await archive.EntriesAsync.FirstAsync(token);
+            await using var stream = await entry.OpenEntryStreamAsync(token);
+            await stream.CopyToAsync(Stream.Null, token);
+        }
+    }
+
+    [Fact]
+    public async Task Lzma2ParallelDecoder_Cancelled_DoesNotFallBackToSequential()
+    {
+        using var input = new MemoryStream([1, 0, 0, 42, 0]);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await Lzma2ParallelDecoder.TryScanBlocksAsync(
+                input,
+                0,
+                input.Length,
+                1,
+                new CancellationToken(canceled: true)
+            )
+        );
     }
 
     [Fact]
