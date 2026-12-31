@@ -23,6 +23,9 @@ public sealed partial class LZipStream : Stream, IFinishable
 {
     private const int HeaderSize = 6;
     private const int TrailerSize = 20;
+    private const int DefaultDictionarySize = 104 * 1024;
+    private const int MinDictionarySize = 1 << 12;
+    private const int MaxDictionarySize = 1 << 29;
 
     private Stream _stream;
     private readonly CountingStream? _countingWritableSubStream;
@@ -43,7 +46,12 @@ public sealed partial class LZipStream : Stream, IFinishable
     private readonly Stream? _originalStream;
     private readonly bool _leaveOpen;
 
-    private LZipStream(Stream stream, CompressionMode mode, bool leaveOpen = false)
+    private LZipStream(
+        Stream stream,
+        CompressionMode mode,
+        bool leaveOpen = false,
+        int dictionarySize = DefaultDictionarySize
+    )
     {
         Mode = mode;
         _originalStream = stream;
@@ -97,14 +105,12 @@ public sealed partial class LZipStream : Stream, IFinishable
         }
         else
         {
-            //default
-            var dSize = 104 * 1024;
             _countingWritableSubStream = new CountingStream(
                 SharpCompressStream.CreateNonDisposing(stream)
             );
             _stream = new Crc32Stream(
                 LzmaStream.Create(
-                    new LzmaEncoderProperties(true, dSize),
+                    new LzmaEncoderProperties(true, dictionarySize),
                     false,
                     null,
                     _countingWritableSubStream
@@ -284,6 +290,41 @@ public sealed partial class LZipStream : Stream, IFinishable
         }
         var size = (1 << basePower) - ((encoded >> 5) * (1 << (basePower - 4)));
         return size >= 4096 ? size : 0;
+    }
+
+    /// <summary>
+    /// Encodes a dictionary size for the header. The format only has room for a power of two
+    /// less 0 to 7 sixteenths of it, so other sizes are rounded up to the next one it can hold.
+    /// </summary>
+    private static byte EncodeDictionarySize(int dictionarySize)
+    {
+        var basePower = 12;
+        while (1 << basePower < dictionarySize)
+        {
+            basePower++;
+        }
+        var sixteenths = ((1 << basePower) - dictionarySize) >> (basePower - 4);
+        return (byte)((sixteenths << 5) | basePower);
+    }
+
+    private static byte[] CreateHeader(CompressionMode mode, int dictionarySize)
+    {
+        if (mode != CompressionMode.Compress)
+        {
+            throw new ArgumentException(
+                "The dictionary size can only be set when compressing.",
+                nameof(mode)
+            );
+        }
+        if (dictionarySize is < MinDictionarySize or > MaxDictionarySize)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(dictionarySize),
+                dictionarySize,
+                $"The dictionary size must be between {MinDictionarySize} and {MaxDictionarySize} bytes."
+            );
+        }
+        return [.. headerBytes.AsSpan(0, 5), EncodeDictionarySize(dictionarySize)];
     }
 
     // Async methods moved to LZipStream.Async.cs

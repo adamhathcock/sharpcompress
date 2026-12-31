@@ -48,7 +48,7 @@ public partial class ZipArchive
             var headerProbeStream = streams[1];
             var startPosition = headerProbeStream.Position;
             headerProbeStream.Position = startPosition + 4;
-            var isZip = IsZipFile(headerProbeStream, ReaderOptions.Password);
+            var isZip = HasLocalHeader(headerProbeStream, ReaderOptions.Password);
             headerProbeStream.Position = startPosition;
             if (isZip)
             {

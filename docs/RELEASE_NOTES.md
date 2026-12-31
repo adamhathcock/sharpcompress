@@ -1,15 +1,44 @@
 # Release compatibility notes
 
-## Unreleased
+## 0.51
+
+### Highlights
+
+- Read [Microsoft Cabinet files](FORMATS.md#cab-format-notes) with `ReaderFactory`
+  or `CabReader`. The forward-only reader extracts stored and MSZIP data.
+- Write [password-protected ZIP](API_CHANGES_0.50_TO_0.51.md#zip-encryption)
+  and [7z archives](API_CHANGES_0.50_TO_0.51.md#7z-encryption). With 7z you
+  can also encrypt file names. ZIP64 writing now supports non-seekable output.
+- Use `ArchiveDetector` to identify a format and its supported APIs, or
+  `ArchiveInspector` for detailed metadata. These replace
+  [`ArchiveFactory.GetArchiveInformation`](API_CHANGES_0.50_TO_0.51.md#archive-detection-and-information).
+- Enable [optional parallelism](API_CHANGES_0.50_TO_0.51.md#optional-parallelism)
+  for supported 7z LZMA2 reads and streaming WinZip AES key derivation.
+
+### Before upgrading
 
 See the [0.50 to 0.51 migration guide](API_CHANGES_0.50_TO_0.51.md) for API
-replacements and target framework changes. Check these behaviors before upgrading:
+replacements and examples.
 
+- The package no longer includes a `net6.0` assembly. .NET 6 and 7 projects
+  use the `netstandard2.1` assembly.
+- Rebuild consumers of [`IEntry.Crc`](API_CHANGES_0.50_TO_0.51.md#nullable-entry-crcs).
+  Its type changed from `long` to `uint?`. A missing CRC is `null`; zero is valid.
+- Move [`CheckCrc`](API_CHANGES_0.50_TO_0.51.md#entry-checksum-validation) from
+  `ExtractionOptions` to `ReaderOptions`. It defaults to `true` and applies to
+  direct entry reads as well as extraction, including encrypted RAR 2.9–4.x entries.
+- Check the new defaults for [7z metadata](API_CHANGES_0.50_TO_0.51.md#7z-metadata-limits)
+  (250,000 entries and 256 MiB of decoded metadata) and
+  [full-path extraction](API_CHANGES_0.50_TO_0.51.md#extraction-output-limits)
+  (64 directory levels). Output byte limits are opt-in.
 - [Entry timestamps](API_CHANGES_0.50_TO_0.51.md#entry-timestamps) now use local
   time. Pass UTC explicitly when writing a known instant.
 - [TAR saves](API_CHANGES_0.50_TO_0.51.md#tar-metadata) preserve links. Review
   [source positions and sizes](API_CHANGES_0.50_TO_0.51.md#tar-source-streams)
-  and handle [truncation during reads or disposal](API_CHANGES_0.50_TO_0.51.md#truncated-tar-entries-and-reader-failures).
+  and handle [truncation and bad header checksums](API_CHANGES_0.50_TO_0.51.md#truncated-tar-entries-and-reader-failures).
+
+### Reading and writing archives
+
 - The 7z writer now compresses LZMA2 data that it stored before. This affected most
   files that compress to more than 64 KiB. Existing archives are valid.
 - ZIP entries with a data descriptor now release their decoder when the entry is

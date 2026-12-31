@@ -80,6 +80,11 @@ internal sealed partial class ArchiveDatabase
         var packStart = GetFolderStreamPos(folder, 0);
         var packSize = _packSizes[folder._firstPackStreamId];
         var unpackSize = folder.GetUnpackSize();
+        // Parallel decoding buffers the whole folder before extraction can count output bytes.
+        if (unpackSize <= 0 || unpackSize > MaxParallelFolderBytes)
+        {
+            return null;
+        }
 
         var blocks = await Lzma2ParallelDecoder
             .TryScanBlocksAsync(stream, packStart, packSize, unpackSize, cancellationToken)

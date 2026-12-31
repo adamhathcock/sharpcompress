@@ -98,6 +98,21 @@ public sealed record ReaderOptions : IReaderOptions
                 value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
     }
 
+    private long maxSevenZipParallelFolderBytes = 256L << 20;
+
+    /// <summary>
+    /// Maximum decoded size in bytes of a 7z folder buffered in a temporary file
+    /// when parallel decoding is enabled. Larger folders decode sequentially.
+    /// Defaults to 256 MiB. Zero disables parallel folder decoding.
+    /// </summary>
+    public long MaxSevenZipParallelFolderBytes
+    {
+        get => maxSevenZipParallelFolderBytes;
+        set =>
+            maxSevenZipParallelFolderBytes =
+                value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
+
     /// <summary>
     /// Validate available entry checksums on full reads and extraction. Defaults to true.
     /// Disabling this does not disable authentication or integrity checks required by a decoder.

@@ -48,6 +48,10 @@ jobs:
     - name: Build and Test
       run: dotnet run --project build/build.csproj
 
+    - name: Build Performance Project
+      if: matrix.os == 'ubuntu-latest'
+      run: dotnet build tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release --no-restore
+
     - name: Check archive timestamps on a non-UTC host
       if: matrix.os == 'ubuntu-latest'
       env:

@@ -105,6 +105,7 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             );
             reader.Open(stream, lookForHeader: ReaderOptions.LookForHeader);
             _database = reader.ReadDatabase(new PasswordProvider(ReaderOptions.Password));
+            _database.MaxParallelFolderBytes = ReaderOptions.MaxSevenZipParallelFolderBytes;
         }
     }
 

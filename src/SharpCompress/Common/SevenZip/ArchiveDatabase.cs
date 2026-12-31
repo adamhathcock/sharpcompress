@@ -29,6 +29,7 @@ internal partial class ArchiveDatabase
     internal List<int> _fileIndexToFolderIndexMap = new();
 
     internal IPasswordProvider PasswordProvider { get; }
+    internal long MaxParallelFolderBytes { get; set; }
 
     public ArchiveDatabase(IPasswordProvider passwordProvider) =>
         PasswordProvider = passwordProvider;

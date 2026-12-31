@@ -28,7 +28,7 @@ internal partial class RarBLAKE2spStream : RarStream
             if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
             {
                 // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch");
+                throw ChecksumMismatch("file crc mismatch: " + _key);
             }
         }
 
@@ -53,7 +53,7 @@ internal partial class RarBLAKE2spStream : RarStream
             if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
             {
                 // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch");
+                throw ChecksumMismatch("file crc mismatch: " + _key);
             }
         }
 

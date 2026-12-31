@@ -224,10 +224,12 @@ In this mode, dotMemory controls the workspace path via `--save-to-file`.
 
 ## CI Integration
 
-The performance benchmarks run automatically in GitHub Actions on:
-- Push to `master` or `release` branches
-- Pull requests to `master` or `release` branches
-- Manual workflow dispatch
+Push and pull request CI builds the performance project on Ubuntu without running benchmarks.
+Benchmarks run only on demand.
+
+To run benchmarks manually, select **Actions → Performance Benchmarks → Run workflow**.
+Leave the filter at `*` for the full suite or enter a BenchmarkDotNet pattern such as
+`*RarBenchmarks*`. Only full runs compare results against the baseline.
 
 Results are displayed in the GitHub Actions summary and uploaded as artifacts.
 

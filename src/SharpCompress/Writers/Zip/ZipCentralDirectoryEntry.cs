@@ -98,11 +98,16 @@ internal class ZipCentralDirectoryEntry
         }
     }
 
+    // APPNOTE 4.4.3.2. Extractors such as Info-ZIP unzip skip entries that ask for a
+    // newer version than they support, so each feature has to declare its own minimum.
     internal byte VersionNeeded =>
         compression switch
         {
-            not (ZipCompressionMethod.None or ZipCompressionMethod.Deflate) => 63,
+            ZipCompressionMethod.LZMA
+            or ZipCompressionMethod.PPMd
+            or ZipCompressionMethod.ZStandard => 63,
             _ when AesKeySize.HasValue => 51,
+            ZipCompressionMethod.BZip2 => 46,
             _ when UsesZip64 || HeaderOffset >= uint.MaxValue => 45,
             _ => 20,
         };

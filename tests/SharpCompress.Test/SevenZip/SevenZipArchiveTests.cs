@@ -573,6 +573,16 @@ public class SevenZipArchiveTests : ArchiveTests
         }
     }
 
+    [Fact]
+    public void SevenZipArchive_ParallelFolderLimit_DefaultAndValidation()
+    {
+        var options = new ReaderOptions();
+        Assert.Equal(256L << 20, options.MaxSevenZipParallelFolderBytes);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            options.MaxSevenZipParallelFolderBytes = -1
+        );
+    }
+
 #if !LEGACY_DOTNET
     [Theory]
     [InlineData(false)]
@@ -721,6 +731,32 @@ public class SevenZipArchiveTests : ArchiveTests
                 new CancellationToken(canceled: true)
             )
         );
+    }
+
+    [Fact]
+    public void SevenZipArchive_ParallelFolderLimit_FallsBackAboveLimit()
+    {
+        var path = Path.Combine(SCRATCH_FILES_PATH, "parallel-folder-limit.7z");
+        var payload = CreateParallelDecodeTestArchive(path);
+        foreach (var limit in new[] { 0L, payload.LongLength - 1, payload.LongLength })
+        {
+            var options = new ReaderOptions
+            {
+                EnableParallelism = true,
+                MaxSevenZipParallelFolderBytes = limit,
+            };
+            Assert.Equal(
+                payload,
+                ReadSinglePayloadEntry(
+                    () => SevenZipArchive.OpenArchive(path, options),
+                    out var streamType
+                )
+            );
+            Assert.Equal(
+                limit == payload.LongLength && Environment.ProcessorCount > 1,
+                streamType == typeof(FileStream)
+            );
+        }
     }
 
     [Fact]
