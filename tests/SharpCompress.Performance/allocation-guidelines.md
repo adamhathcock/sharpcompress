@@ -65,6 +65,9 @@ that the gap closed. Measure the inflater separately from stream and copy costs.
 
 ## Known retention costs
 
+- An archive or reader with ZIP PPMd entries keeps one dictionary of up to 16 MiB.
+  Clearing it makes [small entries slower](optimization-review.md#ppmd-dictionary-cache-and-small-entries).
+- RAR quick decode tables add about 7 KB per decoder.
 - BZip2 decoding rents its block index. After a multi-block decode the shared
   pool held about 4 MB more than without pooling.
 - The Deflate leases total 144 KiB of arrays for 16 concurrent encoders.

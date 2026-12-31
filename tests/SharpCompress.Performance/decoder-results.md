@@ -126,7 +126,8 @@ times differ from the default-tiering results above.
 1. `14faa1c5`: `Filter.ReadAsync(Memory<byte>)` transforms in place and
    copies the tail directly into its window. On `7Zip.LZMA.7z` allocations
    fell from 74,720 to 29,608 bytes, while time stayed near 10.6 ms.
-2. `7efd0c89`: sequential 7Zip opens the folder synchronously. Capturing
+2. `7efd0c89`: sequential 7Zip opened the folder synchronously. #1661 has since
+   made this open async and kept the gain. Capturing
    the packed stream's remaining length before initialization lets the
    existing async decoder buffer eligible inputs without requiring exact
    consumption of padding. Time fell to 3.00–3.23 ms and allocations to

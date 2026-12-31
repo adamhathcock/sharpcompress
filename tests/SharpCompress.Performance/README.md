@@ -9,6 +9,7 @@ when evaluating a change. The workflow is also available to agents as
 
 ## Measurement reports
 
+- [Optimization review for 0.51](optimization-review.md): decisions for each area and Windows x64 results
 - [7z writer encoder reuse](sevenzip-writer-results.md)
 - [Completed studies, rejected experiments and retention costs](allocation-guidelines.md#completed-studies)
 - [Decoder scratch, buffering and async I/O](decoder-results.md)

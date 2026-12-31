@@ -15,7 +15,7 @@ the supporting tests, measurements or release decision.
 | 2. [Reconcile public documentation](#completed-phases) | Complete | Callers can find upgrade instructions and examples for the reviewed behavior changes. |
 | 5. [Resolve correctness risks](#release-risks) | Complete | Each confirmed problem has a regression and a fix or a documented release decision. |
 | 3. [Review reflection](#reflection-policy) | Complete | Private access has a documented reason and the tests still cover ownership and reuse. |
-| 4. [Audit optimization complexity](#optimization-review) | Open | Each optimization has a decision backed by reproducible evidence. |
+| 4. [Audit optimization complexity](#optimization-review) | Complete | Each optimization has a decision backed by reproducible evidence. |
 | 6. [Improve contribution guidance](#planning-guidance) | In progress | Contributors have a short planning checklist and a worked example. |
 
 Run [release validation](#release-validation) on the candidate. Keep
@@ -33,6 +33,9 @@ open risk, record the revision, fixture, API, expected and observed behavior,
 and regression test in the relevant report. Remove the item here once verified,
 or link the release decision and remaining risk if deferred.
 
+- [x] **7z LZMA2 writer.** Fixed. Blocks that compress to more than 64 KiB were
+  stored without compression. See the
+  [results](../tests/SharpCompress.Performance/optimization-review.md#lzma2-writer-stored-compressible-data).
 - [x] **Solid RAR continuation.** Confirmed and accepted as a documented limit.
   A solid entry opened directly from `RarArchive` after a partly read or skipped
   one can return wrong bytes when `CheckCrc` is off. See the
@@ -83,19 +86,14 @@ Two test classes still use private reflection:
 
 ## Optimization review
 
-For each area, record the problem, measured benefit, added complexity, retained
-memory and ownership guarantees. Decide whether to retain, simplify, revert or
-investigate further. Compare one change at a time using the
-[performance workflow](../.agents/skills/sharpcompress-performance/SKILL.md).
-Verify that simplifications preserve stream behavior and measured performance.
+Each area has a decision in the
+[optimization review](../tests/SharpCompress.Performance/optimization-review.md#decisions),
+with new Windows x64 results for most of them. No optimization is reverted.
+Follow-up work:
 
-- [ ] LZMA and LZMA2 scratch buffer ownership and lazy initialization.
-- [ ] 7z folder reuse, metadata and invalidation of earlier entry streams.
-- [ ] ZIP batching, data descriptors and PPMd caching.
-- [ ] RAR partial reads and adaptive decode tables.
-- [ ] TAR probe reuse and entry alignment.
-- [ ] Shared stream pooling, cancellation, cleanup and error propagation.
-- [ ] Pooled async builders and [generated sync methods](SYNC_METHOD_GENERATION.md).
+- [ ] Clear only the used part of a reused ZIP PPMd dictionary. The cache makes
+  [small entries](../tests/SharpCompress.Performance/optimization-review.md#ppmd-dictionary-cache-and-small-entries)
+  24–27% slower.
 
 ## Planning guidance
 
@@ -116,22 +114,18 @@ Before adding complexity, identify the workload and compare the simplest
 alternative using the [benchmark commands](../tests/SharpCompress.Performance/README.md#running-benchmarks).
 Record the results as part of the [optimization review](#optimization-review).
 
-- [ ] **Decoder reuse and async buffering.** Earlier archive comparisons
-  measured several optimizations together. Isolate LZMA2 scratch reuse, 7z
-  folder reuse and pooled async builders before attributing gains to each.
-  Measure first use, steady state and memory held during and after concurrent
-  reads. The
+- [ ] **Async buffering.** The
   [7z LZMA measurements](../tests/SharpCompress.Performance/decoder-results.md#validation-after-merging-master)
   show higher initial heap growth and only three yielding source calls. Use
-  a larger input to verify suspension inside the decoder.
+  a larger input to verify suspension inside the decoder, and measure memory
+  held during and after concurrent reads.
 - [ ] **CRC-32.** Compare Deflate's slicing-by-8 fallback with the
   `Crc32Stream` table factory and slicing-by-16 update. Share dispatch and
   remove duplicate code only if ARM64 and x64 controls hold with intrinsics
   on and off. Test vectors, split updates, offsets, tails, seeds, custom
   polynomials, byte counts, raw and complemented state and `Combine`.
   Measure small buffers, stored ZIP and Zstandard writes and stored RAR reads.
-- [ ] **Cache integration.** First establish ZIP PPMd ownership above.
-  Compare `ZipVolume`'s replacement provider
+- [ ] **Cache integration.** Compare `ZipVolume`'s replacement provider
   registry with passing its cache through the decompression context. Adopt
   only if simpler across both enumeration paths. Preserve custom providers,
   caller options, encryption exclusions and exclusive leases. Allow one
@@ -200,6 +194,10 @@ The initial review was static. The measurements and failure reproductions
 below apply to the revisions in their reports. The review did not rerun the
 probes on `b80063f1`.
 
+After that baseline, about 80 more merges landed up to `203e4760` (December 31).
+Most are correctness or security fixes. The performance changes are part of the
+[optimization review](#optimization-review).
+
 ## Completed phases
 
 - **Phase 1 (`e47086e9`).** Reconciled the roadmap with the 21 merges since
@@ -218,6 +216,9 @@ probes on `b80063f1`.
   members that were already internal and observable behavior. Two classes keep it
   for the reasons in the [reflection policy](#reflection-policy). The library did
   not change.
+- **Phase 4.** Recorded a decision for each [optimization](../tests/SharpCompress.Performance/optimization-review.md),
+  with new Windows x64 measurements for most of them. The review found and
+  fixed the LZMA2 writer problem in [release risks](#release-risks).
 
 ## Completed studies
 

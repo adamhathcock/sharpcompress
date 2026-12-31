@@ -32,6 +32,9 @@ again. Preserve incomplete instructions and delimiters across refills.
   44% but increased time by up to 138% on dense input. Odd-offset matches
   are common enough to matter. See the same report for the rejected trial.
 
+- **TAR long paths, 7Zip names and ARJ headers** gained from bounded searches in
+  #1605. See the [optimization review](optimization-review.md#before-and-after-each-change).
+
 ## Next candidates, in suggested order
 
 These come from a source review. None has a measured gain yet. Paths below
@@ -42,25 +45,10 @@ are relative to `src/SharpCompress`.
    Keep the existing missing-value failure. Test first, middle and last
    matches, reused blocks and full compression time. The move-to-front code
    already switches between scalar moves and `IndexOf` for larger alphabets.
-2. **TAR long paths** — `Common/Tar/Headers/TarHeader.cs` and `.Async.cs`.
-   Walk `/` matches with `IndexOf` and track the last prefix fitting 155
-   encoded bytes. This could remove the separator list and second traversal.
-   Check multibyte encodings, trailing slashes, the 100-byte name limit and
-   paths without a valid split. Measure allocations and writer throughput.
-3. **ARJ main header** — `Common/Arj/Headers/ArjMainHeader.cs`.
-   Find NUL in the existing buffer. The local string reader also copies the
-   remainder into a local variable that the caller never sees. Measure that
-   deletion separately. Preserve byte-to-character mapping, empty fields
-   and missing-terminator behavior for both name and comment.
-4. **RAR4 Unicode names** — `Common/Rar/Headers/FileHeader.cs` and
+2. **RAR4 Unicode names** — `Common/Rar/Headers/FileHeader.cs` and
    `.Async.cs`. Search the actual bytes read for NUL. Distinguish a missing
    separator from one at position zero and preserve the fallback encoding.
    Test truncated names and archives with many small entries.
-5. **7Zip UTF-16 names** — `Common/SevenZip/DataReader.cs`, `ReadString`.
-   Consider searching complete 16-bit units for zero in contiguous ranges.
-   A byte search for `00 00` can match across characters. Preserve alignment
-   relative to the starting offset, pooled block boundaries, the offset after
-   the terminator and the exception for truncated input.
 
 ## Cases to leave alone without further evidence
 

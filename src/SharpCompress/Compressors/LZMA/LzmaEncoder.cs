@@ -515,7 +515,6 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
     private BinTree _matchFinder;
     private ReadOnlyMemoryStream _inputAdapter;
     private readonly RangeCoder.Encoder _rangeEncoder = new();
-    internal long FinalRangeFlushBytes => _rangeEncoder.FinalRangeFlushBytes;
 
     private readonly BitEncoder[] _isMatch = new BitEncoder[
         Base.K_NUM_STATES << Base.K_NUM_POS_STATES_BITS_MAX
@@ -2109,6 +2108,88 @@ internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties, IDi
         finally
         {
             ReleaseStreams();
+        }
+    }
+
+    /// <summary>
+    /// Encodes one block as LZMA2 chunks, including their headers. The first chunk resets the
+    /// dictionary, state and properties. The other chunks continue from the previous one.
+    /// Returns false if the block should be stored without compression instead.
+    /// </summary>
+    internal bool TryCodeLzma2Block(
+        Stream inStream,
+        MemoryStream outStream,
+        int inSize,
+        byte lzmaProperties
+    )
+    {
+        const int maxCompressedChunkSize = 1 << 16;
+        // CodeOneBlock can encode more than 8 KiB of input before it returns. Stop at half the
+        // limit so that the last step fits even if its data does not compress.
+        const int targetCompressedChunkSize = maxCompressedChunkSize / 2;
+        const int storedChunkHeaderSize = 3;
+
+        _needReleaseMfStream = false;
+        _processingMode = false;
+        try
+        {
+            SetStreams(inStream, outStream, inSize, -1);
+            Span<byte> header = stackalloc byte[6];
+            var finished = false;
+            while (!finished)
+            {
+                var chunkInputStart = _nowPos64;
+                var headerPosition = outStream.Position;
+                var headerSize = chunkInputStart == 0 ? 6 : 5;
+                WriteHeader(outStream, header.Slice(0, headerSize));
+                var dataPosition = outStream.Position;
+
+                _rangeEncoder.Init();
+                do
+                {
+                    CodeOneBlock(out _, out _, out finished);
+                } while (
+                    !finished && outStream.Position - dataPosition < targetCompressedChunkSize
+                );
+                if (!finished)
+                {
+                    _rangeEncoder.FlushData();
+                }
+
+                var compressedSize = outStream.Position - dataPosition;
+                if (
+                    compressedSize > maxCompressedChunkSize
+                    || outStream.Position >= inSize + storedChunkHeaderSize
+                )
+                {
+                    return false;
+                }
+
+                var inputSizeField = (int)(_nowPos64 - chunkInputStart) - 1;
+                var compressedSizeField = (int)compressedSize - 1;
+                header[0] = (byte)((chunkInputStart == 0 ? 0xE0 : 0x80) | (inputSizeField >> 16));
+                header[1] = (byte)(inputSizeField >> 8);
+                header[2] = (byte)inputSizeField;
+                header[3] = (byte)(compressedSizeField >> 8);
+                header[4] = (byte)compressedSizeField;
+                header[5] = lzmaProperties;
+                outStream.Position = headerPosition;
+                WriteHeader(outStream, header.Slice(0, headerSize));
+                outStream.Position = outStream.Length;
+            }
+            return true;
+        }
+        finally
+        {
+            ReleaseStreams();
+        }
+
+        static void WriteHeader(Stream stream, ReadOnlySpan<byte> header)
+        {
+            foreach (var value in header)
+            {
+                stream.WriteByte(value);
+            }
         }
     }
 
