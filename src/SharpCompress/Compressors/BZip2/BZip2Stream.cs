@@ -19,7 +19,13 @@ public sealed partial class BZip2Stream : Stream, IFinishable
     /// </summary>
     /// <param name="stream">The stream to read from</param>
     /// <param name="compressionMode">Compression Mode</param>
-    /// <param name="decompressConcatenated">Decompress Concatenated</param>
+    /// <param name="decompressConcatenated">
+    /// Decompression only, ignored when compressing. When true, a complete bzip2 stream (one "BZh" header
+    /// through its end-of-stream footer) that is followed by another bzip2 stream, as in files joined with
+    /// <c>cat</c> or written by parallel compressors, is decoded and the output of all streams is returned
+    /// as one continuous stream. Trailing data that does not start with a bzip2 header is ignored. When false,
+    /// decoding stops at the end of the first stream and anything after it is not read.
+    /// </param>
     /// <param name="leaveOpen">Leave the underlying stream open when this stream is disposed</param>
     /// <param name="tolerateTruncatedStream">
     /// Decompression only. When true, an end-of-stream reached at a bzip2 block boundary is treated as a

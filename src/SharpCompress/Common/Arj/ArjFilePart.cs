@@ -45,7 +45,10 @@ public class ArjFilePart : FilePart
                     _stream,
                     Header.DataStartPosition,
                     Header.CompressedSize
-                );
+                )
+                {
+                    ThrowOnEarlyEnd = true,
+                };
                 break;
             case CompressionMethod.CompressedMost:
             case CompressionMethod.Compressed:

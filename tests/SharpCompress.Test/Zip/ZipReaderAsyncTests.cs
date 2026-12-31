@@ -39,7 +39,7 @@ public class ZipReaderAsyncTests : ReaderTests
                 continue;
             }
             Assert.Equal(CompressionType.PPMd, reader.Entry.CompressionType);
-            await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
             {
                 await using var entry = await reader.OpenEntryStreamAsync(token);
                 var buffer = new byte[4096];

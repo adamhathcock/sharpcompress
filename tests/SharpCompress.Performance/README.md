@@ -9,11 +9,13 @@ when evaluating a change. The workflow is also available to agents as
 
 ## Measurement reports
 
-- [Archive comparisons](archive-performance-results.md) and [allocation studies](allocation-guidelines.md#completed-studies)
+- [Optimization review for 0.51](optimization-review.md): decisions for each area and Windows x64 results
+- [7z writer encoder reuse](sevenzip-writer-results.md)
+- [Completed studies, rejected experiments and retention costs](allocation-guidelines.md#completed-studies)
 - [Decoder scratch, buffering and async I/O](decoder-results.md)
 - [Choosing `IndexOf`, `IndexOfAny` or a scalar scan](span-searches.md)
 - [Partial entry reads](partial-read-results.md) and [entry failure audit](entry-failure-audit.md)
-- [JPEG baseline](image-measurements.md) and [optimization results](image-optimization-results.md)
+- [JPEG optimization results](image-optimization-results.md)
 
 ## Overview
 
@@ -26,15 +28,12 @@ The benchmarks test all major archive formats supported by SharpCompress:
 - **XZ / BCJ**: XZ decompression and isolated x86, ARM, ARM-Thumb, PowerPC, SPARC, and IA-64 filters, using sync and both async read overloads
 - **File-backed async I/O**: ZIP extraction with Deflate, Deflate64, BZip2, and LZMA; 7z extraction with LZMA and LZMA2; Tar.XZ and Tar.ZStandard streaming extraction; ZIP writing with BZip2 and ZStandard
 
-For the controlled XZ pooling evaluation, workload details, and remaining hotspots,
-see [XZ profiling](../../docs/XZ_PROFILING.md). `XzBcjBenchmarks` uses built-in synthetic
+`XzBcjBenchmarks` uses built-in synthetic
 inputs by default; set `SHARPCOMPRESS_XZ_PROFILE_FILE` to profile a local `.xz` file
 for its XZ cases. Filter cases remain independent of that file.
 
 `SevenZipEncryptionBenchmarks` covers a 256 KiB file and 100 small files, with
-unencrypted data, encrypted data, and encrypted data plus headers. See
-[7z allocation profiling](../../docs/SEVENZIP_ALLOCATION_PROFILING.md) for the
-controlled before/after results and measurement boundaries.
+unencrypted data, encrypted data, and encrypted data plus headers.
 
 ## Running Benchmarks
 
@@ -71,9 +70,8 @@ Allow several minutes per PPMd case.
 
 #### Measure allocations and trace CPU
 
-See the [JPEG measurements](image-measurements.md) for the baseline and
-method-level profiles, and the [optimization results](image-optimization-results.md)
-for before/after comparisons. For a quick comparison, use the same fixtures and
+See the [optimization results](image-optimization-results.md) for before/after
+comparisons. For a quick comparison, use the same fixtures and
 benchmark methods directly:
 
 ```bash
@@ -117,8 +115,7 @@ dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.c
 
 Use `--filter "*AsyncFileBenchmarks*"` to measure real `FileStream` I/O separately
 from the memory-backed archive benchmarks. The write cases use temporary files
-deleted on close. See [the comparison with master](performance-vs-master.md)
-for the selected workloads and results.
+deleted on close.
 
 ### Run with specific job configuration
 ```bash

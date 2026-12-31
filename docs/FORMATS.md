@@ -28,7 +28,7 @@
 | GZip (single file) | DEFLATE                                                             | Both                | GZipArchive     | GZipReader | GZipWriter      |
 | 7Zip (4)           | LZMA, LZMA2, BZip2, PPMd, BCJ, BCJ2, Deflate, Deflate64             | Both                | SevenZipArchive | N/A        | SevenZipWriter  |
 
-1. For solid RAR, use `RarReader` or open a `RarArchive` and call `ExtractAllEntries()` to read in order.
+1. For solid RAR, use `RarReader` or open a `RarArchive` and call `ExtractAllEntries()` to read in order. If you open entries directly from a solid `RarArchive`, open every entry in order and read it to the end, including empty ones. After a partly read or skipped entry, the next one can fail, or return wrong bytes without an error when `CheckCrc` is off.
 2. Zip format supports pkware and WinzipAES encryption. However, encrypted LZMA is not supported. Zip64 reading and writing are supported, including writing to non-seekable output streams using 64-bit data descriptors. Set `ZipWriterOptions.UseZip64 = true` (or `ZipWriterEntryOptions.EnableZip64 = true` for individual entries) before writing entries whose compressed or uncompressed sizes may reach 4 GiB. Deflate64, Shrink, Reduce, Implode, and XZ are only supported for reading. ZStandard is supported for reading and writing. See [Zip Format Notes](#zip-format-notes) for details on multi-volume archives and streaming behavior.
 3. TAR requires the size before writing file data. Supply the byte count for non-seekable inputs. See [TAR source sizes](TAR_SPEC.md#file-writing).
 4. The 7Zip format doesn't allow for reading as a forward-only stream, so 7Zip read support is only through the Archive API. Writing is supported through SevenZipWriter for non-solid archives with LZMA/LZMA2 and requires a seekable output stream. See [7Zip Format Notes](#7zip-format-notes) for details on async extraction behavior.
@@ -43,6 +43,7 @@
 - ZIP/ZIPX companion volumes are discovered with a case-insensitive filename fallback, including on case-sensitive filesystems. An exact generated filename takes precedence; ambiguous fallback matches throw `InvalidFormatException`.
 - ZIP writing supports WinZip AES-256 (default with a password), AES-128 and traditional PKWARE encryption (ZipCrypto) with stored, Deflate, BZip2, PPMd and ZStandard entries. WinZip AES writes AE-2 with a zero CRC and an authentication tag. File names and the central directory are not encrypted.
 - Encrypted entries written to non-seekable output use data descriptors. ZipCrypto also uses descriptors on seekable output so the password verifier can use the DOS modification time. Reading these entries with `ZipReader` requires seekable input to resolve sizes from the central directory.
+- ZIP entries written in streaming mode (general purpose flag bit 3) store the CRC and sizes in a data descriptor after the entry data, so the local header has zeros. With `ZipReader` or `ReaderFactory`, `Size` and `CompressedSize` are 0 and `Crc` is `null` when the entry is first returned. They are filled in only after the reader has read past the data descriptor, which happens when it moves to the next entry. To get sizes before reading an entry, open the file with `ZipArchive`, which reads them from the central directory.
 - WinZip AES authentication (HMAC-SHA1-80 over ciphertext) is verified independently of `CheckCrc`. Incorrect tags throw `InvalidFormatException`; truncated ciphertext or tags throw `IncompleteArchiveException`. Reading an entry to completion or disposing its stream verifies authentication.
 - ZipReader processes entries from LocalEntry headers (which include directory entries ending with `/`) and intentionally skips DirectoryEntry headers from the central directory, as they are redundant in streaming mode - all entry data comes from LocalEntry headers which ZipReader has already processed.
 - Streaming reads honor local-header ZIP64 metadata when reading data descriptors, using 8-byte sizes even for small entries or sizes whose low word equals a record signature. When that metadata is absent, legacy 32-/64-bit descriptor detection is retained. Descriptor size words are values, not ZIP64 sentinels.
@@ -55,7 +56,7 @@
 - RAR4 DOS timestamps are local times. Extended records restore odd seconds and fractions to 100 ns precision. RAR5 Unix timestamps and Windows file times are stored in UTC and returned in local time. Nanoseconds are truncated to the nearest lower `DateTime` tick (100 ns).
 - RAR5 encrypted headers and data accept KDF counts from 0 through 24 (the binary logarithm of the PBKDF2 iteration count), matching UnRAR's acceptance limit. Larger counts are rejected before key derivation.
 - RAR companion filenames use the same exact-match-first, case-insensitive fallback as ZIP, with ambiguous fallback matches rejected.
-- Encrypted ciphertext must contain complete AES blocks. Truncation throws `InvalidFormatException` on both synchronous and asynchronous reads. A file split across volumes is one ciphertext, so its parts can end inside a block.
+- Packed data that ends before the size in the file header throws `IncompleteArchiveException`. Encrypted ciphertext must also contain complete AES blocks; otherwise reads throw `InvalidFormatException`. Both apply to synchronous and asynchronous reads. A file split across volumes is one ciphertext, so its parts can end inside a block.
 - For a file split across volumes, the header in the last volume can hold the whole-file CRC; checksums in earlier headers cover only the packed data in their own volume. When the whole-file CRC is present, `RarArchive` entries and the reader returned by `RarArchive.ExtractAllEntries()` report it immediately. A `RarReader` opened on the volume streams can report it once the entry has been extracted or skipped. Before then, or if the last header has no CRC, `Entry.Crc` is `null`.
 
 ### Cab Format Notes
@@ -112,7 +113,12 @@ A GZip file can consist of several members, one after another, for example when 
 - On seekable input, `Entry.Size` and `Entry.Crc` come from the last eight bytes of the file. When the file ends at a member trailer, these give that member's size modulo 2³² and CRC. Trailing padding can make both values misleading. On non-seekable input, `Entry.Size` is zero and `Entry.Crc` is `null`.
 - `GZipStream` checks each member's CRC and size. Read to the end and dispose the stream to check the final trailer. For flat `.gz` files, `ReaderOptions.CheckCrc` (enabled by default) checks each member during direct reads and extraction.
 - For flat `.gz` files, SharpCompress uses its built-in DEFLATE decoder even when `SystemDeflateCompressionProvider` is configured. This lets it find each member's trailer on both seekable and forward-only streams.
+- Compressed data that ends early throws `IncompleteArchiveException`. A missing or cut trailer is reported only when `CheckCrc` is enabled. All data has then been returned, but nothing confirms it.
 - Other custom DEFLATE decoders may return only the first member. Even checked extraction can silently return partial data if the first and last members have the same CRC and size. Use the built-in decoder for concatenated files.
+
+## Truncated LZW Files
+
+A `.Z` file stores no length, checksum or end marker. If it is cut, `LzwReader` and `LzwStream` return the data up to that point and report no error. Compare the size or a hash from another source when this matters. LZW compressed TAR files are not affected, because TAR headers store each entry size.
 
 ## Compression Streams
 

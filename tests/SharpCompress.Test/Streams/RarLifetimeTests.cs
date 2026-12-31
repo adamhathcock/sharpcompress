@@ -1,20 +1,21 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives.Rar;
 using SharpCompress.Common;
-using SharpCompress.Compressors.Rar;
 using SharpCompress.Readers;
-using SharpCompress.Readers.Rar;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class RarLifetimeTests : TestBase
 {
+    private const int MinimumWindowSize = 0x40000;
+
     [Theory]
     [InlineData("Rar.rar", true)]
     [InlineData("Rar.rar", false)]
@@ -23,6 +24,7 @@ public class RarLifetimeTests : TestBase
     public async Task Reader_Async_Dispose_Releases_Unpacker_Window(string filename, bool leaveOpen)
     {
         using var input = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, filename));
+        using var pool = new SharedArrayPoolRecorder();
         await using var reader = await ReaderFactory.OpenAsyncReader(
             input,
             new ReaderOptions { LeaveStreamOpen = leaveOpen },
@@ -36,19 +38,13 @@ public class RarLifetimeTests : TestBase
             }
         }
 
-        var property = typeof(RarReader).GetProperty(
-            filename == "Rar.rar" ? "UnpackV1" : "UnpackV2017",
-            BindingFlags.Instance | BindingFlags.NonPublic
-        )!;
-        var unpack = ((Lazy<IRarUnpack>)property.GetValue(reader)!).Value;
-        var window = GetWindow(unpack, filename);
-        Assert.NotNull(window.GetValue(unpack));
+        Assert.Contains(pool.ActiveLengths<byte>(), length => length >= MinimumWindowSize);
 
         await reader.DisposeAsync();
         await reader.DisposeAsync();
         ((IDisposable)reader).Dispose();
 
-        Assert.Null(window.GetValue(unpack));
+        pool.AssertAllReturned();
         Assert.Equal(leaveOpen, input.CanRead);
     }
 
@@ -63,6 +59,7 @@ public class RarLifetimeTests : TestBase
     )
     {
         using var input = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, filename));
+        using var pool = new SharedArrayPoolRecorder();
         await using var archive = await RarArchive.OpenAsyncArchive(
             input,
             new ReaderOptions { LeaveStreamOpen = leaveOpen },
@@ -76,23 +73,13 @@ public class RarLifetimeTests : TestBase
         }
 
         var rarArchive = (RarArchive)archive;
-        var unpack = (filename == "Rar.rar" ? rarArchive.UnpackV1 : rarArchive.UnpackV2017).Value;
-        var window = GetWindow(unpack, filename);
-        Assert.NotNull(window.GetValue(unpack));
+        Assert.Contains(pool.ActiveLengths<byte>(), length => length >= MinimumWindowSize);
 
         await archive.DisposeAsync();
         await archive.DisposeAsync();
         rarArchive.Dispose();
 
-        Assert.Null(window.GetValue(unpack));
+        pool.AssertAllReturned();
         Assert.Equal(leaveOpen, input.CanRead);
     }
-
-    private static FieldInfo GetWindow(IRarUnpack unpack, string filename) =>
-        unpack
-            .GetType()
-            .GetField(
-                filename == "Rar.rar" ? "window" : "Window",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )!;
 }

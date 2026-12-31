@@ -2,16 +2,17 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Xz;
 using SharpCompress.Compressors.Xz.Filters;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Xz.Filters;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class BcjBufferLifetimeTests
 {
     [Theory]
@@ -108,21 +109,16 @@ public class BcjBufferLifetimeTests
     public async Task XzReleasesFilterChainAtEndOrEarlyDisposal(bool asyncRead, bool readToEnd)
     {
         using var input = new MemoryStream(X86Fixture());
+        using var pool = new SharedArrayPoolRecorder();
         var xz = new XZStream(input);
         var buffer = new byte[1];
         Assert.Equal(1, await Read(xz, buffer, asyncRead));
-        var block = (XZBlock)GetField(xz, "_currentBlock")!;
-        var filters = (
-            (System.Collections.Generic.Stack<BlockFilter>)GetField(block, "_filters")!
-        ).ToArray();
-        Assert.Equal(2, filters.Length);
-        var owned = filters.Select(filter => filter.BaseStream).ToArray();
-        Assert.All(owned, stream => Assert.True(stream.CanRead));
+        Assert.NotEmpty(pool.ActiveLengths<byte>());
 
         if (readToEnd)
         {
             while (await Read(xz, buffer, asyncRead) != 0) { }
-            Assert.All(owned, stream => Assert.False(stream.CanRead));
+            pool.AssertAllReturned();
         }
 #if !LEGACY_DOTNET
         await xz.DisposeAsync();
@@ -130,7 +126,7 @@ public class BcjBufferLifetimeTests
         xz.Dispose();
 #endif
         xz.Dispose();
-        Assert.All(owned, stream => Assert.False(stream.CanRead));
+        pool.AssertAllReturned();
         Assert.False(xz.CanRead);
         Assert.True(input.CanRead);
         Assert.Throws<ObjectDisposedException>(() => xz.Read(buffer, 0, 1));
@@ -147,31 +143,22 @@ public class BcjBufferLifetimeTests
         var compressed = X86Fixture();
         compressed[compressed.Length - 29] ^= 1;
         using var input = new MemoryStream(compressed);
+        using var pool = new SharedArrayPoolRecorder();
         using var xz = new XZStream(input);
         var buffer = new byte[1];
         Assert.Equal(1, await Read(xz, buffer, asyncRead));
-        var block = (XZBlock)GetField(xz, "_currentBlock")!;
-        var filters = (
-            (System.Collections.Generic.Stack<BlockFilter>)GetField(block, "_filters")!
-        ).ToArray();
-        var owned = filters.Select(filter => filter.BaseStream).ToArray();
+        Assert.NotEmpty(pool.ActiveLengths<byte>());
         await Assert.ThrowsAsync<InvalidFormatException>(async () =>
         {
             while (await Read(xz, buffer, asyncRead) != 0) { }
         });
         xz.Dispose();
-        Assert.All(owned, stream => Assert.False(stream.CanRead));
+        pool.AssertAllReturned();
         Assert.True(input.CanRead);
     }
 
     private static byte[] X86Fixture() =>
         Convert.FromBase64String(BcjStreamingTests.FilterData.First().Data.Item3);
-
-    private static object? GetField(object instance, string name) =>
-        instance
-            .GetType()
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(instance);
 
     private static async Task<int> Read(Stream stream, byte[] buffer, bool asyncRead) =>
         asyncRead

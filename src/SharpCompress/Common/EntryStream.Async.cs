@@ -68,14 +68,23 @@ public partial class EntryStream
         CancellationToken cancellationToken
     )
     {
-        var read = await _stream
-            .ReadAsync(buffer, offset, count, cancellationToken)
-            .ConfigureAwait(false);
-        if (read == 0 && count > 0)
+        ThrowIfReadFailed();
+        try
         {
-            _completed = true;
+            var read = await _stream
+                .ReadAsync(buffer, offset, count, cancellationToken)
+                .ConfigureAwait(false);
+            if (read == 0 && count > 0)
+            {
+                _completed = true;
+            }
+            return read;
         }
-        return read;
+        catch (SharpCompressException)
+        {
+            _readFailed = true;
+            throw;
+        }
     }
 
 #if !LEGACY_DOTNET
@@ -84,12 +93,21 @@ public partial class EntryStream
         CancellationToken cancellationToken = default
     )
     {
-        var read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        if (read == 0 && !buffer.IsEmpty)
+        ThrowIfReadFailed();
+        try
         {
-            _completed = true;
+            var read = await _stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read == 0 && !buffer.IsEmpty)
+            {
+                _completed = true;
+            }
+            return read;
         }
-        return read;
+        catch (SharpCompressException)
+        {
+            _readFailed = true;
+            throw;
+        }
     }
 #endif
 }

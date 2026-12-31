@@ -1,13 +1,14 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.LZMA;
+using SharpCompress.Test.Mocks;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class LzmaLifetimeTests
 {
     [Theory]
@@ -16,8 +17,9 @@ public class LzmaLifetimeTests
     public async Task FailedFinalizationReleasesEncoderBuffers(bool asyncDispose)
     {
         using var output = new ThrowingOutput();
+        using var pool = new SharedArrayPoolRecorder();
         var stream = LzmaStream.Create(new LzmaEncoderProperties(), false, output);
-        var encoder = GetField(stream, "_encoder")!;
+        Assert.NotEmpty(pool.ActiveLengths<uint>());
         if (asyncDispose)
         {
             await Assert.ThrowsAsync<IOException>(async () => await stream.DisposeAsync());
@@ -26,8 +28,8 @@ public class LzmaLifetimeTests
         {
             Assert.Throws<IOException>(() => stream.Dispose());
         }
-        Assert.Null(GetField(encoder, "_matchFinder"));
         stream.Dispose();
+        pool.AssertAllReturned();
         Assert.False(stream.CanWrite);
         Assert.Throws<ObjectDisposedException>(() => stream.Write(new byte[1], 0, 1));
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
@@ -41,10 +43,11 @@ public class LzmaLifetimeTests
         using var input = new MemoryStream(new byte[] { 0 });
         var stream = LzmaStream.Create(new byte[] { 0 }, input, leaveOpen: true);
         stream.Dispose();
+        using var pool = new SharedArrayPoolRecorder();
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
             stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None)
         );
-        Assert.Null(GetField(stream, "_asyncHeaderBuffer"));
+        Assert.Equal(0, pool.RentCount);
         Assert.False(stream.CanRead);
         Assert.True(input.CanRead);
     }
@@ -75,6 +78,7 @@ public class LzmaLifetimeTests
             encoder.Write(payload, 0, payload.Length);
         }
         packed.Position = 0;
+        using var pool = new SharedArrayPoolRecorder();
         var stream = LzmaStream.Create(
             properties,
             packed,
@@ -85,8 +89,7 @@ public class LzmaLifetimeTests
         var buffer = new byte[1];
         Assert.Equal(1, stream.Read(buffer, 0, 1));
         Assert.Equal(payload[0], buffer[0]);
-        var rangeDecoder = GetField(stream, "_rangeDecoder")!;
-        Assert.NotNull(GetField(rangeDecoder, "_fastBuffer"));
+        Assert.Contains(65536, pool.ActiveLengths<byte>());
 
         if (asyncDispose)
         {
@@ -97,16 +100,10 @@ public class LzmaLifetimeTests
             stream.Dispose();
         }
         stream.Dispose();
-        Assert.Null(GetField(rangeDecoder, "_fastBuffer"));
+        pool.AssertAllReturned();
         Assert.True(packed.CanRead);
     }
 #endif
-
-    private static object? GetField(object instance, string name) =>
-        instance
-            .GetType()
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(instance);
 
     private sealed class ThrowingOutput : MemoryStream
     {

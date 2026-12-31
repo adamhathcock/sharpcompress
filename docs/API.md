@@ -98,6 +98,12 @@ Reading the property does not validate the payload. A format may verify other
 integrity data even when `Crc` is `null`, such as RAR5 BLAKE2sp or WinZip AE-2
 authentication.
 
+A ZIP entry written in streaming mode (data descriptor, general purpose flag bit 3) has its
+CRC and sizes after the data. A forward-only `ZipReader` reports `Size` and
+`CompressedSize` as 0 and `Crc` as `null` until it has read past the descriptor,
+which happens when it moves to the next entry. Use `ZipArchive` to get these
+values from the central directory before reading the entry.
+
 ### Entry checksums
 
 `ReaderOptions.CheckCrc` defaults to `true` for both archive and reader APIs.
@@ -367,8 +373,8 @@ await writer.WriteAllAsync("C:\\source", "*", SearchOption.AllDirectories, cance
 
 `TarWriter.Write` and `WriteAsync` copy from the current position. By default
 the header uses `source.Length`. Pass an explicit `size` for a non-seekable
-stream or to copy a slice. A short source throws `ArchiveOperationException`;
-discard the incomplete output. `TarArchive.AddEntry` and
+stream or to copy a slice. A short source throws `ArchiveOperationException`.
+If it was not seekable, discard the incomplete output. `TarArchive.AddEntry` and
 `AddEntryAsync` require seekable input and saving starts at offset zero.
 See [TAR file writing](TAR_SPEC.md#file-writing) for zero-size behavior.
 

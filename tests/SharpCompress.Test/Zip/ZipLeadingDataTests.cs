@@ -8,6 +8,7 @@ using SharpCompress.Archives;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
 using SharpCompress.Readers;
+using SharpCompress.Test.Mocks;
 using SharpCompress.Writers;
 using SharpCompress.Writers.Zip;
 using Xunit;
@@ -63,6 +64,74 @@ public class ZipLeadingDataTests
             );
             Assert.IsType<ZipArchive>(archive);
             Assert.Equal(Names, archive.Entries.Select(e => e.Key));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IsZipFile_Agrees_With_ArchiveFactory_For_Zip_After_Leading_Data(bool async)
+    {
+        var bytes = Prefix(4096, CreateZip(new ZipWriterOptions(CompressionType.Deflate), Names));
+
+        // Same data the factory opens as a ZipArchive.
+        using (var archive = ArchiveFactory.OpenArchive(new MemoryStream(bytes)))
+        {
+            Assert.IsType<ZipArchive>(archive);
+        }
+
+        if (async)
+        {
+            await using var asyncOnly = new AsyncOnlyStream(new MemoryStream(bytes));
+            Assert.True(await ZipArchive.IsZipFileAsync(asyncOnly));
+            using var shortRead = new ShortReadStream(new MemoryStream(bytes));
+            Assert.True(await ZipArchive.IsZipFileAsync(shortRead));
+        }
+        else
+        {
+            Assert.True(ZipArchive.IsZipFile(new MemoryStream(bytes)));
+            using var shortRead = new ShortReadStream(new MemoryStream(bytes));
+            Assert.True(ZipArchive.IsZipFile(shortRead));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IsZipFile_Is_False_For_Data_That_Is_Not_A_Zip(bool async)
+    {
+        var bytes = new byte[8192];
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            bytes[i] = (byte)(i * 31);
+        }
+
+        if (async)
+        {
+            Assert.False(await ZipArchive.IsZipFileAsync(new MemoryStream(bytes)));
+        }
+        else
+        {
+            Assert.False(ZipArchive.IsZipFile(new MemoryStream(bytes)));
+        }
+    }
+
+    [Fact]
+    public void IsZipFile_Accepts_Leading_Data_From_A_File()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".exe");
+        try
+        {
+            File.WriteAllBytes(
+                path,
+                Prefix(4096, CreateZip(new ZipWriterOptions(CompressionType.Deflate), Names))
+            );
+            Assert.True(ZipArchive.IsZipFile(path));
+            Assert.True(ZipArchive.IsZipFile(new FileInfo(path)));
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 

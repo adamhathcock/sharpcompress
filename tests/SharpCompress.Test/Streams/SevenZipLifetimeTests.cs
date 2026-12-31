@@ -1,21 +1,21 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives;
 using SharpCompress.Archives.SevenZip;
 using SharpCompress.Common;
-using SharpCompress.Compressors.Filters;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.IO;
 using SharpCompress.Readers;
+using SharpCompress.Test.Mocks;
 using SharpCompress.Writers.SevenZip;
 using Xunit;
 
 namespace SharpCompress.Test.Streams;
 
+[Collection(SharedArrayPoolCollection.Name)]
 public class SevenZipLifetimeTests : TestBase
 {
     [Theory]
@@ -64,7 +64,8 @@ public class SevenZipLifetimeTests : TestBase
             ((IStreamStack)second).GetStream<LzmaStream>()
         );
         Assert.NotSame(firstDecoder, secondDecoder);
-        Assert.Same(GetField(firstDecoder, "_outWindow"), GetField(secondDecoder, "_outWindow"));
+        var window = firstDecoder.ReusableLzma2Window;
+        Assert.NotNull(window);
         Assert.Throws<ObjectDisposedException>(() => first.ReadByte());
 
         using var actual = new MemoryStream();
@@ -77,6 +78,8 @@ public class SevenZipLifetimeTests : TestBase
             second.CopyTo(actual);
         }
         Assert.Equal(expected, actual.ToArray());
+        await archive.DisposeAsync();
+        Assert.Same(window, secondDecoder.ReusableLzma2Window);
     }
 
     [Theory]
@@ -104,6 +107,7 @@ public class SevenZipLifetimeTests : TestBase
             new ReaderOptions { LeaveStreamOpen = false },
             CancellationToken.None
         );
+        using var pool = new SharedArrayPoolRecorder();
         await using var reader = await archive.ExtractAllEntriesAsync();
         var sevenZipReader = Assert.IsType<SevenZipArchive.SevenZipReader>(reader);
         sevenZipReader.DiagnosticsEnabled = true;
@@ -121,15 +125,8 @@ public class SevenZipLifetimeTests : TestBase
             }
         }
 
-        var folderStream = sevenZipReader.DiagnosticsCurrentFolderStream;
-        Assert.NotNull(folderStream);
-        while (folderStream is Filter)
-        {
-            folderStream = (Stream)GetField(folderStream, "_baseStream")!;
-        }
-        var decoder = Assert.IsType<LzmaStream>(folderStream);
-        var window = GetField(decoder, "_outWindow")!;
-        Assert.NotNull(GetField(window, "_buffer"));
+        Assert.NotNull(sevenZipReader.DiagnosticsCurrentFolderStream);
+        Assert.NotEmpty(pool.ActiveLengths<byte>());
         try
         {
             if (asyncDispose)
@@ -144,7 +141,7 @@ public class SevenZipLifetimeTests : TestBase
             }
 
             Assert.Null(sevenZipReader.DiagnosticsCurrentFolderStream);
-            Assert.Null(GetField(window, "_buffer"));
+            pool.AssertAllReturned();
             Assert.True(input.CanRead);
 
             // Disposing a borrowed reader must not prevent another extraction.
@@ -182,6 +179,7 @@ public class SevenZipLifetimeTests : TestBase
             new ReaderOptions { LeaveStreamOpen = leaveOpen },
             CancellationToken.None
         );
+        using var pool = new SharedArrayPoolRecorder();
         var entry = await archive.EntriesAsync.Where(e => !e.IsDirectory).FirstAsync();
         var entryStream = await entry.OpenEntryStreamAsync(CancellationToken.None);
         await using (entryStream.DisposeAsyncScope())
@@ -201,26 +199,12 @@ public class SevenZipLifetimeTests : TestBase
                 );
             }
         }
-        var database = GetField(archive, "_database")!;
-        var folderStream = (Stream)GetField(database, "_cachedFolderStream")!;
-        while (folderStream is Filter)
-        {
-            folderStream = (Stream)GetField(folderStream, "_baseStream")!;
-        }
-        var decoder = Assert.IsType<LzmaStream>(folderStream);
-        var window = GetField(decoder, "_outWindow")!;
-        Assert.NotNull(GetField(window, "_buffer"));
+        // The archive keeps the folder decoder for the next entry.
+        Assert.NotEmpty(pool.ActiveLengths<byte>());
 
         await archive.DisposeAsync();
         await archive.DisposeAsync();
-        Assert.Null(GetField(database, "_cachedFolderStream"));
-        Assert.Null(GetField(window, "_buffer"));
+        pool.AssertAllReturned();
         Assert.Equal(leaveOpen, input.CanRead);
     }
-
-    private static object? GetField(object instance, string name) =>
-        instance
-            .GetType()
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(instance);
 }

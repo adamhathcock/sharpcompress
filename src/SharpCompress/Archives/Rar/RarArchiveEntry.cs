@@ -83,7 +83,14 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
         }
         catch
         {
-            stream.Dispose();
+            try
+            {
+                stream.Dispose();
+            }
+            catch
+            {
+                // Preserve the initialization failure.
+            }
             throw;
         }
     }
