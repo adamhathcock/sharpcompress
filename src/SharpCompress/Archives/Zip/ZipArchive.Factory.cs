@@ -153,7 +153,15 @@ public partial class ZipArchive
         return IsZipFile(stream, password);
     }
 
-    public static bool IsZipFile(Stream stream, string? password = null)
+    /// <summary>
+    /// Checks for a zip archive the way <see cref="ArchiveFactory"/> does: a local header at the
+    /// current position, or, when the stream is seekable, a central directory (which also covers
+    /// archives with data in front of them, such as self-extracting ones).
+    /// </summary>
+    public static bool IsZipFile(Stream stream, string? password = null) =>
+        IsZipMulti(stream, password);
+
+    internal static bool HasLocalHeader(Stream stream, string? password = null)
     {
         var headerFactory = new StreamingZipHeaderFactory(password, new ArchiveEncoding(), null);
         try
@@ -210,36 +218,12 @@ public partial class ZipArchive
         }
     }
 
-    public static async ValueTask<bool> IsZipFileAsync(
+    /// <inheritdoc cref="IsZipFile(Stream, string?)"/>
+    public static ValueTask<bool> IsZipFileAsync(
         Stream stream,
         string? password = null,
         CancellationToken cancellationToken = default
-    )
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var headerFactory = new StreamingZipHeaderFactory(password, new ArchiveEncoding(), null);
-        try
-        {
-            var header = await headerFactory
-                .ReadStreamHeaderAsync(stream)
-                .Where(x => x.ZipHeaderType != ZipHeaderType.Split)
-                .FirstOrDefaultAsync(cancellationToken)
-                .ConfigureAwait(false);
-            if (header is null)
-            {
-                return false;
-            }
-            return IsDefined(header.ZipHeaderType);
-        }
-        catch (CryptographicException)
-        {
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    ) => IsZipMultiAsync(stream, password, cancellationToken);
 
     public static IWritableArchive<ZipWriterOptions> CreateArchive() => new ZipArchive();
 
