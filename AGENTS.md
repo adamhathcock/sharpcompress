@@ -214,6 +214,7 @@ private package reference in `src/SharpCompress/SharpCompress.csproj`).
 - Include tests for both Archive and Reader/Writer APIs when applicable.
 - Test async operations with cancellation tokens.
 - Do not emit "Act", "Arrange" or "Assert" comments.
+- Do not make private members internal only for tests. See the [reflection policy](docs/roadmap.md#reflection-policy) for the alternatives.
 - Copy existing style in nearby files for test method names and capitalization.
 - Use test archives from `tests/TestArchives` directory for consistency.
 - Test stream disposal and `LeaveStreamOpen` behavior.

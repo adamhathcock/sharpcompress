@@ -14,7 +14,7 @@ the supporting tests, measurements or release decision.
 | 1. [Consolidate the roadmap](#completed-phases) | Complete | Contributors can find open risks, evidence and verification steps in one place. |
 | 2. [Reconcile public documentation](#completed-phases) | Complete | Callers can find upgrade instructions and examples for the reviewed behavior changes. |
 | 5. [Resolve correctness risks](#release-risks) | Complete | Each confirmed problem has a regression and a fix or a documented release decision. |
-| 3. [Review reflection](#reflection-policy) | Open | Private access has a documented reason and the tests still cover ownership and reuse. |
+| 3. [Review reflection](#reflection-policy) | Complete | Private access has a documented reason and the tests still cover ownership and reuse. |
 | 4. [Audit optimization complexity](#optimization-review) | Open | Each optimization has a decision backed by reproducible evidence. |
 | 6. [Improve contribution guidance](#planning-guidance) | In progress | Contributors have a short planning checklist and a worked example. |
 
@@ -64,20 +64,22 @@ compatibility and service composition tests can inspect metadata when that
 is what they verify. Keep benchmark setup that uses reflection outside timed
 regions. Document why any remaining private lookup or mutation is necessary.
 
-- [ ] Start with the private writes in `OversizedPoisonedRentUsesOnlyDeclaredPayloadBytes`
-  in [Lzma2AsyncBufferingTests](../tests/SharpCompress.Test/Streams/Lzma2AsyncBufferingTests.cs).
-  Then review the other string-based lookups from #1525 in that file,
-  [Lzma2EncoderBufferTests](../tests/SharpCompress.Test/Streams/Lzma2EncoderBufferTests.cs)
-  and [LzmaScratchTests](../tests/SharpCompress.Test/Streams/LzmaScratchTests.cs).
-- [ ] Prefer observable behavior, instrumented streams, controlled pools or
-  existing typed internals available through `InternalsVisibleTo`, such as
-  `FastBufferLen`, `BufferCapacity` and `ReusableLzma2Window`. Avoid adding
-  public APIs or a production property for each test assertion.
-- [ ] Preserve lazy allocation, ownership, reuse, cancellation, oversized
-  rental and disposal coverage. Move performance-only assertions to benchmarks
-  only when they provide equivalent evidence.
-- [ ] Review the helper in [SevenZipLifetimeTests](../tests/SharpCompress.Test/Streams/SevenZipLifetimeTests.cs)
-  and older RAR, TAR, XZ, LZMA and 7z reflection separately.
+Do not make a private member internal, or add a member, only so that a test can
+reach it. In order of preference, a test can use:
+
+1. Observable behavior, such as output, exceptions and stream state.
+2. Members that are already internal because the library uses them.
+3. A pool that the test supplies, or [SharedArrayPoolRecorder](../tests/SharpCompress.Test/Mocks/SharedArrayPoolRecorder.cs)
+   for buffers from `ArrayPool<T>.Shared`. It checks that every rented buffer is
+   returned once, and it needs no change to the library.
+4. Private reflection, with a comment that gives the reason.
+
+Two test classes still use private reflection:
+
+- [RarUnpackScratchTests](../tests/SharpCompress.Test/Rar/RarUnpackScratchTests.cs)
+  fills decode table buffers with known bytes and checks what was written to them.
+- [LzmaDecoderSafetyTests](../tests/SharpCompress.Test/Streams/LzmaDecoderSafetyTests.cs)
+  sets match distances that the unsafe decoder must reject.
 
 ## Optimization review
 
@@ -212,6 +214,10 @@ probes on `b80063f1`.
   XML comments and compiled the revised examples. See [stream ownership and failures](ARCHITECTURE.md#stream-ownership-and-failure-handling)
   and [performance guidance](PERFORMANCE.md) for decoder lifetime, pooling,
   cancellation and memory use.
+- **Phase 3.** Replaced private reflection in 13 test classes with pool recording,
+  members that were already internal and observable behavior. Two classes keep it
+  for the reasons in the [reflection policy](#reflection-policy). The library did
+  not change.
 
 ## Completed studies
 
