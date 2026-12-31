@@ -19,7 +19,9 @@ For security concerns, see the [security policy](SECURITY.md) and [report vulner
 For other issues, [open a GitHub issue](https://github.com/adamhathcock/sharpcompress/issues/new).
 
 Check the [Supported Formats](docs/FORMATS.md), [API Reference](docs/API.md), and [Basic Usage](docs/USAGE.md).
-Upgrading from 0.50? See the [0.51 migration guide](docs/API_CHANGES_0.50_TO_0.51.md).
+Upgrading from 0.50? Start with the [0.51 release notes](docs/RELEASE_NOTES.md#051)
+and [migration guide](docs/API_CHANGES_0.50_TO_0.51.md). Rebuild applications that
+use `IEntry.Crc` and move `CheckCrc` from `ExtractionOptions` to `ReaderOptions`.
 
 ## Custom Compression Providers
 
