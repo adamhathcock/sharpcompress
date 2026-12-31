@@ -29,6 +29,7 @@ internal partial class ArchiveDatabase
     internal List<int> _fileIndexToFolderIndexMap = new();
 
     internal IPasswordProvider PasswordProvider { get; }
+    internal long MaxParallelFolderBytes { get; set; }
 
     public ArchiveDatabase(IPasswordProvider passwordProvider) =>
         PasswordProvider = passwordProvider;
@@ -236,6 +237,11 @@ internal partial class ArchiveDatabase
         var packStart = GetFolderStreamPos(folder, 0);
         var packSize = _packSizes[folder._firstPackStreamId];
         var unpackSize = folder.GetUnpackSize();
+        // Parallel decoding buffers the whole folder before extraction can count output bytes.
+        if (unpackSize <= 0 || unpackSize > MaxParallelFolderBytes)
+        {
+            return false;
+        }
 
         var blocks = Lzma2ParallelDecoder.TryScanBlocks(stream, packStart, packSize, unpackSize);
         if (blocks is null || blocks.Count <= 1)

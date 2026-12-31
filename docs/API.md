@@ -512,6 +512,7 @@ var options = new ReaderOptions
     RewindableBufferSize = 1_048_576,
     MaxSevenZipEntries = 250_000, // Includes directories and empty files; zero permits only empty 7z archives.
     MaxSevenZipDecodedMetadataBytes = 256L << 20, // 256 MiB across the encoded header and additional metadata streams.
+    MaxSevenZipParallelFolderBytes = 256L << 20, // 256 MiB per temporary file for parallel 7z decoding.
     CheckCrc = true, // Default: validate available entry checksums.
     EnableParallelism = false,
 };
@@ -645,6 +646,8 @@ for supported wrappers, the trailing padding limit, and early disposal behavior.
 Set `MaxEntryBytes` to cap each entry's output and `MaxTotalBytes` to cap the combined output of a single extraction call. These options apply to sync and async archive and reader extraction methods that accept `ExtractionOptions`, including archive-entry `WriteTo` overloads that write to a stream. Both accept non-negative byte counts and default to `null` (unlimited). A limit of zero permits empty entries.
 
 The limits count payload bytes actually copied, not archive-reported sizes. Exceeding a limit throws `ExtractionException` before writing beyond it. Extraction is not rolled back: completed files and a partial file may remain. A forward-only reader is cancelled on a limit failure and cannot continue. Limits do not cap the number of files, decoder memory, or disk space used by filesystem metadata.
+
+Parallel 7z LZMA2 decoding can buffer a whole folder (potentially several entries) in a temporary file before extraction counts any output. `ReaderOptions.MaxSevenZipParallelFolderBytes` controls this separately. It accepts non-negative byte counts and defaults to 256 MiB per folder. Larger folders decode sequentially. Zero disables parallel folder decoding without affecting other formats.
 
 WinZip AES authentication is always checked, including when `CheckCrc` is disabled. Complete or dispose entry streams to verify authentication; plaintext returned before completion must not be treated as authenticated. Invalid authentication tags throw `InvalidFormatException`, and missing ciphertext or tag bytes throw `IncompleteArchiveException`.
 
