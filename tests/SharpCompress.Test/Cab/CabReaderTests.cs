@@ -165,6 +165,22 @@ public class CabReaderTests : ReaderTests
         Assert.Equal(all.ToArray(), output.ToArray());
     }
 
+    /// <summary>
+    /// The decoder has a window of up to 2 MB, which must not stay in memory with the entries.
+    /// </summary>
+    [Fact]
+    public void Cab_Lzx_DecoderIsReleasedWithTheFolder()
+    {
+        using var reader = CabReader.OpenReader(
+            Path.Combine(TEST_ARCHIVES_PATH, "Cab.lzx.largefile.cab")
+        );
+        Assert.True(reader.MoveToNextEntry());
+        using var entry = reader.OpenEntryStream();
+        Assert.NotEqual(-1, entry.ReadByte());
+        Assert.False(reader.MoveToNextEntry());
+        Assert.Throws<ObjectDisposedException>(() => entry.CopyTo(Stream.Null));
+    }
+
     [Fact]
     public void Cab_Quantum_ListsEntriesButDoesNotExtract()
     {

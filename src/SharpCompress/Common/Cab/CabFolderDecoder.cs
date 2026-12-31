@@ -32,7 +32,8 @@ internal sealed partial class CabFolderDecoder : IDisposable
     private int _historyLength;
     private ZlibCodec? _codec;
 
-    // The blocks of an LZX folder are the frames of one stream.
+    // The blocks of an LZX folder are the frames of one stream. The window can take 2 MB, so it is
+    // released with the folder. Entries that the caller keeps still refer to this object.
     private LzxDecoder? _lzx;
 
     internal CabFolderDecoder(CabInput input, CabFolder folder)
@@ -179,7 +180,17 @@ internal sealed partial class CabFolderDecoder : IDisposable
 
         if (_folder.Method == CabCompressionMethod.Lzx)
         {
-            _lzx ??= new LzxDecoder(_folder.WindowBits);
+            if (_blocksRead == 1)
+            {
+                _lzx = new LzxDecoder(_folder.WindowBits);
+            }
+            else if (_lzx is null)
+            {
+                throw new ObjectDisposedException(
+                    nameof(CabFolderDecoder),
+                    "The reader has moved past the folder of this cabinet entry."
+                );
+            }
             if (_block.Length < length)
             {
                 _block = new byte[Math.Max(length, LzxDecoder.FrameSize)];
@@ -273,5 +284,6 @@ internal sealed partial class CabFolderDecoder : IDisposable
     {
         _codec?.EndInflate();
         _codec = null;
+        _lzx = null;
     }
 }
