@@ -55,7 +55,11 @@ internal sealed partial class ArchiveInspector(
     )
     {
         filePath.NotNullOrEmpty(nameof(filePath));
+#if SYNC_ONLY
         var options = readerOptions ?? ReaderOptions.ForFilePath;
+#else
+        var options = ArchiveFile.ForAsyncRead(readerOptions);
+#endif
         var detection = await detector
             .DetectArchiveAsync(filePath, options, cancellationToken)
             .ConfigureAwait(false);
@@ -73,7 +77,7 @@ internal sealed partial class ArchiveInspector(
             }
         }
 
-        using Stream stream = File.OpenRead(filePath);
+        using Stream stream = ArchiveFile.OpenRead(filePath, options);
         return await InspectArchiveAsync(stream, options, cancellationToken).ConfigureAwait(false);
     }
 

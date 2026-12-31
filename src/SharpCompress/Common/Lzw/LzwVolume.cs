@@ -9,7 +9,7 @@ public class LzwVolume : Volume
         : base(stream, options, index) { }
 
     public LzwVolume(FileInfo fileInfo, ReaderOptions options)
-        : base(fileInfo.OpenRead(), options.WithLeaveStreamOpen(false)) { }
+        : base(ArchiveFile.OpenRead(fileInfo, options), options.WithLeaveStreamOpen(false)) { }
 
     public override bool IsFirstVolume => true;
 

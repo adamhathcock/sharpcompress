@@ -22,12 +22,9 @@ public partial class SevenZipWriter : IWriterOpenable<SevenZipWriterOptions>
     public static IWriter OpenWriter(FileInfo fileInfo, SevenZipWriterOptions writerOptions)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        return new SevenZipWriter(
-            fileInfo.OpenWrite(),
-            writerOptions with
-            {
-                LeaveStreamOpen = false,
-            }
+        return ArchiveFile.Transfer(
+            ArchiveFile.OpenWrite(fileInfo, writerOptions),
+            stream => new SevenZipWriter(stream, writerOptions with { LeaveStreamOpen = false })
         );
     }
 
@@ -50,7 +47,8 @@ public partial class SevenZipWriter : IWriterOpenable<SevenZipWriterOptions>
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncWriter)OpenWriter(filePath, writerOptions));
+        filePath.NotNullOrEmpty(nameof(filePath));
+        return OpenAsyncWriter(new FileInfo(filePath), writerOptions, cancellationToken);
     }
 
     /// <summary>
@@ -76,7 +74,13 @@ public partial class SevenZipWriter : IWriterOpenable<SevenZipWriterOptions>
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncWriter)OpenWriter(fileInfo, writerOptions));
+        fileInfo.NotNull(nameof(fileInfo));
+        return new(
+            ArchiveFile.Transfer(
+                ArchiveFile.OpenWrite(fileInfo, writerOptions, asynchronous: true),
+                stream => new SevenZipWriter(stream, writerOptions with { LeaveStreamOpen = false })
+            )
+        );
     }
 }
 #endif

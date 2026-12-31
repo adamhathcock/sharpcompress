@@ -10,13 +10,13 @@ internal sealed partial class ReaderExtractor : IReaderExtractor
 {
     public void WriteEntryTo(IReader reader, string filePath)
     {
-        using Stream stream = File.Open(filePath, FileMode.Create, FileAccess.Write);
+        using Stream stream = ArchiveFile.OpenWrite(filePath);
         reader.WriteEntryTo(stream);
     }
 
     public void WriteEntryTo(IReader reader, FileInfo filePath)
     {
-        using Stream stream = filePath.Open(FileMode.Create);
+        using Stream stream = ArchiveFile.OpenWrite(filePath);
         reader.WriteEntryTo(stream);
     }
 
@@ -81,7 +81,7 @@ internal sealed partial class ReaderExtractor : IReaderExtractor
         options ??= new ExtractionOptions();
         reader.Entry.WriteEntryToFile(destinationFileName, options, (x, fm) =>
         {
-            using var fs = File.Open(x, fm);
+            using var fs = ArchiveFile.OpenExtraction(x, options, fm);
             CopyEntryTo(reader, fs, options, budget);
         });
     }

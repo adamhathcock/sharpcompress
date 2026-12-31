@@ -88,7 +88,7 @@ public partial class SourceStream : Stream, IStreamStack
         ReaderOptions options
     )
     {
-        ReaderOptions = options;
+        ReaderOptions = file is null ? options : options with { LeaveStreamOpen = false };
         _files = new List<FileInfo>();
         _streams = new List<Stream>();
         _lengths = new List<long?>();
@@ -109,7 +109,7 @@ public partial class SourceStream : Stream, IStreamStack
         else
         {
             _files.Add(file!);
-            _streams.Add(_files[0].OpenRead());
+            _streams.Add(ArchiveFile.OpenRead(_files[0], ReaderOptions));
             _lengths.Add(null);
             _getFilePart = getFilePart;
             _getStreamPart = _ => null;
@@ -152,7 +152,7 @@ public partial class SourceStream : Stream, IStreamStack
                 }
                 //throw new Exception($"File part {idx} not available.");
                 _files.Add(f);
-                _streams.Add(_files.Last().OpenRead());
+                _streams.Add(ArchiveFile.OpenRead(_files.Last(), ReaderOptions));
                 _lengths.Add(null);
             }
             else

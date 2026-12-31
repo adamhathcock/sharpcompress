@@ -46,9 +46,10 @@ internal sealed partial class ArchiveEntryExtractor
                 async (x, fm, ct) =>
                 {
 #if SYNC_ONLY
-                    using var fs = File.Open(x, fm);
+                    using var fs = ArchiveFile.OpenExtraction(x, options, fm);
 #else
-                    var fs = File.Open(x, fm);
+                    ct.ThrowIfCancellationRequested();
+                    var fs = ArchiveFile.OpenExtraction(x, options, fm, asynchronous: true);
                     await using var scope = fs.DisposeAsyncScope().ConfigureAwait(false);
 #endif
                     await WriteToAsync(

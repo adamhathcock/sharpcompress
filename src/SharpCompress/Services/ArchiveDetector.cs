@@ -15,7 +15,7 @@ internal sealed partial class ArchiveDetector(IFactoryCatalog catalog) : IArchiv
         where T : IFactory
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        using Stream stream = File.OpenRead(filePath);
+        using Stream stream = ArchiveFile.OpenRead(filePath);
         return FindFactory<T>(stream);
     }
 
@@ -23,7 +23,7 @@ internal sealed partial class ArchiveDetector(IFactoryCatalog catalog) : IArchiv
         where T : IFactory
     {
         finfo.NotNull(nameof(finfo));
-        using Stream stream = finfo.OpenRead();
+        using Stream stream = ArchiveFile.OpenRead(finfo);
         return FindFactory<T>(stream);
     }
 
@@ -36,7 +36,7 @@ internal sealed partial class ArchiveDetector(IFactoryCatalog catalog) : IArchiv
     public bool IsArchive(string filePath, ReaderOptions? readerOptions, out ArchiveType? type)
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        using Stream stream = File.OpenRead(filePath);
+        using Stream stream = ArchiveFile.OpenRead(filePath, readerOptions);
         return IsArchive(stream, readerOptions ?? ReaderOptions.ForFilePath, out type);
     }
 
@@ -66,7 +66,8 @@ internal sealed partial class ArchiveDetector(IFactoryCatalog catalog) : IArchiv
     )
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        using Stream stream = File.OpenRead(filePath);
+        cancellationToken.ThrowIfCancellationRequested();
+        using Stream stream = ArchiveFile.OpenRead(filePath, readerOptions, asynchronous: true);
         return await IsArchiveAsync(
                 stream,
                 readerOptions ?? ReaderOptions.ForFilePath,

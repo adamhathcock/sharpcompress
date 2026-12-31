@@ -76,7 +76,8 @@ internal sealed partial class ReaderExtractor
                 options,
                 async (x, fm, ct) =>
                 {
-                    var fs = File.Open(x, fm);
+                    ct.ThrowIfCancellationRequested();
+                    var fs = ArchiveFile.OpenExtraction(x, options, fm, asynchronous: true);
                     await using var scope = fs.DisposeAsyncScope().ConfigureAwait(false);
                     await CopyEntryToAsync(reader, fs, options, budget, ct).ConfigureAwait(false);
                 },

@@ -17,7 +17,7 @@ internal sealed class WriterFileOperations : IWriterFileOperations
         {
             throw new ArgumentException("Source does not exist: " + source.FullName);
         }
-        using var stream = source.OpenRead();
+        using var stream = ArchiveFile.OpenRead(source);
         writer.Write(entryPath, stream, LibraryDefaults.Time.ToLocalTime(source.LastWriteTimeUtc));
     }
 
@@ -32,7 +32,8 @@ internal sealed class WriterFileOperations : IWriterFileOperations
         {
             throw new ArgumentException("Source does not exist: " + source.FullName);
         }
-        var stream = source.OpenRead();
+        cancellationToken.ThrowIfCancellationRequested();
+        var stream = ArchiveFile.OpenRead(source, asynchronous: true);
         await using var scope = stream.DisposeAsyncScope().ConfigureAwait(false);
         await writer
             .WriteAsync(

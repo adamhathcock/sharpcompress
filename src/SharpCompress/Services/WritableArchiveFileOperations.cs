@@ -28,15 +28,10 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
             );
             foreach (var filePath in tree.Files())
             {
-                var fileInfo = new FileInfo(filePath);
-                // The stream follows a symlink; FileInfo.Length is the link's own size on Unix
-                var stream = fileInfo.OpenRead();
-                writableArchive.AddEntry(
+                AddEntry(
+                    writableArchive,
                     filePath.Substring(directoryPath.Length),
-                    stream,
-                    true,
-                    stream.Length,
-                    LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc)
+                    new FileInfo(filePath)
                 );
             }
 
@@ -75,14 +70,10 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
             foreach (var filePath in tree.Files())
             {
                 var fileInfo = new FileInfo(filePath);
-                var stream = fileInfo.OpenRead();
-                await writableArchive
-                    .AddEntryAsync(
+                await AddEntryAsync(
+                        writableArchive,
                         filePath.Substring(directoryPath.Length),
-                        stream,
-                        true,
-                        stream.Length,
-                        LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc),
+                        fileInfo,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
@@ -117,13 +108,15 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
         {
             throw new ArgumentException("FileInfo does not exist.");
         }
-        var stream = fileInfo.OpenRead();
-        return writableArchive.AddEntry(
-            key,
-            stream,
-            true,
-            stream.Length,
-            LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc)
+        // The stream follows a symlink; FileInfo.Length is the link's own size on Unix.
+        return ArchiveFile.Transfer(ArchiveFile.OpenRead(fileInfo), stream =>
+            writableArchive.AddEntry(
+                key,
+                stream,
+                true,
+                stream.Length,
+                LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc)
+            )
         );
     }
 
@@ -138,13 +131,18 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
         {
             throw new ArgumentException("FileInfo does not exist.");
         }
-        var stream = fileInfo.OpenRead();
-        return writableArchive.AddEntryAsync(
-            key,
-            stream,
-            true,
-            stream.Length,
-            LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc),
+        cancellationToken.ThrowIfCancellationRequested();
+        return ArchiveFile.TransferAsync(
+            ArchiveFile.OpenRead(fileInfo, asynchronous: true),
+            (stream, ct) =>
+                writableArchive.AddEntryAsync(
+                    key,
+                    stream,
+                    true,
+                    stream.Length,
+                    LibraryDefaults.Time.ToLocalTime(fileInfo.LastWriteTimeUtc),
+                    ct
+                ),
             cancellationToken
         );
     }
@@ -156,7 +154,7 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
     )
         where TOptions : IWriterOptions
     {
-        using var stream = fileInfo.Open(FileMode.Create, FileAccess.Write);
+        using var stream = ArchiveFile.OpenWrite(fileInfo, options);
         writableArchive.SaveTo(stream, options);
     }
 
@@ -168,7 +166,8 @@ internal sealed class WritableArchiveFileOperations : IWritableArchiveFileOperat
     )
         where TOptions : IWriterOptions
     {
-        var stream = fileInfo.Open(FileMode.Create, FileAccess.Write);
+        cancellationToken.ThrowIfCancellationRequested();
+        var stream = ArchiveFile.OpenWrite(fileInfo, options, asynchronous: true);
         await using var scope = stream.DisposeAsyncScope().ConfigureAwait(false);
         await writableArchive.SaveToAsync(stream, options, cancellationToken).ConfigureAwait(false);
     }

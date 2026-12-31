@@ -76,7 +76,7 @@ public class RarFactory : Factory, IArchiveFactory, IMultiArchiveFactory, IReade
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncArchive)OpenArchive(fileInfo, readerOptions));
+        return new((IAsyncArchive)OpenArchive(fileInfo, ArchiveFile.ForAsyncRead(readerOptions)));
     }
 
     #endregion

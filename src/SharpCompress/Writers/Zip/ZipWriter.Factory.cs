@@ -17,7 +17,10 @@ public partial class ZipWriter : IWriterOpenable<ZipWriterOptions>
     public static IWriter OpenWriter(FileInfo fileInfo, ZipWriterOptions writerOptions)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        return new ZipWriter(fileInfo.OpenWrite(), writerOptions with { LeaveStreamOpen = false });
+        return ArchiveFile.Transfer(
+            ArchiveFile.OpenWrite(fileInfo, writerOptions),
+            stream => new ZipWriter(stream, writerOptions with { LeaveStreamOpen = false })
+        );
     }
 
     public static IWriter OpenWriter(Stream stream, ZipWriterOptions writerOptions)
@@ -33,7 +36,8 @@ public partial class ZipWriter : IWriterOpenable<ZipWriterOptions>
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncWriter)OpenWriter(filePath, writerOptions));
+        filePath.NotNullOrEmpty(nameof(filePath));
+        return OpenAsyncWriter(new FileInfo(filePath), writerOptions, cancellationToken);
     }
 
     public static ValueTask<IAsyncWriter> OpenAsyncWriter(
@@ -53,7 +57,13 @@ public partial class ZipWriter : IWriterOpenable<ZipWriterOptions>
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncWriter)OpenWriter(fileInfo, writerOptions));
+        fileInfo.NotNull(nameof(fileInfo));
+        return new(
+            ArchiveFile.Transfer(
+                ArchiveFile.OpenWrite(fileInfo, writerOptions, asynchronous: true),
+                stream => new ZipWriter(stream, writerOptions with { LeaveStreamOpen = false })
+            )
+        );
     }
 }
 #endif

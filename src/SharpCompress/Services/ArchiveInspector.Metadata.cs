@@ -234,7 +234,7 @@ internal sealed partial class ArchiveInspector
 
     private FileInfo[] GetArchiveFileParts(FileInfo firstPart, ReaderOptions options)
     {
-        using Stream stream = firstPart.OpenRead();
+        using Stream stream = ArchiveFile.OpenRead(firstPart, options);
         var factory = detector.TryFindFactory(stream, options);
         if (factory is null)
         {

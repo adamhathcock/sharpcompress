@@ -19,6 +19,9 @@ namespace SharpCompress.Writers.Tar;
 /// </remarks>
 public sealed record TarWriterOptions : IWriterOptions
 {
+    /// <summary>File settings for path and FileInfo operations. Ignored for supplied streams.</summary>
+    public FileOpenOptions FileOpenOptions { get; set; } = FileOpenOptions.ForWriting;
+
     /// <summary>
     /// The compression type to use for the archive.
     /// </summary>
@@ -112,6 +115,7 @@ public sealed record TarWriterOptions : IWriterOptions
     {
         CompressionType = options.CompressionType;
         CompressionLevel = options.CompressionLevel;
+        FileOpenOptions = options.FileOpenOptions;
         LeaveStreamOpen = options.LeaveStreamOpen;
         ArchiveEncoding = options.ArchiveEncoding;
         Progress = options.Progress;
@@ -127,6 +131,7 @@ public sealed record TarWriterOptions : IWriterOptions
     {
         CompressionType = options.CompressionType;
         CompressionLevel = options.CompressionLevel;
+        FileOpenOptions = options.GetFileOpenOptions();
         LeaveStreamOpen = options.LeaveStreamOpen;
         ArchiveEncoding = options.ArchiveEncoding;
         Progress = options.Progress;
