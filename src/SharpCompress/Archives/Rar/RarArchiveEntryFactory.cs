@@ -79,9 +79,11 @@ internal static class RarArchiveEntryFactory
         ReaderOptions readerOptions
     )
     {
+        RarArchiveEntry? previous = null;
         foreach (var groupedParts in GetMatchedFileParts(rarParts))
         {
-            yield return new RarArchiveEntry(archive, groupedParts, readerOptions);
+            previous = new RarArchiveEntry(archive, groupedParts, readerOptions, previous);
+            yield return previous;
         }
     }
 
@@ -91,9 +93,11 @@ internal static class RarArchiveEntryFactory
         ReaderOptions readerOptions
     )
     {
+        RarArchiveEntry? previous = null;
         await foreach (var groupedParts in GetMatchedFilePartsAsync(rarParts).ConfigureAwait(false))
         {
-            yield return new RarArchiveEntry(archive, groupedParts, readerOptions);
+            previous = new RarArchiveEntry(archive, groupedParts, readerOptions, previous);
+            yield return previous;
         }
     }
 }

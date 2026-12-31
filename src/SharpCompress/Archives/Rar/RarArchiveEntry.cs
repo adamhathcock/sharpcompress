@@ -17,17 +17,24 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
     private readonly ICollection<RarFilePart> parts;
     private readonly RarArchive archive;
     private readonly ReaderOptions readerOptions;
+    private readonly RarArchiveEntry? previousEntry;
+
+    // Position in the archive, the same for the entries of Entries and EntriesAsync
+    private readonly int index;
 
     internal RarArchiveEntry(
         RarArchive archive,
         IEnumerable<RarFilePart> parts,
-        ReaderOptions readerOptions
+        ReaderOptions readerOptions,
+        RarArchiveEntry? previousEntry = null
     )
         : base(readerOptions)
     {
         this.parts = parts.ToList();
         this.archive = archive;
         this.readerOptions = readerOptions;
+        this.previousEntry = previousEntry;
+        index = previousEntry is null ? 0 : previousEntry.index + 1;
         IsSolid = FileHeader.IsSolid;
     }
 
@@ -71,6 +78,7 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
     public Stream OpenEntryStream()
     {
         ThrowIfCannotDecrypt();
+        TrackSolidOrder();
         var readStream = new MultiVolumeReadOnlyStream(Parts.Cast<RarFilePart>());
         var stream = CreateDecoder(
             IsRarV3 ? archive.UnpackV1.Value : archive.UnpackV2017.Value,
@@ -93,6 +101,41 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
             }
             throw;
         }
+    }
+
+    // Directories, stored files and most empty files are not decoded: they neither need nor change
+    // the decoder state.
+    private bool UsesDecoderState =>
+        !IsDirectory
+        && !FileHeader.IsStored
+        && parts.Any(part => part.FileHeader.CompressedSize > 0);
+
+    // A solid entry continues the decoder state left by the entry before it, which the archive's
+    // shared unpacker holds only right after decoding that entry. Opened in any other order, the
+    // decoder would work on the wrong history.
+    private void TrackSolidOrder()
+    {
+        if (!UsesDecoderState)
+        {
+            return;
+        }
+
+        if (FileHeader.IsSolid)
+        {
+            var previous = previousEntry;
+            while (previous is not null && previous.index != archive.LastUnpackedEntryIndex)
+            {
+                if (previous.UsesDecoderState)
+                {
+                    throw new ExtractionException(
+                        $"Entry '{Key}' of a solid RAR archive can only be opened right after '{previous.Key}', because it continues the data of the entries before it. Open the entries in archive order, or use ExtractAllEntries to read the archive sequentially."
+                    );
+                }
+                previous = previous.previousEntry;
+            }
+        }
+
+        archive.LastUnpackedEntryIndex = index;
     }
 
     public bool IsComplete

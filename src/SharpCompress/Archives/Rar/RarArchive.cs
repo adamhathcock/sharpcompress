@@ -34,6 +34,10 @@ public partial class RarArchive
         new(() => new Compressors.Rar.UnpackV2017.Unpack());
     internal Lazy<IRarUnpack> UnpackV1 { get; } = new(() => new Compressors.Rar.UnpackV1.Unpack());
 
+    // Position in the archive of the last entry that the shared unpackers decoded (-1 for none):
+    // a solid entry can only continue from the entry before it.
+    internal int LastUnpackedEntryIndex { get; set; } = -1;
+
     private RarArchive(SourceStream sourceStream)
         : base(ArchiveType.Rar, sourceStream) { }
 
