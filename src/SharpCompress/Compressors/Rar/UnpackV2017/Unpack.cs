@@ -73,10 +73,7 @@ internal partial class Unpack : IRarUnpack
 
     private void InitializeEntry(FileHeader fileHeader, Stream readStream, Stream writeStream)
     {
-        if (
-            fileHeader.CompressionVersion > 1
-            || (!fileHeader.IsStored && fileHeader.CompressionAlgorithm == 51)
-        )
+        if (fileHeader.CompressionVersion > 1)
         {
             throw new NotSupportedException(
                 $"Unsupported RAR5 compression version {fileHeader.CompressionVersion}."

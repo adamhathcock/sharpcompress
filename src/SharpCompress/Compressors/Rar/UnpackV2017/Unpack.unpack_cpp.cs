@@ -232,6 +232,8 @@ internal sealed partial class Unpack : BitInput
 
                 break;
             case 50: // RAR 5.0 compression algorithm.
+            case 51: // RAR 7.0 extended distance alphabet.
+                distanceCodes = Method == 51 ? DCX : DC;
                 Unpack5(Solid);
                 break;
 #if !Rar2017_NOSTRICT
@@ -280,6 +282,8 @@ internal sealed partial class Unpack : BitInput
                 break;
 #endif
             case 50: // RAR 5.0 compression algorithm.
+            case 51:
+                distanceCodes = Method == 51 ? DCX : DC;
                 // RAR 5.0 has full async support via UnpReadBufAsync and UnpWriteBuf
                 await Unpack5Async(Solid, cancellationToken).ConfigureAwait(false);
                 break;

@@ -93,6 +93,7 @@ internal partial class Unpack
             var MainSlot = DecodeNumber(Inp, BlockTables.LD);
             if (MainSlot < 256)
             {
+                availableHistory = Math.Min(MaxWinSize, availableHistory + 1);
                 if (Fragmented)
                 {
                     FragWindow[UnpPtr++] = (byte)MainSlot;
@@ -100,69 +101,6 @@ internal partial class Unpack
                 else
                 {
                     Window[UnpPtr++] = (byte)MainSlot;
-                }
-                continue;
-            }
-            if (MainSlot >= 262)
-            {
-                var Length = SlotToLength(Inp, MainSlot - 262);
-
-                uint DBits,
-                    Distance = 1,
-                    DistSlot = DecodeNumber(Inp, BlockTables.DD);
-                if (DistSlot < 4)
-                {
-                    DBits = 0;
-                    Distance += DistSlot;
-                }
-                else
-                {
-                    DBits = (DistSlot / 2) - 1;
-                    Distance += (2 | (DistSlot & 1)) << (int)DBits;
-                }
-
-                if (DBits > 0)
-                {
-                    if (DBits >= 4)
-                    {
-                        if (DBits > 4)
-                        {
-                            Distance += ((Inp.getbits32() >> (int)(36 - DBits)) << 4);
-                            Inp.addbits(DBits - 4);
-                        }
-
-                        var LowDist = DecodeNumber(Inp, BlockTables.LDD);
-                        Distance += LowDist;
-                    }
-                    else
-                    {
-                        Distance += Inp.getbits32() >> (int)(32 - DBits);
-                        Inp.addbits(DBits);
-                    }
-                }
-
-                if (Distance > 0x100)
-                {
-                    Length++;
-                    if (Distance > 0x2000)
-                    {
-                        Length++;
-                        if (Distance > 0x40000)
-                        {
-                            Length++;
-                        }
-                    }
-                }
-
-                InsertOldDist(Distance);
-                LastLength = Length;
-                if (Fragmented)
-                {
-                    FragWindow.CopyString(Length, Distance, ref UnpPtr, MaxWinMask);
-                }
-                else
-                {
-                    CopyString(Length, Distance);
                 }
                 continue;
             }
@@ -179,46 +117,7 @@ internal partial class Unpack
                 }
                 continue;
             }
-            if (MainSlot == 257)
-            {
-                if (LastLength != 0)
-                {
-                    if (Fragmented)
-                    {
-                        FragWindow.CopyString(LastLength, OldDist[0], ref UnpPtr, MaxWinMask);
-                    }
-                    else
-                    {
-                        CopyString(LastLength, OldDist[0]);
-                    }
-                }
-                continue;
-            }
-            if (MainSlot < 262)
-            {
-                var DistNum = MainSlot - 258;
-                var Distance = OldDist[DistNum];
-                for (var I = DistNum; I > 0; I--)
-                {
-                    OldDist[I] = OldDist[I - 1];
-                }
-
-                OldDist[0] = Distance;
-
-                var LengthSlot = DecodeNumber(Inp, BlockTables.RD);
-                var Length = SlotToLength(Inp, LengthSlot);
-                LastLength = Length;
-                if (Fragmented)
-                {
-                    FragWindow.CopyString(Length, Distance, ref UnpPtr, MaxWinMask);
-                }
-                else
-                {
-                    CopyString(Length, Distance);
-                }
-
-                continue;
-            }
+            DecodeMatch5(Inp, MainSlot);
         }
         await UnpWriteBufAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -641,9 +540,9 @@ internal partial class Unpack
 
         var Table = tableReadLengths = EnsureCapacity(
             tableReadLengths,
-            checked((int)HUFF_TABLE_SIZE)
+            checked((int)MAX_HUFF_TABLE_SIZE)
         );
-        const int TableSize = checked((int)HUFF_TABLE_SIZE);
+        var TableSize = (int)(NC + distanceCodes + LDC + RC);
         for (int I = 0; I < TableSize; )
         {
             if (!Inp.ExternalBuffer && Inp.InAddr > ReadTop - 5)
@@ -710,16 +609,7 @@ internal partial class Unpack
                 }
             }
         }
-        TablesRead5 = true;
-        if (!Inp.ExternalBuffer && Inp.InAddr > ReadTop)
-        {
-            return false;
-        }
-
-        MakeDecodeTables(Table, 0, BlockTables.LD, NC);
-        MakeDecodeTables(Table, (int)NC, BlockTables.DD, DC);
-        MakeDecodeTables(Table, (int)(NC + DC), BlockTables.LDD, LDC);
-        MakeDecodeTables(Table, (int)(NC + DC + LDC), BlockTables.RD, RC);
+        BuildTables5(Inp, Table);
         return true;
     }
 }

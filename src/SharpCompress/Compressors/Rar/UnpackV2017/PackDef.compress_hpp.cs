@@ -10,9 +10,10 @@ internal static class PackDef
 
     public const uint NC = 306; /* alphabet = {0, 1, 2, ..., NC - 1} */
     public const uint DC = 64;
+    public const uint DCX = 80;
     public const uint LDC = 16;
     public const uint RC = 44;
-    public const uint HUFF_TABLE_SIZE = NC + DC + RC + LDC;
+    public const uint MAX_HUFF_TABLE_SIZE = NC + DCX + RC + LDC;
     public const uint BC = 20;
 
     public const uint NC30 = 299; /* alphabet = {0, 1, 2, ..., NC - 1} */
