@@ -114,8 +114,6 @@ Before adding complexity, identify the workload and compare the simplest
 alternative using the [benchmark commands](../tests/SharpCompress.Performance/README.md#running-benchmarks).
 Record the results as part of the [optimization review](#optimization-review).
 
-- [ ] **Parallel entry extraction.** ZIP first, opt-in, in stages. See the
-  [plan](parallel-extraction.md).
 - [ ] **Async buffering.** The
   [7z LZMA measurements](../tests/SharpCompress.Performance/decoder-results.md#validation-after-merging-master)
   show higher initial heap growth and only three yielding source calls. Use
@@ -179,6 +177,7 @@ Use fresh profiles before committing to any of these changes.
 | Buffers (20) | Reprofile BZip2 symbol growth and selector arrays after TAR probe reuse. Compare direct multi-block, ZIP and 7Zip inputs. Measure pool misses and retained capacity for 7Zip Zstandard and TAR XZ/LZip. |
 | Span searches | Profile the [remaining search candidates](../tests/SharpCompress.Performance/span-searches.md#next-candidates-in-suggested-order) before changing any loops. Keep the aligned RISC-V scan given the dense-input regressions. |
 | Simplifications | Independently test BZip2 span moves on small alphabets, ordinary `await` for RLE90 literals and repeats, buffered versus forwarded `WriteByte` on array-only and optimized streams, and shared ring replay helpers. Check byte-identical external decoding, virtual dispatch and wraparound. Earlier helper sharing slowed array reads. |
+| Parallel entry extraction (after 0.51) | ZIP is done on its own branch, see the [plan](parallel-extraction.md). Decide on RAR and 7z separately. |
 
 ## Review baseline
 

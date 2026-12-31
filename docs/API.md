@@ -471,8 +471,8 @@ var hintedSevenZip = ReaderOptions.ForExternalStream.WithExtensionHint("7z");
 // Override the rewind buffer for a non-seekable stream with a large detection probe
 var buffered = ReaderOptions.ForExternalStream.WithRewindableBufferSize(1_048_576);
 
-// Opt in to formats' optional parallel decode (e.g. 7-Zip's automatic parallel LZMA2
-// solid-folder decode); default is sequential decoding
+// Opt in to parallel ZIP extraction to a directory and to parallel 7z LZMA2 decoding of
+// a solid folder; the default is sequential
 var parallel = ReaderOptions.ForExternalStream.WithEnableParallelism(true);
 
 // Extraction presets
@@ -619,6 +619,28 @@ using var writer = WriterFactory.OpenWriter(outputStream, ArchiveType.Zip, optio
 ### Extraction behavior
 
 `ZipArchiveEntry.OpenEntryStreamAsync` and `TarArchiveEntry.OpenEntryStreamAsync` are virtual and support newly added writable entries as well as entries read from an archive. Opening a new writable entry checks cancellation, rewinds its supplied stream, and returns a non-owning wrapper. Disposing that wrapper leaves the supplied stream open; archive disposal follows the entry's `closeStream` setting.
+
+#### Parallel extraction
+
+With `ReaderOptions.EnableParallelism`, `WriteToDirectory` and `WriteToDirectoryAsync`
+extract the entries of a ZIP archive at the same time. All of these must be true.
+Otherwise extraction is sequential:
+
+- The target is .NET 8 or later and there is more than one processor.
+- The archive is one file, opened by path or from a `FileStream`.
+- It has at least two files and no entries added since it was opened.
+- No two entries have the same destination, ignoring case.
+
+Parallel extraction differs from sequential extraction in these ways:
+
+- All paths are checked and all directories are created before the first file is written.
+- `IProgress<ProgressReport>` is called on worker threads, one call at a time, in the
+  order in which files are completed.
+- After an error no new entry is started, but later entries can already be on disk.
+  If several entries fail, the error of the earliest one in the archive is thrown.
+- Custom compression providers must support use from several threads.
+
+`MaxEntryBytes` and `MaxTotalBytes` apply in the same way.
 
 ```csharp
 var options = new ExtractionOptions

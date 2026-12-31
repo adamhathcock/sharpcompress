@@ -4,6 +4,11 @@
 
 **What 7z does today:** `Lzma2ParallelDecoder` gives each worker positional reads (`RandomAccess`) on one file handle, and falls back to sequential for any other input. ZIP can reuse this. The blocker is that all ZIP entries share one stream position.
 
+**Release:** after 0.51. Do not merge this branch before 0.51 ships.
+
+**Status:** stages 0 to 4 are complete. See the [results](../tests/SharpCompress.Performance/parallel-zip-results.md).
+Stage 5 needs a decision for each format.
+
 ## Stages (one commit or PR each)
 0. **Branch.** Create `perf/parallel-entry-extraction` from `perf/optimization-review`. Commit this plan as `docs/parallel-extraction.md` and link it from `docs/roadmap.md`.
 1. **Shared positional input, no behaviour change.** Move `RandomAccessBlockStream` out of `Lzma2ParallelDecoder` and `TryGetPositionallyEquivalentInputFile` out of `ArchiveDatabase` into `IO/`. Add seek and async reads. 7z uses the moved code.

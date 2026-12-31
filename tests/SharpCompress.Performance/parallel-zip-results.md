@@ -1,0 +1,34 @@
+# Parallel ZIP extraction results
+
+This change is for the release after 0.51. See the [plan](../../docs/parallel-extraction.md).
+
+**Decision:** retain as opt-in. Sync extraction is 2 to 8 times faster for all but the
+smallest archive, with up to twice the processor time.
+
+## Measurements
+
+Windows 11 x64, Intel Core Ultra 7 155H (22 logical processors), SDK 10.0.405, .NET 10, Release.
+
+`WriteToDirectory` to the system drive. The
+archives hold C# source mixed with 25% random data. Each value is the median of 2 to
+40 extractions in one process after a warm-up, with default tiering and the input
+file cached. This is less strict than the [method of the 0.51 review](optimization-review.md#method), so use the
+ratios as a guide only.
+
+| Archive | Sequential | Parallel | Parallel async | Processor time, sequential / parallel | Peak working set, sequential / parallel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2,000 files of 4 KB, Deflate | 1,636 ms | 822 ms | 884 ms | 1,755 / 3,469 ms | 55 / 65 MiB |
+| 5 files of 1 KB, Deflate | 4.7 ms | 3.9 ms | 4.1 ms | 4 / 12 ms | 32 / 35 MiB |
+| 8 files of 32 MiB, Deflate | 1,575 ms | 240 ms | 278 ms | 1,625 / 1,719 ms | 41 / 56 MiB |
+| 8 files of 32 MiB, stored | 367 ms | 111 ms | 133 ms | 422 / 490 ms | 35 / 38 MiB |
+| 16 files of 4 MiB, LZMA | 1,163 ms | 138 ms | 341 ms | 1,242 / 1,885 ms | 43 / 82 MiB |
+| `Zip.many.aes256.datadescriptor.zip` | 74 ms | 37 ms | 36 ms | 84 / 168 ms | 38 / 47 MiB |
+
+- The smallest archive is not slower, so there is no minimum size.
+- For 2,000 small files, about 300 ms of the 822 ms is the first pass, which checks
+  paths and creates directories on one thread. The workers repeat these checks.
+  Separating the path calculation from the file system checks could remove most of it.
+- Async LZMA decoding used more than twice the time of sync decoding before this change
+  as well.
+- 7z LZMA2 decoding now shares the positional input stream. Its time did not change:
+  medians of 101 and 132 ms before, 106 and 111 ms after.

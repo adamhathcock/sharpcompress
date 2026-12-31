@@ -11,6 +11,7 @@ when evaluating a change. The workflow is also available to agents as
 
 - [Optimization review for 0.51](optimization-review.md): decisions for each area and Windows x64 results
 - [7z writer encoder reuse](sevenzip-writer-results.md)
+- [Parallel ZIP extraction](parallel-zip-results.md), for the release after 0.51
 - [Completed studies, rejected experiments and retention costs](allocation-guidelines.md#completed-studies)
 - [Decoder scratch, buffering and async I/O](decoder-results.md)
 - [Choosing `IndexOf`, `IndexOfAny` or a scalar scan](span-searches.md)

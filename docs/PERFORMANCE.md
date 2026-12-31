@@ -45,6 +45,24 @@ The archive must remain open while its reader is in use. Avoid overlapping
 entry streams on the same archive. Opening a new 7z entry can invalidate
 [the previous decoder](API.md#7z-decoder-lifetime).
 
+### Extract ZIP entries in parallel
+
+Set `EnableParallelism` to let `WriteToDirectory` and `WriteToDirectoryAsync`
+extract ZIP entries on up to 32 threads. This needs .NET 8 or later and an
+archive that is one file, opened by path or from a `FileStream`:
+
+```csharp
+var options = ReaderOptions.ForFilePath with { EnableParallelism = true };
+using var archive = ArchiveFactory.OpenArchive("archive.zip", options);
+archive.WriteToDirectory("output");
+```
+
+In [our measurements](../tests/SharpCompress.Performance/parallel-zip-results.md)
+it is 2 to 8 times faster and uses up to twice the processor time. Each thread has
+its own decoder, so memory use grows with the thread count and dictionary size.
+See [parallel extraction](API.md#parallel-extraction) for the differences from
+sequential extraction.
+
 ## Streaming large files
 
 Use async I/O when input or output can stall. A memory stream often completes
