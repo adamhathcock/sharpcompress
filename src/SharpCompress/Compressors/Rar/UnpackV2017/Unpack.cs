@@ -3,6 +3,7 @@ using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Common;
 using SharpCompress.Common.Rar.Headers;
 using size_t = System.UInt32;
 
@@ -89,7 +90,11 @@ internal partial class Unpack : IRarUnpack
         }
         else if (!fileHeader.IsStored)
         {
-            Init(fileHeader.WindowSize, fileHeader.IsSolid);
+            if (fileHeader.CompressionAlgorithm >= 50)
+            {
+                throw new InvalidFormatException("RAR5 compression requires a RAR5 header.");
+            }
+            InitLegacyWindow(fileHeader.WindowSize, fileHeader.IsSolid);
         }
         Suspended = false;
     }

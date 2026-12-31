@@ -190,25 +190,6 @@ internal class AudioVariables // For RAR 2.0 archives only.
     public int LastChar;
 };
 
-// We can use the fragmented dictionary in case heap does not have the single
-// large enough memory block. It is slower than normal dictionary.
-internal partial class FragmentedWindow
-{
-    private const int MAX_MEM_BLOCKS = 32;
-
-    //void Reset();
-    private readonly byte[][] Mem = new byte[MAX_MEM_BLOCKS][];
-    private readonly size_t[] MemSize = new size_t[MAX_MEM_BLOCKS];
-
-    //FragmentedWindow();
-    //~FragmentedWindow();
-    //void Init(size_t WinSize);
-    //byte& operator [](size_t Item);
-    //void CopyString(uint Length,uint Distance,size_t &UnpPtr,size_t MaxWinMask);
-    //void CopyData(byte *Dest,size_t WinPos,size_t Size);
-    //size_t GetBlockSize(size_t StartPos,size_t RequiredSize);
-};
-
 internal partial class Unpack
 {
     //void Unpack5(bool Solid);
@@ -284,9 +265,6 @@ internal partial class Unpack
     private readonly UnpackBlockTables BlockTables = new();
 
     private byte[] Window;
-
-    private readonly FragmentedWindow FragWindow = new();
-    private bool Fragmented;
 
     private int64 DestUnpSize;
 
