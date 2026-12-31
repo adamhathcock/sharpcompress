@@ -41,8 +41,6 @@ ZIP, XZ and 7z profiles from `docs/`. See the Git history for the originals.
 - **Larger Reduce refills: rejected.** 4 and 16 KiB were no faster than 1 KiB.
 - **Zstandard memory overloads:** they save allocations on file I/O but do not
   change the number of reads or writes, and gave no consistent speedup.
-- **RAR3/4 key derivation: unchanged.** It dominates the roughly 35 MB allocated
-  per encrypted-header scan. A rewrite needs separate correctness work.
 - **Checksum lookup tables: do not pool.** They are cached and shared, so there is
   no per-block allocation to remove, and live checksum streams still use them.
 

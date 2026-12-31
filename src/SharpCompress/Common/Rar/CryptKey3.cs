@@ -20,19 +20,24 @@ internal class CryptKey3 : ICryptKey
     internal const int MAX_PASSWORD_LENGTH = 127;
 
     private readonly string _password;
+    private readonly RarKeyCache _keyCache;
 
-    public CryptKey3(string? password) => _password = password ?? string.Empty;
+    public CryptKey3(string? password, RarKeyCache? keyCache = null)
+    {
+        _password = password ?? string.Empty;
+        _keyCache = keyCache ?? new RarKeyCache();
+    }
 
     public ICryptoTransform Transformer(byte[] salt)
     {
-        var (aesKey, aesIV) = DeriveKey(_password, salt);
+        var keys = _keyCache.GetRar3Keys(_password, salt);
 
         var aes = Aes.Create();
         aes.KeySize = AES_128;
         aes.Mode = CipherMode.CBC;
         aes.Padding = PaddingMode.None;
-        aes.Key = aesKey;
-        aes.IV = aesIV;
+        aes.Key = keys[0];
+        aes.IV = keys[1];
         return aes.CreateDecryptor();
     }
 

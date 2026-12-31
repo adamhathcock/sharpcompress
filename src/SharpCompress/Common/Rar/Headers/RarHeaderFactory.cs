@@ -18,7 +18,7 @@ public partial class RarHeaderFactory
 
     // Streaming mode: the packed data of the last file header, read by the entry's consumer
     private ReadOnlySubStream? _packedData;
-    internal Rar5KeyCache KeyCache { get; } = new();
+    internal RarKeyCache KeyCache { get; } = new();
 
     private CryptKey5 GetHeaderKey()
     {
@@ -106,7 +106,7 @@ public partial class RarHeaderFactory
             }
             else
             {
-                var key = new CryptKey3(Options.Password);
+                var key = new CryptKey3(Options.Password, KeyCache);
                 reader = RarCryptoBinaryReader.Create(stream, key);
             }
         }

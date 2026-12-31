@@ -120,7 +120,7 @@ public class CryptKey5Tests : TestBase
     [InlineData(int.MaxValue)]
     public void Rar5_KeyCache_Rejects_Invalid_Kdf_Count(int lg2Count)
     {
-        var cache = new Rar5KeyCache();
+        var cache = new RarKeyCache();
         Assert.Throws<SharpCompress.Common.CryptographicException>(() =>
             cache.GetKeys("test", new byte[16], lg2Count)
         );
@@ -153,7 +153,7 @@ public class CryptKey5Tests : TestBase
     [Fact]
     public void Rar5_Key_SharesDerivedMaterial_AcrossEntries()
     {
-        var cache = new Rar5KeyCache();
+        var cache = new RarKeyCache();
         var firstInfo = ReadCryptoInfo();
         var secondInfo = ReadCryptoInfo();
         secondInfo.InitV[0] = 1;
@@ -181,7 +181,7 @@ public class CryptKey5Tests : TestBase
     [Fact]
     public void Rar5_KeyCache_MatchesInputs_AndBoundsRetention()
     {
-        var cache = new Rar5KeyCache();
+        var cache = new RarKeyCache();
         var salt = new byte[16];
         var original = cache.GetKeys("test", salt, 0);
         Assert.Same(original, cache.GetKeys("test", (byte[])salt.Clone(), 0));

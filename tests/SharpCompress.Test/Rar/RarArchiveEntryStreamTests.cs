@@ -36,7 +36,7 @@ public class RarArchiveEntryStreamTests : TestBase
     }
 
     private sealed class FaultyFilePart(RarFilePart source)
-        : RarFilePart(source.MarkHeader, source.FileHeader, 0, null, new Rar5KeyCache())
+        : RarFilePart(source.MarkHeader, source.FileHeader, 0, null, new RarKeyCache())
     {
         public FaultyTransform Transform { get; } = new();
 

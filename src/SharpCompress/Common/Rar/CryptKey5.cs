@@ -14,18 +14,18 @@ internal class CryptKey5 : ICryptKey
 
     private readonly string _password;
     private readonly Rar5CryptoInfo _cryptoInfo;
-    private readonly Rar5KeyCache _keyCache;
+    private readonly RarKeyCache _keyCache;
     private byte[]? _aesKey;
     private byte[] _derivedSalt = [];
     private int _derivedLg2Count;
     private byte[] _pswCheck = [];
     private byte[] _hashKey = [];
 
-    public CryptKey5(string? password, Rar5CryptoInfo rar5CryptoInfo, Rar5KeyCache? keyCache = null)
+    public CryptKey5(string? password, Rar5CryptoInfo rar5CryptoInfo, RarKeyCache? keyCache = null)
     {
         _password = password ?? "";
         _cryptoInfo = rar5CryptoInfo;
-        _keyCache = keyCache ?? new Rar5KeyCache();
+        _keyCache = keyCache ?? new RarKeyCache();
     }
 
     public byte[] PswCheck => _pswCheck;
