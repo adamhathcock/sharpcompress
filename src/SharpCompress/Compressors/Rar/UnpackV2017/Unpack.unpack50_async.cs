@@ -3,9 +3,9 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Common;
 using static SharpCompress.Compressors.Rar.UnpackV2017.PackDef;
 using static SharpCompress.Compressors.Rar.UnpackV2017.UnpackGlobal;
-using size_t = System.UInt32;
 
 namespace SharpCompress.Compressors.Rar.UnpackV2017;
 
@@ -38,8 +38,6 @@ internal partial class Unpack
 
         while (true)
         {
-            UnpPtr &= MaxWinMask;
-
             if (Inp.InAddr >= ReadBorder)
             {
                 var FileDone = false;
@@ -71,7 +69,7 @@ internal partial class Unpack
                 }
             }
 
-            if (((WriteBorder - UnpPtr) & MaxWinMask) < MAX_LZ_MATCH + 3 && WriteBorder != UnpPtr)
+            if (writeBorder - history.Position < MAX_LZ_MATCH + 3)
             {
                 // Still set from the write that ended the previous call. UnpWriteBuf writes nothing when a filter
                 // block that is not decoded completely yet starts at the write position: then go on decoding,
@@ -93,15 +91,7 @@ internal partial class Unpack
             var MainSlot = DecodeNumber(Inp, BlockTables.LD);
             if (MainSlot < 256)
             {
-                availableHistory = Math.Min(MaxWinSize, availableHistory + 1);
-                if (Fragmented)
-                {
-                    FragWindow[UnpPtr++] = (byte)MainSlot;
-                }
-                else
-                {
-                    Window[UnpPtr++] = (byte)MainSlot;
-                }
+                history.Put((byte)MainSlot);
                 continue;
             }
             if (MainSlot == 256)
@@ -109,7 +99,7 @@ internal partial class Unpack
                 var Filter = RentFilter();
                 if (
                     !await ReadFilterAsync(Inp, Filter, cancellationToken).ConfigureAwait(false)
-                    || !AddFilter(Filter)
+                    || !await AddFilterAsync(Filter, cancellationToken).ConfigureAwait(false)
                 )
                 {
                     ReturnFilter(Filter);
@@ -205,231 +195,89 @@ internal partial class Unpack
         return ReadCode != -1;
     }
 
-    private async ValueTask UnpWriteBufAsync(CancellationToken cancellationToken = default)
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask UnpWriteBufAsync(CancellationToken cancellationToken)
     {
-        var WrittenBorder = WrPtr;
-        var FullWriteSize = (UnpPtr - WrittenBorder) & MaxWinMask;
-        var WriteSizeLeft = FullWriteSize;
-        var NotAllFiltersProcessed = false;
-
-        for (var I = 0; I < Filters.Count; I++)
+        // Absolute offsets distinguish a future filter from one at the same
+        // physical location in the previous turn of the dictionary.
+        var processed = 0;
+        var end = history.Position;
+        foreach (var filter in Filters)
         {
-            var flt = Filters[I];
-            if (flt.Type == FILTER_NONE)
+            var start = filter.BlockStart;
+            if (start >= end)
             {
-                continue;
+                break;
             }
-
-            if (flt.NextWindow)
+            if (start < flushed || filter.BlockLength > history.Capacity)
             {
-                if (((flt.BlockStart - WrPtr) & MaxWinMask) <= FullWriteSize)
-                {
-                    flt.NextWindow = false;
-                }
-                continue;
+                throw new InvalidFormatException("Invalid RAR filter range.");
             }
-
-            var BlockStart = flt.BlockStart;
-            var BlockLength = flt.BlockLength;
-            if (((BlockStart - WrittenBorder) & MaxWinMask) < WriteSizeLeft)
+            await UnpWriteAreaAsync(start, cancellationToken).ConfigureAwait(false);
+            if (filter.BlockLength > end - start)
             {
-                if (WrittenBorder != BlockStart)
+                // Keep the incomplete filter's source bytes until its next write.
+                end = start;
+                break;
+            }
+            if (filter.BlockLength != 0)
+            {
+                var output = FilterWindow(filter);
+                if (output != null)
                 {
-                    await UnpWriteAreaAsync(WrittenBorder, BlockStart, cancellationToken)
+                    await UnpIO_UnpWriteAsync(output, 0, filter.BlockLength, cancellationToken)
                         .ConfigureAwait(false);
-                    WrittenBorder = BlockStart;
-                    WriteSizeLeft = (UnpPtr - WrittenBorder) & MaxWinMask;
                 }
-                if (BlockLength <= WriteSizeLeft)
-                {
-                    if (BlockLength > 0)
-                    {
-                        var BlockEnd = (BlockStart + BlockLength) & MaxWinMask;
-
-                        FilterSrcMemory = EnsureCapacity(
-                            FilterSrcMemory,
-                            checked((int)BlockLength)
-                        );
-                        var Mem = FilterSrcMemory;
-                        if (BlockStart < BlockEnd || BlockEnd == 0)
-                        {
-                            if (Fragmented)
-                            {
-                                FragWindow.CopyData(Mem, 0, BlockStart, BlockLength);
-                            }
-                            else
-                            {
-                                Buffer.BlockCopy(Window, (int)BlockStart, Mem, 0, (int)BlockLength);
-                            }
-                        }
-                        else
-                        {
-                            var FirstPartLength = MaxWinSize - BlockStart;
-                            if (Fragmented)
-                            {
-                                FragWindow.CopyData(Mem, 0, BlockStart, FirstPartLength);
-                                FragWindow.CopyData(Mem, FirstPartLength, 0, BlockEnd);
-                            }
-                            else
-                            {
-                                Buffer.BlockCopy(
-                                    Window,
-                                    (int)BlockStart,
-                                    Mem,
-                                    0,
-                                    (int)FirstPartLength
-                                );
-                                Buffer.BlockCopy(
-                                    Window,
-                                    0,
-                                    Mem,
-                                    (int)FirstPartLength,
-                                    (int)BlockEnd
-                                );
-                            }
-                        }
-
-                        var OutMem = ApplyFilter(Mem, BlockLength, flt);
-
-                        Filters[I].Type = FILTER_NONE;
-
-                        if (OutMem != null)
-                        {
-                            await UnpIO_UnpWriteAsync(OutMem, 0, BlockLength, cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-
-                        UnpSomeRead = true;
-                        WrittenFileSize += BlockLength;
-                        WrittenBorder = BlockEnd;
-                        WriteSizeLeft = (UnpPtr - WrittenBorder) & MaxWinMask;
-                    }
-                }
-                else
-                {
-                    // Current filter intersects the window write border, so we adjust
-                    // the window border to process this filter next time, not now.
-                    WrPtr = WrittenBorder;
-
-                    // Since Filter start position can only increase, we quit processing
-                    // all following filters for this data block and reset 'NextWindow'
-                    // flag for them.
-                    for (var J = I; J < Filters.Count; J++)
-                    {
-                        var fltj = Filters[J];
-                        if (fltj.Type != FILTER_NONE)
-                        {
-                            fltj.NextWindow = false;
-                        }
-                    }
-
-                    // Do not write data left after current filter now.
-                    NotAllFiltersProcessed = true;
-                    break;
-                }
+                WrittenFileSize += filter.BlockLength;
+                flushed += filter.BlockLength;
             }
+            processed++;
         }
-
-        var EmptyCount = 0;
-        for (var I = 0; I < Filters.Count; I++)
+        for (var i = 0; i < processed; i++)
         {
-            if (EmptyCount > 0)
-            {
-                Filters[I - EmptyCount] = Filters[I];
-            }
-
-            if (Filters[I].Type == FILTER_NONE)
-            {
-                ReturnFilter(Filters[I]);
-                EmptyCount++;
-            }
+            ReturnFilter(Filters[i]);
         }
-        if (EmptyCount > 0)
+        if (processed > 0)
         {
-            Filters.RemoveRange(Filters.Count - EmptyCount, EmptyCount);
+            Filters.RemoveRange(0, processed);
         }
-
-        if (!NotAllFiltersProcessed)
+        await UnpWriteAreaAsync(end, cancellationToken).ConfigureAwait(false);
+        writeBorder = Math.Min(history.Position + UNPACK_MAX_WRITE, flushed + history.Capacity);
+        if (writeBorder - history.Position < MAX_LZ_MATCH + 3)
         {
-            await UnpWriteAreaAsync(WrittenBorder, UnpPtr, cancellationToken).ConfigureAwait(false);
-            WrPtr = UnpPtr;
-        }
-
-        WriteBorder = (UnpPtr + Math.Min(MaxWinSize, UNPACK_MAX_WRITE)) & MaxWinMask;
-
-        if (
-            WriteBorder == UnpPtr
-            || WrPtr != UnpPtr
-                && ((WrPtr - UnpPtr) & MaxWinMask) < ((WriteBorder - UnpPtr) & MaxWinMask)
-        )
-        {
-            WriteBorder = WrPtr;
+            throw new InvalidFormatException("RAR filter leaves insufficient window space.");
         }
     }
 
-    private async ValueTask UnpWriteAreaAsync(
-        size_t StartPtr,
-        size_t EndPtr,
-        CancellationToken cancellationToken = default
-    )
+    private byte[] FilterWindow(UnpackFilter filter)
     {
-        if (EndPtr != StartPtr)
-        {
-            UnpSomeRead = true;
-        }
+        // Matches always refer to the original, unfiltered dictionary bytes.
+        var length = (int)filter.BlockLength;
+        FilterSrcMemory = EnsureCapacity(FilterSrcMemory, length);
+        history.CopyTo(filter.BlockStart, FilterSrcMemory.AsSpan(0, length));
+        return ApplyFilter(FilterSrcMemory, filter.BlockLength, filter);
+    }
 
-        if (EndPtr < StartPtr)
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask UnpWriteAreaAsync(long end, CancellationToken cancellationToken)
+    {
+        while (flushed < end)
         {
-            UnpAllBuf = true;
-        }
-
-        if (Fragmented)
-        {
-            var SizeToWrite = (EndPtr - StartPtr) & MaxWinMask;
-            while (SizeToWrite > 0)
+            var piece = history.Read(flushed, end - flushed);
+            var size = Math.Min(piece.Count, DestUnpSize - WrittenFileSize);
+            if (size > 0)
             {
-                var BlockSize = FragWindow.GetBlockSize(StartPtr, SizeToWrite);
-                FragWindow.GetBuffer(StartPtr, out var __buffer, out var __offset);
-                await UnpWriteDataAsync(__buffer, __offset, BlockSize, cancellationToken)
+                await UnpIO_UnpWriteAsync(
+                        piece.Array!,
+                        (uint)piece.Offset,
+                        (uint)size,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false);
-                SizeToWrite -= BlockSize;
-                StartPtr = (StartPtr + BlockSize) & MaxWinMask;
             }
+            flushed += piece.Count;
+            WrittenFileSize += piece.Count;
         }
-        else if (EndPtr < StartPtr)
-        {
-            await UnpWriteDataAsync(Window, StartPtr, MaxWinSize - StartPtr, cancellationToken)
-                .ConfigureAwait(false);
-            await UnpWriteDataAsync(Window, 0, EndPtr, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            await UnpWriteDataAsync(Window, StartPtr, EndPtr - StartPtr, cancellationToken)
-                .ConfigureAwait(false);
-        }
-    }
-
-    private async ValueTask UnpWriteDataAsync(
-        byte[] Data,
-        size_t offset,
-        size_t Size,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (WrittenFileSize >= DestUnpSize)
-        {
-            return;
-        }
-
-        var WriteSize = Size;
-        var LeftToWrite = DestUnpSize - WrittenFileSize;
-        if (WriteSize > LeftToWrite)
-        {
-            WriteSize = (size_t)LeftToWrite;
-        }
-
-        await UnpIO_UnpWriteAsync(Data, offset, WriteSize, cancellationToken).ConfigureAwait(false);
-        WrittenFileSize += Size;
     }
 
     private async ValueTask<bool> ReadBlockHeaderAsync(

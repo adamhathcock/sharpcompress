@@ -54,6 +54,7 @@ internal sealed partial class Unpack : BitInput
         }
 
         base.Dispose();
+        history?.Dispose();
         if (Window != null)
         {
             ArrayPool<byte>.Shared.Return(Window);
@@ -305,7 +306,6 @@ internal sealed partial class Unpack : BitInput
             // Non-solid entries start with empty tables; solid entries inherit them.
             BlockTables.Reset();
             UnpPtr = WrPtr = 0;
-            WriteBorder = Math.Min(MaxWinSize, UNPACK_MAX_WRITE) & MaxWinMask;
         }
 
         // Filters never share several solid files, so we can safely reset them

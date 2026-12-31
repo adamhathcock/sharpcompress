@@ -168,13 +168,9 @@ if (Decoded!=NULL)
 internal class UnpackFilter
 {
     internal byte Type;
-    internal uint BlockStart;
+    internal long BlockStart;
     internal uint BlockLength;
     internal byte Channels;
-
-    //  uint Width;
-    //  byte PosR;
-    internal bool NextWindow;
 };
 
 internal class AudioVariables // For RAR 2.0 archives only.
@@ -286,8 +282,6 @@ internal partial class Unpack
 
     private UnpackBlockHeader BlockHeader;
     private readonly UnpackBlockTables BlockTables = new();
-
-    private size_t WriteBorder;
 
     private byte[] Window;
 

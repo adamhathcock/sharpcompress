@@ -83,7 +83,11 @@ internal partial class Unpack : IRarUnpack
         this.fileHeader = fileHeader;
         this.readStream = readStream;
         this.writeStream = writeStream;
-        if (!fileHeader.IsStored)
+        if (fileHeader.IsRar5 && !fileHeader.IsStored)
+        {
+            InitWindow5(fileHeader.WindowSize, fileHeader.IsSolid);
+        }
+        else if (!fileHeader.IsStored)
         {
             Init(fileHeader.WindowSize, fileHeader.IsSolid);
         }
