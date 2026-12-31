@@ -85,3 +85,32 @@ Same machine, 22 logical processors:
   the time changed from 363 to 392 ms. Sequential extraction took 2,017 ms and 167 MiB.
 - The peak is higher than the limit because a window grows by doubling, and the smaller buffers
   stay in the pool.
+
+## Async LZMA with bounded input larger than 64 KiB
+
+Apple M4, 10 cores, macOS 27.3, SDK 10.0.405, .NET 10.0.16, Release, default
+tiering. Baseline `f54cae1e` versus reusing the fast decoder between async
+refills. Parallelism remains opt-in. These measurements use recreated archives
+and are separate from the Windows results above.
+
+| Archive | Sequential async before / after | Parallel async before / after | Parallel sync before / after |
+| --- | ---: | ---: | ---: |
+| ZIP LZMA, 16 × 4 MiB | 1,713 / 800 ms | 310 / 147 ms | 167 / 140 ms |
+| 7z LZMA, 8 × 32 MiB, one folder each | 5,833 / 2,657 ms | 1,021 / 539 ms | 440 / 441 ms |
+| 7z LZMA2, one 32 MiB file | 403 / 412 ms | 151 / 165 ms | 114 / 111 ms |
+
+A temporary harness timed archive open, extraction to disk and disposal.
+Each median covers six extractions in two fresh processes with reversed order.
+Warm-ups checked filenames and SHA-256 hashes against the source files. 7-Zip
+26.01 compressed C# source mixed with 25% random bytes. A second comparison
+with 12 samples per build measured parallel async 7z LZMA at 1,005 / 475 ms
+and LZMA2 at 143 / 138 ms. The LZMA2 difference changed direction. The sync
+decoder was unchanged.
+
+Keep the existing pooled `ValueTask` builders. In a separate 4 MiB raw LZMA
+probe with 4 KiB reads, inline completion allocated 624 bytes with either
+builder on the new path. With a yield on each read, typical warm allocations
+were about 44–52 KiB with pooling and 154–170 KiB without it, with occasional
+large outliers. Adding pooling to the output window methods showed no
+consistent benefit on the baseline. The decoder still requests at most
+64 KiB of compressed input storage at a time.
