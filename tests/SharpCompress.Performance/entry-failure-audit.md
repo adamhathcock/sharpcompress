@@ -243,6 +243,59 @@ an error and returned only the entries before the damage. This affected TAR, RAR
 ZIP and 7z through `Entries`, and RAR and 7z through `EntriesAsync`. The entry
 caches now repeat the first error. `DamagedArchiveListingTests` covers each format.
 
+### ZIP decoder ownership
+
+Two 100,000-byte entries were read at `2b3940a8` through Archive and Reader, sync
+and async, completely and partly. A counting provider recorded each decoder.
+
+| Layout from `ZipWriter` | Bytes and next header | Decoders disposed before | Now |
+| --- | --- | --- | --- |
+| Classic and ZIP64, seekable output | Correct | Once each | Once each |
+| Data descriptor, non-seekable output | Correct | Never | Once each |
+
+The non-disposing wrapper around descriptor entries affected every compression
+method except the built-in ZStandard decoder. For PPMd it also kept the dictionary
+out of the volume cache. The wrapper now owns the decoder, and the packed stream
+below it still keeps the source open. `ZipDecoderDisposalTests` covers PPMd with
+both `LeaveStreamOpen` values and checks that two entries use the same dictionary.
+
+### Cut ZIP archive that contains a stored ZIP
+
+`Zip.none.issue86.zip`, cut to between 60% and 90%, opens as an archive with one entry
+instead of seven and no error. It contains another ZIP file stored without
+compression. When the outer directory is missing, the search from the end finds the
+directory of the inner file. The result is a valid archive, so this stays as it is.
+
+### RAR decoder coverage
+
+An instrumented copy of the library recorded which single-volume RAR fixtures reach
+the older decoders.
+
+| Path | Fixture |
+| --- | --- |
+| PPMd H, paused and resumed, solid | Only `Rar4.mixed.ppm_solid.rar`, entries 1 to 3 |
+| RAR 2.0 audio | None. `Rar.Audio_program.rar` uses a filter instead |
+
+`RarLegacyAudioTests` builds a RAR 2.0 audio stream with one channel. It checks that
+one long entry and two solid entries give the same bytes for several read sizes.
+It does not compare the result with unrar, and does not cover several channels.
+
+Existing tests cover short and long RAR5 entries with different tables
+(`RarMixedArchiveTests`, `RarUnpackScratchTests`), split and encrypted entries
+(`RarCryptoWrapperTests`), checksums (`RarCrcExtractionTests`), and partial reads
+(`RarPartialReadTests`).
+
+A corruption probe changed or cut 42 RAR fixtures in 1,105 random ways, with
+`CheckCrc` on. Archive and Reader, sync and async, never returned wrong bytes for an
+entry with a stored checksum, and none stopped responding. Remaining limits:
+
+- A changed bit at offset 245 of `Rar.malformed_512byte.rar` gives a
+  `NullReferenceException` from Reader.
+- Random bytes at offset 57,199 of `Rar.encrypted_filesAndHeader.rar` give an
+  `OverflowException`.
+- For some cut headers, sync throws `EndOfStreamException` where async throws
+  `IncompleteArchiveException`.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies

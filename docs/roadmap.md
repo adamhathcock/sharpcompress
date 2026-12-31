@@ -1,8 +1,7 @@
 # SharpCompress 0.51 stabilization and maintainability roadmap
 
-**Next: reproduce the [unreported short reads](#release-risks) on the release
-candidate.** Resolve confirmed correctness failures before starting new
-performance experiments.
+**Next: run [release validation](#release-validation) on the candidate.** Resolve any
+new correctness failure before starting performance experiments.
 
 ## Work order
 
@@ -14,7 +13,7 @@ the supporting tests, measurements or release decision.
 | --- | --- | --- |
 | 1. [Consolidate the roadmap](#completed-phases) | Complete | Contributors can find open risks, evidence and verification steps in one place. |
 | 2. [Reconcile public documentation](#completed-phases) | Complete | Callers can find upgrade instructions and examples for the reviewed behavior changes. |
-| 5. [Resolve correctness risks](#release-risks) | Next | Each confirmed problem has a regression and a fix or a documented release decision. |
+| 5. [Resolve correctness risks](#release-risks) | Complete | Each confirmed problem has a regression and a fix or a documented release decision. |
 | 3. [Review reflection](#reflection-policy) | Open | Private access has a documented reason and the tests still cover ownership and reuse. |
 | 4. [Audit optimization complexity](#optimization-review) | Open | Each optimization has a decision backed by reproducible evidence. |
 | 6. [Improve contribution guidance](#planning-guidance) | In progress | Contributors have a short planning checklist and a worked example. |
@@ -38,20 +37,9 @@ or link the release decision and remaining risk if deferred.
   A solid entry opened directly from `RarArchive` after a partly read or skipped
   one can return wrong bytes when `CheckCrc` is off. See the
   [decision and results](../tests/SharpCompress.Performance/entry-failure-audit.md#solid-rar-entries-opened-directly).
-- [ ] **ZIP PPMd ownership.** `ZipFilePart` wraps descriptor and ZIP64
-  decoders in a non-disposing stream. `PpmdI1LifetimeTests` checks the cache
-  directly and `ZipFilePartTests` covers volume isolation and closure.
-  Trace actual disposal and dictionary identity for two same-size
-  entries in classic ZIP, ZIP64 and non-seekable writer output through
-  Archive and Reader, sync and async. Check bytes, next header and both
-  `LeaveStreamOpen` settings. If disposal is missing, release the decoder
-  exactly once while keeping the source available for the descriptor.
-- [ ] **RAR decoder coverage.** #1590 and #1591 cover encrypted padding and
-  split volumes. Alternate RAR5 tables and short/long entries,
-  including malformed, split and solid inputs. Check checksums, cancellation
-  and early close in both APIs. Identify fixtures that actually exercise RAR
-  PPMd H and legacy audio suspension across solid continuation. Keep the
-  [prefix and full-read controls](../tests/SharpCompress.Performance/partial-read-results.md#acceptance-checks).
+- [x] **RAR errors for malformed input.** Damage is always reported, but two rare
+  cases use `NullReferenceException` or `OverflowException`. See the
+  [remaining limits](../tests/SharpCompress.Performance/entry-failure-audit.md#rar-decoder-coverage).
 
 ## Release validation
 
