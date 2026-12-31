@@ -32,7 +32,14 @@ public partial class RarArchiveEntry
         catch
         {
             // Initialization can fail before the caller can dispose the pooled stream buffers.
-            await stream.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Preserve the initialization failure.
+            }
             throw;
         }
     }

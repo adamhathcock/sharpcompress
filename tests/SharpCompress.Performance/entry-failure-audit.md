@@ -197,6 +197,13 @@ The same cuts exposed two more silent losses at `e2fcbafd`, in sync and async.
 A cut between two entries stays undetectable in formats without a required end
 marker. `EntryStreamFaultTests` covers both fixes.
 
+### Failed RAR entry opens
+
+`RarArchiveEntry` released its stream after a failed open, but an exception from
+that cleanup replaced the original one, in sync and async. Now the original
+exception is kept. `RarArchiveEntryStreamTests` fails the read and the disposal
+together for RAR4 and RAR5, and checks that the decryptor is disposed once.
+
 ## Phase 2: failure and disposal contract
 
 This section defines the target behavior for the remaining phases. It applies

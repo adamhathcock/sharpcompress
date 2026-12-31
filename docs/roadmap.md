@@ -34,11 +34,6 @@ open risk, record the revision, fixture, API, expected and observed behavior,
 and regression test in the relevant report. Remove the item here once verified,
 or link the release decision and remaining risk if deferred.
 
-- [ ] **RAR entry ownership.** [`RarArchiveEntry`](../src/SharpCompress/Archives/Rar/RarArchiveEntry.cs)
-  calls `Initialize()` without cleanup on failure. The
-  [async catch](../src/SharpCompress/Archives/Rar/RarArchiveEntry.Async.cs) can lose the initialization exception
-  if disposal throws. Test both failures together, dispose once and preserve
-  the original exception.
 - [ ] **Solid RAR continuation.** The partial reads in
   [RarMixedArchiveTests](../tests/SharpCompress.Test/Rar/RarMixedArchiveTests.cs)
   use Reader. Close a partly read entry opened directly through the Archive API
