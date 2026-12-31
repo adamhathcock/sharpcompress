@@ -182,7 +182,9 @@ internal sealed partial class TarHeader
             // Check header checksum while the header buffer is still owned by this reader.
             if (!checkChecksum(buffer))
             {
-                return false;
+                // checkChecksum accepts an all-zero block, so this block has data. Treating it
+                // as the end of the archive hid damaged headers and dropped the entries after them.
+                throw new InvalidFormatException("Invalid TAR header checksum.");
             }
 
             Name = DecodeNullTerminated(buffer, 0, 100);
