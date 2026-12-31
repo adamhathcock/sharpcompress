@@ -138,7 +138,9 @@ archive.WriteToDirectory(
 );
 ```
 
-Extract into a dedicated directory so you can discard it if `ExtractionException` is thrown. Use a filesystem quota as well if you need to cap overall disk use, including filesystem metadata.
+Extract into a dedicated directory so you can discard it if `ExtractionException` is thrown. For a hard disk usage limit, apply quotas to both the destination and the system temporary directory.
+
+Leave `ReaderOptions.EnableParallelism` disabled for untrusted 7z archives to avoid buffering entire decoded folders on disk. If you enable parallelism, set `ReaderOptions.MaxSevenZipParallelFolderBytes` when opening the archive to control temporary storage per folder (default 256 MiB). Larger folders decode sequentially. Concurrent decodes can each use up to this amount, even with a smaller extraction output limit.
 
 ### Iterate over all files from a Rar file using RarArchive
 

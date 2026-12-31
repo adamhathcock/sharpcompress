@@ -45,6 +45,7 @@ public partial class SevenZipArchive
             _database = await reader
                 .ReadDatabaseAsync(new PasswordProvider(ReaderOptions.Password), cancellationToken)
                 .ConfigureAwait(false);
+            _database.MaxParallelFolderBytes = ReaderOptions.MaxSevenZipParallelFolderBytes;
         }
     }
 

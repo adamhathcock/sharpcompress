@@ -192,6 +192,10 @@ a password.
 supported parallel operations, including 7z LZMA2 decoding and forward-only
 WinZip AES key derivation.
 
+`ReaderOptions.MaxSevenZipParallelFolderBytes` limits temporary storage per
+parallel 7z folder decode to 256 MiB by default. Larger folders decode
+sequentially. Set it to zero to disable parallel 7z folder decoding.
+
 `WriterOptions.EnableParallelism` and `WithEnableParallelism(...)` are also
 available. The writer setting currently has no effect.
 

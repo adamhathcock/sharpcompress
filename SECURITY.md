@@ -25,4 +25,11 @@ example that reproduces the problem without exposing sensitive data.
 
 Set `ExtractionOptions.MaxEntryBytes` and `MaxTotalBytes` to limit the output
 of each entry and the combined output of a single extraction call. Both are
-unlimited by default. See the [usage guide](docs/USAGE.md) for examples.
+unlimited by default. These limits count bytes copied to the destination.
+They do not bound decoder CPU time, memory, or temporary storage.
+
+For untrusted 7z archives, leave `ReaderOptions.EnableParallelism` disabled
+(the default) to avoid buffering decoded folders in temporary files. If you
+enable it, `ReaderOptions.MaxSevenZipParallelFolderBytes` limits each such
+file to 256 MiB by default. See the [usage guide](docs/USAGE.md#limit-output-when-extracting-untrusted-archives)
+for examples.
