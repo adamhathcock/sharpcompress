@@ -22,7 +22,10 @@ internal partial class RarCrcStream : RarStream, IEntryChecksum
     {
         this._readStream = readStream;
         _key = fileHeader.FileName;
-        _disableCrc = fileHeader.IsEncrypted;
+        // RAR 2.9 - 4.x stores the plain CRC32 of encrypted files, and it is the only way to
+        // detect a wrong password there. RAR5 can store checksums tweaked with the encryption
+        // key, which is not done here; RAR5 has a password check value for wrong passwords.
+        _disableCrc = fileHeader.IsEncrypted && fileHeader.IsRar5;
         ResetCrc();
     }
 
