@@ -34,6 +34,10 @@ public partial class SharpCompressStream
     public static SharpCompressStream CreateNonDisposing(Stream stream) =>
         new(stream, leaveStreamOpen: true, passthrough: true, bufferSize: null);
 
+    // As CreateNonDisposing, but disposing the wrapper also disposes the stream.
+    internal static SharpCompressStream CreateOwning(Stream stream) =>
+        new(stream, leaveStreamOpen: false, passthrough: true, bufferSize: null);
+
     /// <summary>
     /// Creates a <see cref="SharpCompressStream"/> that supports recording and rewinding over
     /// <paramref name="stream"/>, choosing the most efficient strategy based on the stream's

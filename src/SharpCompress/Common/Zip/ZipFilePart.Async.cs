@@ -39,7 +39,8 @@ internal abstract partial class ZipFilePart
         }
         if (LeaveStreamOpen)
         {
-            return SharpCompressStream.CreateNonDisposing(decompressionStream);
+            // The crypto stream already keeps the source open for the data descriptor.
+            return SharpCompressStream.CreateOwning(decompressionStream);
         }
         return decompressionStream;
     }

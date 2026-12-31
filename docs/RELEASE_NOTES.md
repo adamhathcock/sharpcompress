@@ -10,6 +10,8 @@ replacements and target framework changes. Check these behaviors before upgradin
 - [TAR saves](API_CHANGES_0.50_TO_0.51.md#tar-metadata) preserve links. Review
   [source positions and sizes](API_CHANGES_0.50_TO_0.51.md#tar-source-streams)
   and handle [truncation during reads or disposal](API_CHANGES_0.50_TO_0.51.md#truncated-tar-entries-and-reader-failures).
+- ZIP entries with a data descriptor now release their decoder when the entry is
+  closed, so PPMd entries can reuse one dictionary.
 - [Listing a damaged archive again](API_CHANGES_0.50_TO_0.51.md#listing-a-damaged-archive-again)
   repeats the error instead of returning a partial list.
 - [Truncated entries of ZIP, RAR, ARJ, ACE, ARC and GZip files](API_CHANGES_0.50_TO_0.51.md#truncated-entries-of-other-formats)
