@@ -12,7 +12,10 @@ namespace SharpCompress.Test.Rar;
 
 public class Rar7Tests : TestBase
 {
-    // RAR 7.22, generated as described in docs/rar7.md. Hashes are of the inputs.
+    // For first.txt and second.txt, use start = 0 and 100 respectively (Python 3):
+    // ''.join(f'record {i:04d}: value {i*i%997:03d}\n' for i in range(start, start+500)).encode('ascii')
+    // RAR 7.22: rar a -cfg- -s -ds -qo- Rar7.solid.rar first.txt second.txt
+    // Hashes are of the inputs. Recheck header offsets if regenerating the fixture.
     private static readonly (string Name, string Sha256)[] Files =
     [
         ("first.txt", "2f9a540f7c35db865f6d88765c4f0d3d11fd28aa144f7543cb9d9f7deb7c1ae0"),

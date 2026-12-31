@@ -51,7 +51,7 @@
 
 ### Rar Format Notes
 
-- RAR 7.22 solid archives using RAR5 compression version 0 have been tested with a 1 MiB dictionary through both read APIs. The default RAR5 dictionary limit is 64 MiB. Version 1 compression and its extended dictionary fields are unsupported. See the [fixture details](rar7.md#verified-sample).
+- RAR 7.22 solid archives using RAR5 compression version 0 have been tested with a 1 MiB dictionary through both read APIs. The default RAR5 dictionary limit is 64 MiB. Version 1 compression and its extended dictionary fields are unsupported.
 
 - RAR 2.9 extraction supports built-in filters only. Custom RAR VM programs raise `NotSupportedException`.
 - [Entry checksum validation](API.md#rar-entry-integrity) covers encrypted RAR 2.9–4.x files by default. Encrypted RAR5 files skip payload checksum validation.

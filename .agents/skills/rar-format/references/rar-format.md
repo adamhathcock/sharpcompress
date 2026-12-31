@@ -279,7 +279,7 @@ RAR5 file compression information is a packed vint bit field:
 | `0x3c00` | Version 0 dictionary exponent: 0 means 128 KiB, 1 means 256 KiB, through 15 meaning 4 GiB |
 
 RAR 7.22 can write version 0. `Rar7.solid.rar` exercises method 3 with a
-1 MiB window and solid continuation (see `docs/rar7.md`). `DictionarySizeLimits.Rar5`
+1 MiB window and solid continuation (see `Rar7Tests.cs`). `DictionarySizeLimits.Rar5`
 defaults to 64 MiB. Check each entry's low six bits. Version 1 uses an extended
 exponent (`0x7c00`), fraction (`0xf8000`) and optional version 0 decoder flag
 (`0x100000`); SharpCompress does not support these version 1 headers.
