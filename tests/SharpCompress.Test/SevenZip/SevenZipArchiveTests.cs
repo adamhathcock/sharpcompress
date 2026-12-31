@@ -573,11 +573,32 @@ public class SevenZipArchiveTests : ArchiveTests
     }
 
 #if !LEGACY_DOTNET
-    [Fact]
-    public void SevenZipArchive_EnableParallelism_OptInEngagesParallelDecodePath()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SevenZipArchive_EnableParallelism_OptInEngagesParallelDecodePath(
+        bool multipleChunksPerBlock
+    )
     {
         var archivePath = Path.Combine(SCRATCH_FILES_PATH, "parallel-decode-optin.7z");
-        var payload = CreateParallelDecodeTestArchive(archivePath);
+        byte[] payload;
+        if (multipleChunksPerBlock)
+        {
+            // Each byte has four random bits. A 2 MiB block compresses to about 1 MiB, which
+            // needs many LZMA2 chunks because one chunk holds at most 64 KiB.
+            payload = new byte[5_000_000];
+            new Random(1672).NextBytes(payload);
+            for (var i = 0; i < payload.Length; i++)
+            {
+                payload[i] &= 0x0F;
+            }
+            WriteParallelDecodeTestArchive(archivePath, payload);
+            Assert.InRange(new FileInfo(archivePath).Length, 1, payload.Length * 3 / 4);
+        }
+        else
+        {
+            payload = CreateParallelDecodeTestArchive(archivePath);
+        }
 
         Assert.Equal(
             payload,
@@ -642,6 +663,12 @@ public class SevenZipArchiveTests : ArchiveTests
             payload[i] = (byte)(i % 7);
         }
 
+        WriteParallelDecodeTestArchive(archivePath, payload);
+        return payload;
+    }
+
+    private static void WriteParallelDecodeTestArchive(string archivePath, byte[] payload)
+    {
         using var archiveStream = File.Create(archivePath);
         using var writer = new SevenZipWriter(
             archiveStream,
@@ -656,7 +683,6 @@ public class SevenZipArchiveTests : ArchiveTests
         );
         using var source = new MemoryStream(payload);
         writer.Write("payload.bin", source, TestTime.Utc);
-        return payload;
     }
 
     private static byte[] ReadSinglePayloadEntry(
