@@ -281,6 +281,9 @@ RAR5 file compression information is a packed vint bit field:
 | `0xf8000` | Version 1 fraction F: add `(base / 32) * F` bytes; format maximum 1 TiB |
 | `0x100000` | Version 1 compatibility flag: decode with the version 0 distance alphabet |
 
+RAR 7.22 can write version 0. `Rar7.solid.rar` exercises method 3 with a
+1 MiB window and solid continuation (see `Rar7Tests.cs`).
+
 `FileHeader.ParseCompressionInfo` stores `CompressionVersion` separately from
 `CompressionAlgorithm` (50 for version 0 or compatibility, 51 for native).
 `UnpackV2017` selects 64 or 80 distance codes per entry. Preserve solid history

@@ -694,8 +694,8 @@ allocating dictionaries/windows or PPMd models. Defaults are 4 MiB for RAR4,
 128 MiB for Zstandard streaming windows. A tiny RAR5 entry therefore cannot rent
 a 256 MiB or 1 GiB window under the default settings.
 
-RAR 7 entries use the same `DictionarySizeLimits.Rar5` setting in both
-compatibility and native mode. For a trusted archive requiring a 128 MiB
+RAR 7 entries use the same `DictionarySizeLimits.Rar5` setting for version 0
+and both version 1 modes. For a trusted archive requiring a 128 MiB
 dictionary, set `DictionarySizeLimits.Rar5 = 128L << 20;` at startup if
 your memory budget allows it. The decoder checks the declared size against
 the limit before extraction, with a minimum allocation of 256 KiB. It adds

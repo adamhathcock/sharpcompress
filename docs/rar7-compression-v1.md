@@ -1,8 +1,8 @@
 # RAR 7: compression version 1 read support
 
 **Status:** all four phases implemented. [PR #1689](https://github.com/adamhathcock/sharpcompress/pull/1689)
-verifies a RAR 7.22 solid archive using compression version 0. Use that fixture
-as a regression control once available. This work covers the two version 1
+verifies a RAR 7.22 solid archive using compression version 0. That fixture
+serves as a regression control. This work covers the two version 1
 modes. Keep RAR5 signature detection, the read-only API and the default 64 MiB
 `DictionarySizeLimits.Rar5` unchanged.
 
