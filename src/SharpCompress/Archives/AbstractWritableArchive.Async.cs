@@ -119,7 +119,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     public async ValueTask RemoveEntryAsync(TEntry entry)
     {
-        if (MarkRemoved(entry))
+        if (MarkRemoved(entry) && !TryRemoveModifiedEntry(entry))
         {
             await RebuildModifiedCollectionAsync().ConfigureAwait(false);
         }

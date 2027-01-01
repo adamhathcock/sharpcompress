@@ -41,7 +41,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
     }
 
     private readonly List<TEntry> newEntries = new();
-    private readonly List<TEntry> removedEntries = new();
+    private readonly HashSet<TEntry> removedEntries = new();
     private readonly List<TEntry> originalEntries = new();
     private readonly LazyReadOnlyCollection<TEntry> originalEntriesView;
     private bool originalEntriesLoaded;
@@ -116,6 +116,17 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         return true;
     }
 
+    private bool TryRemoveModifiedEntry(TEntry entry)
+    {
+        if (!modifiedEntriesCurrent || pauseRebuilding)
+        {
+            return false;
+        }
+        newEntries.Remove(entry);
+        modifiedEntries.Remove(entry);
+        return true;
+    }
+
     private IEnumerable<TEntry> LoadOriginalEntries(int index = 0)
     {
         while (true)
@@ -168,7 +179,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
 
     public void RemoveEntry(TEntry entry)
     {
-        if (MarkRemoved(entry))
+        if (MarkRemoved(entry) && !TryRemoveModifiedEntry(entry))
         {
             RebuildModifiedCollection();
         }
@@ -203,7 +214,7 @@ public abstract partial class AbstractWritableArchive<TEntry, TVolume, TOptions>
         return true;
     }
 
-    private protected IReadOnlyList<TEntry> RemovedEntries => removedEntries;
+    private protected HashSet<TEntry> RemovedEntries => removedEntries;
 
     // The original entries read so far, including removed ones.
     private protected IReadOnlyList<TEntry> LoadedOriginalEntries => originalEntries;

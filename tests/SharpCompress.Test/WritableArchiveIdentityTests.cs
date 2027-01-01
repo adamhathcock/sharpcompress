@@ -204,6 +204,56 @@ public class WritableArchiveIdentityTests
     }
 
     [Theory]
+    [InlineData(ArchiveType.Zip, false)]
+    [InlineData(ArchiveType.Zip, true)]
+    [InlineData(ArchiveType.Tar, false)]
+    [InlineData(ArchiveType.Tar, true)]
+    public async Task Repeated_Removals_Keep_The_Live_Collection_And_Saved_Entries(
+        ArchiveType type,
+        bool useAsync
+    )
+    {
+        using var input = CreateArchive(type, "a", "b", "c", "d");
+        using var archive = ArchiveFactory.OpenArchive(input, ReaderOptions.ForExternalStream);
+        var writable = (IWritableArchive)archive;
+        var asyncWritable = (IWritableAsyncArchive)archive;
+        foreach (var name in new[] { "e", "f", "g" })
+        {
+            writable.AddEntry(name, new MemoryStream(new byte[] { 1 }), true);
+        }
+        var view = archive.Entries;
+        var entries = view.ToDictionary(e => e.Key!);
+        var expected = entries.Keys.ToList();
+        foreach (var name in new[] { "f", "b", "g", "a", "b", "f" })
+        {
+            if (useAsync)
+            {
+                await asyncWritable.RemoveEntryAsync(entries[name]);
+            }
+            else
+            {
+                writable.RemoveEntry(entries[name]);
+            }
+            expected.Remove(name);
+            Assert.Equal(expected, view.Select(e => e.Key));
+            Assert.Equal(
+                expected,
+                (await asyncWritable.EntriesAsync.ToListAsync()).Select(e => e.Key)
+            );
+        }
+        writable.AddEntry("b", new MemoryStream(new byte[] { 2 }), true);
+        Assert.Throws<ArchiveException>(() => writable.AddDirectoryEntry("c"));
+        expected.Add("b");
+        Assert.Equal(expected, view.Select(e => e.Key));
+
+        using var output = new MemoryStream();
+        await Save(archive, output, useAsync);
+        output.Position = 0;
+        using var saved = ArchiveFactory.OpenArchive(output, ReaderOptions.ForExternalStream);
+        Assert.Equal(expected, saved.Entries.Select(e => e.Key));
+    }
+
+    [Theory]
     [InlineData(ArchiveType.Zip)]
     [InlineData(ArchiveType.Tar)]
     public async Task Partially_Consumed_Loaders_Resume_From_The_Shared_Cache(ArchiveType type)
