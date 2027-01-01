@@ -372,7 +372,7 @@ else
 }
 ```
 
-`DetectArchive` does not enumerate entries. It reports both Archive and Reader API availability; reader-only formats include Ace, Arc, Arj, Cab, standalone LZW, and compressed TAR wrappers.
+`DetectArchive` does not enumerate entries. It reports both Archive and Reader API availability; reader-only formats include Ace, Arc, Arj, Cab, standalone LZW, BZip2, LZip, XZ and Zstandard, and compressed TAR wrappers.
 
 ### Inspect archive metadata
 

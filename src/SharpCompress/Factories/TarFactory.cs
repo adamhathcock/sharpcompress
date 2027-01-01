@@ -536,6 +536,8 @@ public class TarFactory
         {
             if (!transferred)
             {
+                // The next factory has to read the stream from the start again.
+                (stream as SharpCompressStream)?.TakeRecording(sharpCompressStream);
                 sharpCompressStream.Dispose();
             }
         }
@@ -618,6 +620,8 @@ public class TarFactory
         {
             if (!transferred)
             {
+                // The next factory has to read the stream from the start again.
+                (stream as SharpCompressStream)?.TakeRecording(sharpCompressStream);
                 await sharpCompressStream.DisposeAsync().ConfigureAwait(false);
             }
         }

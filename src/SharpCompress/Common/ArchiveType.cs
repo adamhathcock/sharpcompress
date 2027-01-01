@@ -12,4 +12,8 @@ public enum ArchiveType
     Ace,
     Lzw,
     Cab,
+    BZip2,
+    LZip,
+    Xz,
+    ZStandard,
 }

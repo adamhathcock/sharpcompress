@@ -816,6 +816,10 @@ ArchiveType.Arj
 ArchiveType.Ace
 ArchiveType.Lzw
 ArchiveType.Cab
+ArchiveType.BZip2      // Single file, not a TAR (read-only)
+ArchiveType.LZip       // Single file, not a TAR (read-only)
+ArchiveType.Xz         // Single file, not a TAR (read-only)
+ArchiveType.ZStandard  // Single file, not a TAR (read-only)
 ```
 
 ---

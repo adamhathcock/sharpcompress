@@ -19,6 +19,10 @@ public abstract class Factory : IFactory
         RegisterFactory(new TarFactory()); //put tar before most
         RegisterFactory(new GZipFactory());
         RegisterFactory(new LzwFactory());
+        foreach (var factory in SingleFileFactory.CreateAll())
+        {
+            RegisterFactory(factory);
+        }
         RegisterFactory(new ArcFactory());
         RegisterFactory(new ArjFactory());
         RegisterFactory(new AceFactory());

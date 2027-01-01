@@ -292,7 +292,7 @@ internal sealed partial class ArchiveInspector
         {
             this.detection = detection;
             if (
-                detection.ContainerType == ArchiveType.Lzw
+                HasNoSizes
                 || (
                     detection.ContainerType == ArchiveType.Tar
                     && detection.OuterCompressionType is not null
@@ -302,11 +302,20 @@ internal sealed partial class ArchiveInspector
                 compressedPayloadSize = null;
                 limitations |= ArchiveInformationLimitations.UnavailableMetadata;
             }
-            if (detection.ContainerType == ArchiveType.Lzw)
+            if (HasNoSizes)
             {
                 uncompressedPayloadSize = null;
             }
         }
+
+        // The entries of these single file formats report a size of zero.
+        private bool HasNoSizes =>
+            detection.ContainerType
+                is ArchiveType.Lzw
+                    or ArchiveType.BZip2
+                    or ArchiveType.LZip
+                    or ArchiveType.Xz
+                    or ArchiveType.ZStandard;
 
         public long EntryCount { get; private set; }
 
@@ -321,11 +330,7 @@ internal sealed partial class ArchiveInspector
                 deferredSizeEntryCount++;
             }
 
-            if (
-                detection.ContainerType == ArchiveType.Lzw
-                || hasDeferredSizes
-                || !TryGetSize(entry, out var size)
-            )
+            if (HasNoSizes || hasDeferredSizes || !TryGetSize(entry, out var size))
             {
                 entriesWithUnknownSizeCount++;
                 uncompressedPayloadSize = null;

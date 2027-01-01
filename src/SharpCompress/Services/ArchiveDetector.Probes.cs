@@ -28,6 +28,7 @@ internal sealed partial class ArchiveDetector
         {
             GZipFactory => CompressionType.GZip,
             LzwFactory => CompressionType.Lzw,
+            SingleFileFactory singleFile => singleFile.CompressionType,
             _ => null,
         };
 
