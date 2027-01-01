@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
 using SharpCompress.IO;
+using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using SharpCompress.Writers.Tar;
 using Xunit;
@@ -140,6 +141,41 @@ public class TarWriterShortSourceTests
         output.Position = 0;
         using var archive = TarArchive.OpenArchive(output);
         Assert.Equal(300_000, Assert.Single(archive.Entries).Size);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tar_Write_Reads_Parts_Discovered_During_Copy(bool useAsync)
+    {
+        using var first = new MemoryStream(new byte[] { 1, 2, 3 });
+        using var second = new MemoryStream(new byte[] { 4, 5, 6 });
+        using var source = new SourceStream(
+            first,
+            index => index == 1 ? second : null,
+            ReaderOptions.ForExternalStream
+        );
+        Assert.Equal(3, source.Length);
+
+        using var output = new MemoryStream();
+        using (var writer = new TarWriter(output, new TarWriterOptions(CompressionType.None, true)))
+        {
+            if (useAsync)
+            {
+                await writer.WriteAsync("parts.bin", source, null, 6);
+            }
+            else
+            {
+                writer.Write("parts.bin", source, null, 6);
+            }
+        }
+
+        output.Position = 0;
+        using var archive = TarArchive.OpenArchive(output);
+        using var payload = Assert.Single(archive.Entries).OpenEntryStream();
+        using var data = new MemoryStream();
+        payload.CopyTo(data);
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, data.ToArray());
     }
 
     [Theory]

@@ -210,12 +210,15 @@ whole stream or supply the exact byte count to copy. Zero writes an empty file.
 A non-seekable source requires an explicit size or the writer throws
 `ArgumentException`.
 
-A short source throws `ArchiveOperationException`. If the source is seekable, the
-writer compares the size with the remaining bytes first and writes nothing on
-failure, so you can continue with other entries. A non-seekable source, a
-`SharpCompressStream` or a source that shrinks during the copy can fail after the
-header is written. If the output has grown, discard the incomplete archive;
-disposing the writer cannot repair the entry.
+A short source throws `ArchiveOperationException`. For seekable sources with a
+known length, the writer checks the remaining bytes before writing the header.
+If that check fails, you can continue with other entries.
+
+A multipart `SourceStream` only reports the length of the parts loaded so far.
+Pass the total `size` to copy across parts as they are discovered. As with a
+`SharpCompressStream`, a non-seekable source or a file that shrinks during the
+copy, the source can run out after the header is written. In that case,
+discard the incomplete archive. Disposing the writer cannot repair the entry.
 
 `TarArchive.AddEntry` and `AddEntryAsync` require a readable, seekable stream.
 An omitted or zero size captures `source.Length` when the entry is added.
