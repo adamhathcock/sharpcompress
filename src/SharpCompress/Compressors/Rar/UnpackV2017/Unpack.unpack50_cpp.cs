@@ -66,7 +66,9 @@ internal partial class Unpack
             {
                 length++;
             }
-            Array.Copy(recentDistances, 0, recentDistances, 1, 3);
+            recentDistances[3] = recentDistances[2];
+            recentDistances[2] = recentDistances[1];
+            recentDistances[1] = recentDistances[0];
             recentDistances[0] = distance;
         }
         else if (symbol == 257)

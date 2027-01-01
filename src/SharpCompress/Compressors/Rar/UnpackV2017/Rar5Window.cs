@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using SharpCompress.Common;
 
 namespace SharpCompress.Compressors.Rar.UnpackV2017;
@@ -14,29 +15,44 @@ internal sealed class Rar5Window : IDisposable
 {
     private const int SegmentSize = 1 << 20;
     private readonly List<byte[]> segments = new();
-    private long cursor;
+    private byte[] destination = Array.Empty<byte>();
+    private int offset;
+    private int limit;
+    private long segmentStart;
+    private long absoluteStart;
 
     internal Rar5Window(long capacity) => Capacity = capacity;
 
     internal long Capacity { get; }
-    internal long Position { get; private set; }
+    internal long Position => absoluteStart + offset;
 
     internal void Reset()
     {
-        Position = 0;
-        cursor = 0;
+        destination = Array.Empty<byte>();
+        offset = limit = 0;
+        segmentStart = absoluteStart = 0;
     }
 
-    private byte[] GetDestination()
+    // Only move to the next segment on the first write into it. Finishing
+    // exactly at a boundary must not cause an extra allocation.
+    private void MoveToNextSegment()
     {
-        var index = (int)(cursor / SegmentSize);
+        absoluteStart = checked(absoluteStart + offset);
+        segmentStart += offset;
+        if (segmentStart == Capacity)
+        {
+            segmentStart = 0;
+        }
+        var index = (int)(segmentStart / SegmentSize);
         if (index == segments.Count)
         {
             // Allocate sequentially, never from the size of a large declaration.
             var length = AllocationLength(index);
             segments.Add(IsPooled(length) ? RarBuffer.RentCleared(length) : new byte[length]);
         }
-        return segments[index];
+        destination = segments[index];
+        limit = SegmentLength(index);
+        offset = 0;
     }
 
     private int SegmentLength(int index) =>
@@ -48,20 +64,14 @@ internal sealed class Rar5Window : IDisposable
     // An exact-sized tail avoids rounding a fractional allocation up to a pool bucket.
     private static bool IsPooled(int length) => (length & (length - 1)) == 0;
 
-    private void Advance(int count)
-    {
-        Position = checked(Position + count);
-        cursor += count;
-        if (cursor == Capacity)
-        {
-            cursor = 0;
-        }
-    }
-
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Put(byte value)
     {
-        GetDestination()[(int)(cursor % SegmentSize)] = value;
-        Advance(1);
+        if (offset == limit)
+        {
+            MoveToNextSegment();
+        }
+        destination[offset++] = value;
     }
 
     // The caller may consume at most one contiguous piece per call.
@@ -88,19 +98,42 @@ internal sealed class Rar5Window : IDisposable
 
     internal void CopyMatch(long distance, int length)
     {
+        // Short matches entirely within the active segment need no circular
+        // address calculation. A forward copy also handles overlapping matches.
+        if (length <= 16 && distance > 0 && distance <= offset && length <= limit - offset)
+        {
+            var buffer = destination;
+            var from = offset - (int)distance;
+            for (var i = 0; i < length; i++)
+            {
+                buffer[offset + i] = buffer[from + i];
+            }
+            offset += length;
+            return;
+        }
+        CopySegmentedMatch(distance, length);
+    }
+
+    private void CopySegmentedMatch(long distance, int length)
+    {
         if (distance <= 0 || distance > Position || distance > Capacity)
         {
             throw new InvalidFormatException("RAR match distance exceeds available history.");
         }
         while (length > 0)
         {
+            if (offset == limit)
+            {
+                MoveToNextSegment();
+            }
+            var cursor = segmentStart + offset;
             var source = (cursor >= distance ? cursor : cursor + Capacity) - distance;
             var src = segments[(int)(source / SegmentSize)];
-            var dst = GetDestination();
+            var dst = destination;
             var from = (int)(source % SegmentSize);
-            var to = (int)(cursor % SegmentSize);
-            var count = Math.Min(length, Math.Min(SegmentSize - from, SegmentSize - to));
-            count = (int)Math.Min(count, Capacity - Math.Max(cursor, source));
+            var to = offset;
+            var count = Math.Min(length, Math.Min(SegmentSize - from, limit - to));
+            count = (int)Math.Min(count, Capacity - source);
             // LZ copies can expand a short pattern from bytes just produced.
             if (distance == 1)
             {
@@ -117,7 +150,7 @@ internal sealed class Rar5Window : IDisposable
             {
                 src.AsSpan(from, count).CopyTo(dst.AsSpan(to, count));
             }
-            Advance(count);
+            offset += count;
             length -= count;
         }
     }

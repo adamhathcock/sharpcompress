@@ -90,6 +90,42 @@ public class Rar7CompressionTests : TestBase
     }
 
     [Fact]
+    public void Short_Matches_And_Literals_Share_The_Active_Segment()
+    {
+        const int segment = 1 << 20;
+        const int capacity = segment + (3 << 15);
+        using var window = new Rar5Window(capacity);
+        foreach (var boundary in new[] { segment, capacity })
+        {
+            window.Reset();
+            window.Put(0);
+            window.CopyMatch(1, boundary - 21);
+            window.Put(1);
+            window.Put(2);
+            window.CopyMatch(2, 16); // Overlap within the active segment.
+            window.CopyMatch(2, 4); // Cross the segment boundary or the end of the window.
+            window.Put(3);
+            window.CopyMatch(3, 3);
+            Assert.Equal(boundary + 6, window.Position);
+            var output = new byte[26];
+            window.CopyTo(boundary - 20, output);
+            for (var i = 0; i < 22; i++)
+            {
+                Assert.Equal((byte)(1 + i % 2), output[i]);
+            }
+            Assert.Equal(new byte[] { 3, 1, 2, 3 }, output.AsSpan(22).ToArray());
+        }
+
+        window.Reset();
+        window.Put(5);
+        Assert.Throws<InvalidFormatException>(() => window.CopyMatch(2, 4));
+        window.CopyMatch(1, 3);
+        var afterReset = new byte[4];
+        window.CopyTo(0, afterReset);
+        Assert.Equal(new byte[] { 5, 5, 5, 5 }, afterReset);
+    }
+
+    [Fact]
     public void Fractional_Tail_Matches_Wrap_At_Exact_Size()
     {
         const int capacity = (1 << 20) + (3 << 15);
