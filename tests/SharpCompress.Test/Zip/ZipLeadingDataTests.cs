@@ -21,6 +21,104 @@ public class ZipLeadingDataTests
 {
     private static readonly string[] Names = { "a.txt", "dir/b.txt", "dir/c.bin" };
 
+    // Each fixture stores outer.txt and inner.zip (containing inside.txt) without compression.
+    [Theory]
+    [InlineData("Rar.StoredZip.rar", false)]
+    [InlineData("Rar.StoredZip.rar", true)]
+    [InlineData("7Zip.StoredZip.7z", false)]
+    [InlineData("7Zip.StoredZip.7z", true)]
+    [InlineData("Tar.StoredZip.tar", false)]
+    [InlineData("Tar.StoredZip.tar", true)]
+    public async Task Detection_Prefers_Outer_Archive_To_Stored_Zip(string file, bool async)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(TestBase.TEST_ARCHIVES_PATH, file));
+        var expected = new[] { "inner.zip", "outer.txt" };
+        if (async)
+        {
+            await using var archive = await ArchiveFactory.OpenAsyncArchive(
+                new MemoryStream(bytes)
+            );
+            Assert.Equal(
+                expected,
+                (await archive.EntriesAsync.ToListAsync()).Select(e => e.Key).OrderBy(k => k)
+            );
+            Assert.False(await ZipArchive.IsZipFileAsync(new MemoryStream(bytes)));
+            if (archive.Type == ArchiveType.SevenZip)
+            {
+                await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+                    await ReaderFactory.OpenAsyncReader(new MemoryStream(bytes))
+                );
+            }
+            else
+            {
+                await using var reader = await ReaderFactory.OpenAsyncReader(
+                    new MemoryStream(bytes)
+                );
+                Assert.Equal(archive.Type, reader.Type);
+                Assert.True(await reader.MoveToNextEntryAsync());
+            }
+        }
+        else
+        {
+            using var archive = ArchiveFactory.OpenArchive(new MemoryStream(bytes));
+            Assert.Equal(expected, archive.Entries.Select(e => e.Key).OrderBy(k => k));
+            Assert.False(ZipArchive.IsZipFile(new MemoryStream(bytes)));
+            if (archive.Type == ArchiveType.SevenZip)
+            {
+                Assert.Throws<InvalidFormatException>(() =>
+                    ReaderFactory.OpenReader(new MemoryStream(bytes))
+                );
+            }
+            else
+            {
+                using var reader = ReaderFactory.OpenReader(new MemoryStream(bytes));
+                Assert.Equal(archive.Type, reader.Type);
+                Assert.True(reader.MoveToNextEntry());
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("Rar.StoredZip.rar")]
+    [InlineData("7Zip.StoredZip.7z")]
+    public async Task LookForHeader_Ignores_Archives_Inside_Prefixed_Zip(string file)
+    {
+        using var output = new MemoryStream();
+        using (var writer = new ZipWriter(output, new ZipWriterOptions(CompressionType.None)))
+        using (var input = File.OpenRead(Path.Combine(TestBase.TEST_ARCHIVES_PATH, file)))
+        {
+            writer.Write(file, input);
+        }
+        var bytes = Prefix(256, output.ToArray());
+        var options = new ReaderOptions { LookForHeader = true };
+        using var archive = ArchiveFactory.OpenArchive(new MemoryStream(bytes), options);
+        Assert.Equal(ArchiveType.Zip, archive.Type);
+        await using var asyncArchive = await ArchiveFactory.OpenAsyncArchive(
+            new MemoryStream(bytes),
+            options
+        );
+        Assert.Equal(ArchiveType.Zip, asyncArchive.Type);
+    }
+
+    [Theory]
+    [InlineData("Rar.StoredZip.rar", ArchiveType.Rar)]
+    [InlineData("7Zip.StoredZip.7z", ArchiveType.SevenZip)]
+    public async Task LookForHeader_Finds_Outer_Archive_Before_Stored_Zip(
+        string file,
+        ArchiveType type
+    )
+    {
+        var bytes = Prefix(256, File.ReadAllBytes(Path.Combine(TestBase.TEST_ARCHIVES_PATH, file)));
+        var options = new ReaderOptions { LookForHeader = true };
+        using var archive = ArchiveFactory.OpenArchive(new MemoryStream(bytes), options);
+        Assert.Equal(type, archive.Type);
+        await using var asyncArchive = await ArchiveFactory.OpenAsyncArchive(
+            new MemoryStream(bytes),
+            options
+        );
+        Assert.Equal(type, asyncArchive.Type);
+    }
+
     [Theory]
     [InlineData(false, CompressionType.Deflate)]
     [InlineData(true, CompressionType.Deflate)]

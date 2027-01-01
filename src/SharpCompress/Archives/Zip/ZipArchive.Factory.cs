@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.Zip;
 using SharpCompress.Common.Zip.Headers;
+using SharpCompress.Factories;
 using SharpCompress.IO;
 using SharpCompress.Readers;
 using SharpCompress.Writers.Zip;
@@ -156,7 +157,7 @@ public partial class ZipArchive
     /// <summary>
     /// Checks for a zip archive the way <see cref="ArchiveFactory"/> does: a local header at the
     /// current position, or, when the stream is seekable, a central directory (which also covers
-    /// archives with data in front of them, such as self-extracting ones).
+    /// archives with data in front of them, unless that data identifies another archive).
     /// </summary>
     public static bool IsZipFile(Stream stream, string? password = null) =>
         IsZipMulti(stream, password);
@@ -185,38 +186,8 @@ public partial class ZipArchive
         }
     }
 
-    public static bool IsZipMulti(Stream stream, string? password = null)
-    {
-        var headerFactory = new StreamingZipHeaderFactory(password, new ArchiveEncoding(), null);
-        try
-        {
-            var header = headerFactory
-                .ReadStreamHeader(stream)
-                .FirstOrDefault(x => x.ZipHeaderType != ZipHeaderType.Split);
-            if (header is null)
-            {
-                if (stream.CanSeek)
-                {
-                    var z = new SeekableZipHeaderFactory(password, new ArchiveEncoding());
-                    var x = z.ReadSeekableHeader(stream).FirstOrDefault();
-                    return x?.ZipHeaderType == ZipHeaderType.DirectoryEntry;
-                }
-                else
-                {
-                    return false;
-                }
-            }
-            return IsDefined(header.ZipHeaderType);
-        }
-        catch (CryptographicException)
-        {
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public static bool IsZipMulti(Stream stream, string? password = null) =>
+        Probe(stream, new ReaderOptions { Password = password });
 
     /// <inheritdoc cref="IsZipFile(Stream, string?)"/>
     public static ValueTask<bool> IsZipFileAsync(
@@ -230,48 +201,96 @@ public partial class ZipArchive
     public static ValueTask<IWritableAsyncArchive<ZipWriterOptions>> CreateAsyncArchive() =>
         new(new ZipArchive());
 
-    public static async ValueTask<bool> IsZipMultiAsync(
+    public static ValueTask<bool> IsZipMultiAsync(
         Stream stream,
         string? password = null,
         CancellationToken cancellationToken = default
+    ) => ProbeAsync(stream, new ReaderOptions { Password = password }, cancellationToken);
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    internal static async ValueTask<bool> ProbeAsync(
+        Stream stream,
+        ReaderOptions options,
+        CancellationToken cancellationToken
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var headerFactory = new StreamingZipHeaderFactory(password, new ArchiveEncoding(), null);
+        var start = stream.CanSeek ? stream.Position : -1;
+        var headerFactory = new StreamingZipHeaderFactory(
+            options.Password,
+            new ArchiveEncoding(),
+            null
+        );
         try
         {
-            var header = await headerFactory
-                .ReadStreamHeaderAsync(stream)
-                .Where(x => x.ZipHeaderType != ZipHeaderType.Split)
-                .FirstOrDefaultAsync(cancellationToken)
-                .ConfigureAwait(false);
-            if (header is null)
+            await foreach (
+                var header in headerFactory
+                    .ReadStreamHeaderAsync(stream)
+                    .WithCancellation(cancellationToken)
+                    .ConfigureAwait(false)
+            )
             {
-                if (stream.CanSeek)
+                if (header.ZipHeaderType != ZipHeaderType.Split)
                 {
-                    var z = new SeekableZipHeaderFactory(password, new ArchiveEncoding());
-                    ZipHeader? x = null;
-                    await foreach (
-                        var h in z.ReadSeekableHeaderAsync(stream)
-                            .WithCancellation(cancellationToken)
-                            .ConfigureAwait(false)
-                    )
-                    {
-                        x = h;
-                        break;
-                    }
-                    return x?.ZipHeaderType == ZipHeaderType.DirectoryEntry;
-                }
-                else
-                {
-                    return false;
+                    return IsDefined(header.ZipHeaderType);
                 }
             }
-            return IsDefined(header.ZipHeaderType);
+            if (start < 0)
+            {
+                return false;
+            }
+
+            var directory = new SeekableZipHeaderFactory(options.Password, new ArchiveEncoding());
+            ZipHeader? first = null;
+            await foreach (
+                var header in directory
+                    .ReadSeekableHeaderAsync(stream)
+                    .WithCancellation(cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                first = header;
+                break;
+            }
+            if (first?.ZipHeaderType != ZipHeaderType.DirectoryEntry)
+            {
+                return false;
+            }
+
+            // A stored ZIP near the end of another archive also has a valid central
+            // directory. Only reconsider the format when we had to shift its offsets.
+            if (directory.PrefixLength > start)
+            {
+                var directoryPosition = stream.Position;
+                foreach (var factory in Factory.BuiltInFactories)
+                {
+                    if (factory is ZipFactory)
+                    {
+                        continue;
+                    }
+                    stream.Position = start;
+                    // LookForHeader may have found a signature inside the ZIP itself.
+                    if (
+                        await factory
+                            .IsArchiveAsync(stream, options, cancellationToken)
+                            .ConfigureAwait(false)
+                        && stream.Position <= directory.PrefixLength
+                    )
+                    {
+                        return false;
+                    }
+                }
+                stream.Position = directoryPosition;
+            }
+            return true;
         }
         catch (CryptographicException)
         {
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {

@@ -14,6 +14,7 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
     // Comment may be within 64kb + structure 22 bytes
     private const int MAX_SEARCH_LENGTH_FOR_EOCD = 65557;
     private bool _zip64;
+    internal long PrefixLength { get; private set; }
 
     private static readonly byte[] DirectoryEndSignature = { 0x50, 0x4b, 0x05, 0x06 };
 
@@ -89,6 +90,7 @@ internal sealed partial class SeekableZipHeaderFactory : ZipHeaderFactory
             stream.Seek(entry.DirectoryStartOffsetRelativeToDisk + prefixLength, SeekOrigin.Begin);
         }
 
+        PrefixLength = prefixLength;
         var position = stream.Position;
         var foundDirectoryEntry = false;
         while (true)
