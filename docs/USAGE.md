@@ -308,8 +308,8 @@ writer.Write("payload.bin", source, modificationTime: null, size: source.Length 
 ```
 
 If you omit `size`, `TarWriter` uses the entire length even after a seek.
-A short seekable source is rejected before anything is written. Any other short
-source leaves an incomplete archive, so discard the output.
+You can retry if the writer rejects the size before writing the header.
+If the source ends early during copying, discard the incomplete archive.
 For `TarArchive.AddEntry`, saving rewinds the source; see [TAR file writing](TAR_SPEC.md#file-writing)
 and [preserving existing links](TAR_SPEC.md#metadata-surface).
 

@@ -124,8 +124,8 @@ public partial class TarWriter : AbstractWriter
     /// A null size uses the full stream length and requires a seekable source.
     /// </summary>
     /// <exception cref="ArchiveOperationException">
-    /// The source is too short. A seekable source is checked before anything is written. If a source
-    /// ends early during the copy, discard the output, because the header has already been written.
+    /// The source is too short. If the source ends early during the copy,
+    /// discard the output because the header has already been written.
     /// </exception>
     public void Write(string filename, Stream source, DateTime? modificationTime, long? size) =>
         Write(filename, source, modificationTime, size, null);
@@ -164,6 +164,13 @@ public partial class TarWriter : AbstractWriter
         if (!source.CanSeek && size is null)
         {
             throw new ArgumentException("Seekable stream is required if no size is given.");
+        }
+
+        // SourceStream.Length only includes loaded parts. A read can discover
+        // more unless the caller is reading one volume at a time.
+        if (size is long requested && source is SourceStream { IsVolumes: false })
+        {
+            return requested;
         }
 
         var realSize = size ?? source.Length;
