@@ -33,7 +33,6 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
                 .ConfigureAwait(false);
             // Replicate the bit buffer state that Initialize() leaves:
             bytesOut = 1; // 'h' was written via BsW (Initialize increments bytesOut via BsW)
-            nBlocksRandomised = 0;
             combinedCRC = 0;
             bsBuff = (blockSize100k + '0') << 24;
             bsLive = 8;
@@ -111,15 +110,7 @@ internal sealed partial class CBZip2OutputStream : IAsyncDisposable
 
         await BsPutintAsync(blockCRC, cancellationToken).ConfigureAwait(false);
 
-        if (blockRandomised)
-        {
-            await BsWAsync(1, 1, cancellationToken).ConfigureAwait(false);
-            nBlocksRandomised++;
-        }
-        else
-        {
-            await BsWAsync(1, 0, cancellationToken).ConfigureAwait(false);
-        }
+        await BsWAsync(1, 0, cancellationToken).ConfigureAwait(false);
 
         await MoveToFrontCodeAndSendAsync(cancellationToken).ConfigureAwait(false);
         // Leave no pending bytes at a block boundary, including if sync writes follow.

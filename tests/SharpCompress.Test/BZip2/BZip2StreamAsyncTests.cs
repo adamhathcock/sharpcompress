@@ -299,6 +299,50 @@ public class BZip2StreamAsyncTests
         Assert.Equal(payload, decoded.ToArray());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BZip2_Encodes_Repetitive_Data_As_Small_As_Bzip2(bool useAsync)
+    {
+        // The pixels of a flat 100x100 RGB image. The encoder used to change some bytes of such
+        // a block and sort it again without a limit, which takes many seconds for a full block.
+        var payload = new byte[30_000];
+        for (var i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(16 * (i % 3 + 1));
+        }
+
+        using var compressed = new MemoryStream();
+        var encoder = new CBZip2OutputStream(compressed, leaveOpen: true);
+        if (useAsync)
+        {
+            await using (encoder)
+            {
+                await encoder.WriteAsync(payload, 0, payload.Length, CancellationToken.None);
+            }
+        }
+        else
+        {
+            using (encoder)
+            {
+                encoder.Write(payload, 0, payload.Length);
+            }
+        }
+
+        // The output size of bzip2 1.0.8 for this input.
+        Assert.Equal(50, compressed.Length);
+
+        compressed.Position = 0;
+        using var decoder = CBZip2InputStream.Create(
+            compressed,
+            decompressConcatenated: false,
+            leaveOpen: true
+        );
+        using var decoded = new MemoryStream();
+        decoder.CopyTo(decoded);
+        Assert.Equal(payload, decoded.ToArray());
+    }
+
     private sealed class WriteCountingStream : MemoryStream
     {
         public int AsyncWrites { get; private set; }
