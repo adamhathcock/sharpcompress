@@ -13,6 +13,62 @@ namespace SharpCompress.Test.Tar;
 public class TarWriterShortSourceTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Tar_Write_Rejects_Short_SourceStream_According_To_Volume_Mode(
+        bool isVolumes,
+        bool useAsync
+    )
+    {
+        using var first = new MemoryStream(new byte[3]);
+        using var second = new MemoryStream(new byte[3]);
+        var requestedNextPart = false;
+        using var source = new SourceStream(
+            first,
+            index =>
+            {
+                requestedNextPart = true;
+                return isVolumes && index == 1 ? second : null;
+            },
+            ReaderOptions.ForExternalStream
+        )
+        {
+            IsVolumes = isVolumes,
+        };
+        using var output = new MemoryStream();
+        using var writer = new TarWriter(output, new TarWriterOptions(CompressionType.None, true));
+        if (useAsync)
+        {
+            await Assert.ThrowsAsync<ArchiveOperationException>(async () =>
+                await writer.WriteAsync("short.bin", source, null, 6)
+            );
+        }
+        else
+        {
+            Assert.Throws<ArchiveOperationException>(() =>
+                writer.Write("short.bin", source, null, 6)
+            );
+        }
+
+        if (isVolumes)
+        {
+            // A second volume exists, but this write must stay within the first.
+            Assert.False(requestedNextPart);
+            Assert.Equal(0, source.Position);
+            Assert.Equal(0, output.Length);
+        }
+        else
+        {
+            // Only the copy can discover that the next part is missing.
+            Assert.True(requestedNextPart);
+            Assert.Equal(first.Length, source.Position);
+            Assert.Equal(512 + first.Length, output.Length);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Tar_Write_Throws_When_Source_Is_Shorter_Than_Size(bool useAsync)
