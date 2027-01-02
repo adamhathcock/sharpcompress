@@ -118,18 +118,33 @@ internal partial class Encoder
 internal partial class Decoder
 {
 #if !LEGACY_DOTNET
-    internal bool CanBufferLzmaInput => _total == 5 && _fastLimit is >= 5 and <= FastBufferSize;
+    internal bool CanBufferLzmaInput => _fastLimit >= 5;
 
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-    internal async ValueTask BufferLzmaInputAsync(CancellationToken cancellationToken)
+    // A normal match takes at most 2 flags, 10 length bits, 6 slot bits and 30
+    // distance bits. Each bit consumes at most one byte during normalization.
+    // Every non-terminal symbol produces at least one byte of output.
+    private const int MaxInputPerSymbol = 48;
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    internal async ValueTask<int> BufferLzmaInputAsync(CancellationToken cancellationToken)
     {
-        // Initialization has already consumed the five range-coder initialization bytes.
-        var remaining = (int)(_fastLimit - _total);
-        _fastBuffer ??= System.Buffers.ArrayPool<byte>.Shared.Rent(remaining);
-        while (_fastBufferLen < remaining)
+        var available = _fastBufferLen - _fastBufferPos;
+        if (available >= MaxInputPerSymbol)
+        {
+            return available / MaxInputPerSymbol;
+        }
+
+        var remaining = _fastLimit - _total;
+        var capacity = (int)Math.Min(FastBufferSize, remaining);
+        _fastBuffer ??= ArrayPool<byte>.Shared.Rent(capacity);
+        // Keep the unread suffix across refills, including a canceled partial fill.
+        _fastBuffer.AsSpan(_fastBufferPos, available).CopyTo(_fastBuffer);
+        _fastBufferPos = 0;
+        _fastBufferLen = available;
+        while (_fastBufferLen < capacity)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var requested = remaining - _fastBufferLen;
+            var requested = capacity - _fastBufferLen;
             var read = await _stream
                 .ReadAsync(_fastBuffer.AsMemory(_fastBufferLen, requested), cancellationToken)
                 .ConfigureAwait(false);
@@ -142,11 +157,20 @@ internal partial class Decoder
                 break;
             }
             _fastBufferLen += read;
+            if (
+                _fastBufferLen < remaining
+                && _fastBufferLen >= MaxInputPerSymbol
+                && _fastLimit > FastBufferSize
+            )
+            {
+                return _fastBufferLen / MaxInputPerSymbol;
+            }
         }
 
         // After buffering, the CPU decoder cannot refill synchronously. A short fill
         // is rejected if a decode actually needs bytes beyond what was available.
         _stream = null;
+        return int.MaxValue;
     }
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]

@@ -2,7 +2,9 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.IO;
 #if !LEGACY_DOTNET
 using Microsoft.Win32.SafeHandles;
 #endif
@@ -31,7 +33,7 @@ internal readonly record struct Lzma2Block(
 /// stops once a block would exceed <see cref="MaxBlockSize"/>, matching 7-Zip's outBlockMax
 /// default (Lzma2DecMtProps_Init: 1&lt;&lt;28 / 256MB).
 /// </summary>
-internal static class Lzma2ParallelDecoder
+internal static partial class Lzma2ParallelDecoder
 {
     // 7-Zip Lzma2DecMt.c (block-parse loop): "we decode small blocks in one thread" --
     // if (t->dec.decoder.dicPos >= (1 << 14)) break;
@@ -43,9 +45,16 @@ internal static class Lzma2ParallelDecoder
     // 7-Zip MtDec.h: #define MTDEC_THREADS_MAX 32
     internal const int MaxThreads = 32;
 
+    // With a single available core there is nothing to gain from splitting work across threads.
+    internal static int GetThreads(bool enableParallelism) =>
+        enableParallelism ? Math.Min(Environment.ProcessorCount, MaxThreads) : 1;
+
     // Bound each worker's transient buffers independently of the compressed block size.
     internal const int BlockInputBufferSize = 1 << 16;
     internal const int BlockOutputBufferSize = 1 << 20;
+
+    // Control byte, two sizes of two bytes and the properties byte.
+    private const int MaxChunkHeaderSize = 6;
 
     /// <summary>
     /// Header-only walk of the LZMA2 chunk stream (no LZMA decoding) that locates every
@@ -54,17 +63,17 @@ internal static class Lzma2ParallelDecoder
     /// well-formed LZMA2 or the parsed total doesn't match <paramref name="unpackSize"/>; callers
     /// should fall back to ordinary sequential decoding in that case.
     /// </summary>
-    internal static List<Lzma2Block>? TryScanBlocks(
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    internal static async ValueTask<List<Lzma2Block>?> TryScanBlocksAsync(
         Stream packStream,
         long packStart,
         long packSize,
-        long unpackSize
+        long unpackSize,
+        CancellationToken cancellationToken = default
     )
     {
         try
         {
-            packStream.Position = packStart;
-
             var blocks = new List<Lzma2Block>();
             long packPos = 0;
             long unpackPos = 0;
@@ -74,21 +83,22 @@ internal static class Lzma2ParallelDecoder
             var blockUnpackSize = 0L;
             var blockHasContent = false;
 
-            Span<byte> sizeBuf = stackalloc byte[2];
-            Span<byte> header = stackalloc byte[4];
+            var header = new byte[MaxChunkHeaderSize];
 
             while (packPos < packSize)
             {
                 var chunkPackStart = packPos;
-                var control = packStream.ReadByte();
-                if (control < 0)
-                {
-                    return null; // truncated stream
-                }
-                packPos++;
+                // One read gets the longest header. It can include the start of the payload.
+                var headerSize = (int)Math.Min(MaxChunkHeaderSize, packSize - packPos);
+                packStream.Position = packStart + packPos;
+                await packStream
+                    .ReadExactAsync(header, 0, headerSize, cancellationToken)
+                    .ConfigureAwait(false);
 
+                var control = header[0];
                 if (control == 0)
                 {
+                    packPos++;
                     break; // end-of-stream marker
                 }
 
@@ -99,44 +109,32 @@ internal static class Lzma2ParallelDecoder
                 if (control < 0x80)
                 {
                     // 0x01 = uncompressed chunk + dictionary reset, 0x02 = uncompressed, no reset
-                    if (control > 2)
+                    if (control > 2 || headerSize < 3)
                     {
                         return null; // not a recognized LZMA2 control byte
                     }
-                    if (!ReadFully(packStream, sizeBuf))
-                    {
-                        return null;
-                    }
-                    packPos += 2;
-                    chunkUnpackSize = ((sizeBuf[0] << 8) | sizeBuf[1]) + 1;
+                    packPos += 3;
+                    chunkUnpackSize = ((header[1] << 8) | header[2]) + 1;
                     chunkPackPayload = chunkUnpackSize;
                     isRestart = control == 1;
                 }
                 else
                 {
                     // 0x80-0xFF = compressed chunk; bit layout: 1uuuuu, u = high bits of unpack size
-                    if (!ReadFully(packStream, header))
+                    // 0xC0-0xFF (new-props flag, bits 6-5 = 1x) carries one extra properties byte
+                    // right after the 4 size-field bytes, before the compressed payload begins.
+                    var chunkHeaderSize = control >= 0xC0 ? 6 : 5;
+                    if (headerSize < chunkHeaderSize)
                     {
                         return null;
                     }
-                    packPos += 4;
+                    packPos += chunkHeaderSize;
                     chunkUnpackSize =
-                        (long)(((control & 0x1F) << 16) | (header[0] << 8) | header[1]) + 1;
-                    chunkPackPayload = ((header[2] << 8) | header[3]) + 1;
+                        (long)(((control & 0x1F) << 16) | (header[1] << 8) | header[2]) + 1;
+                    chunkPackPayload = ((header[3] << 8) | header[4]) + 1;
                     // 0xA0-0xBF state reset, 0xC0-0xDF state reset + new props, 0xE0-0xFF also
                     // resets the dictionary -- only a dictionary reset is an independent restart.
                     isRestart = control >= 0xE0;
-
-                    // 0xC0-0xFF (new-props flag, bits 6-5 = 1x) carries one extra properties byte
-                    // right after the 4 size-field bytes, before the compressed payload begins.
-                    if (control >= 0xC0)
-                    {
-                        if (packStream.ReadByte() < 0)
-                        {
-                            return null;
-                        }
-                        packPos++;
-                    }
                 }
 
                 if (
@@ -167,7 +165,6 @@ internal static class Lzma2ParallelDecoder
                 {
                     return null; // chunk claims more pack bytes than the folder actually has
                 }
-                packStream.Seek(chunkPackPayload, SeekOrigin.Current);
                 unpackPos += chunkUnpackSize;
                 blockUnpackSize += chunkUnpackSize;
                 blockHasContent = true;
@@ -192,25 +189,10 @@ internal static class Lzma2ParallelDecoder
 
             return blocks;
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
             return null;
         }
-    }
-
-    private static bool ReadFully(Stream stream, Span<byte> buffer)
-    {
-        var total = 0;
-        while (total < buffer.Length)
-        {
-            var read = stream.Read(buffer.Slice(total));
-            if (read <= 0)
-            {
-                return false;
-            }
-            total += read;
-        }
-        return true;
     }
 
 #if !LEGACY_DOTNET
@@ -257,183 +239,101 @@ internal static class Lzma2ParallelDecoder
             blocks,
             new ParallelOptions { MaxDegreeOfParallelism = maxDegreeOfParallelism },
             block =>
-            {
-                using var packStream = new RandomAccessBlockStream(
-                    inputHandle,
-                    checked(packStart + block.PackOffset),
-                    block.PackLen,
-                    bufferPool
-                );
-                using var lzma = LzmaStream.Create(
-                    lzma2Props,
-                    packStream,
-                    block.PackLen,
-                    block.UnpackLen,
-                    leaveOpen: true
-                );
-
-                var bufferSize = checked(
-                    (int)Math.Min(Math.Max(block.UnpackLen, 1), BlockOutputBufferSize)
-                );
-                var buffer = bufferPool.Rent(bufferSize);
-                try
-                {
-                    long total = 0;
-                    while (total < block.UnpackLen)
-                    {
-                        var toRead = (int)Math.Min(bufferSize, block.UnpackLen - total);
-                        var read = lzma.Read(buffer, 0, toRead);
-                        if (read <= 0)
-                        {
-                            throw new EndOfStreamException(
-                                $"LZMA2 block at unpack offset {block.UnpackOffset:N0} ended early after {total:N0}/{block.UnpackLen:N0} bytes."
-                            );
-                        }
-                        RandomAccess.Write(
-                            outputHandle,
-                            buffer.AsSpan(0, read),
-                            checked(block.UnpackOffset + total)
-                        );
-                        total += read;
-                    }
-                }
-                finally
-                {
-                    bufferPool.Return(buffer, clearArray: true);
-                }
-            }
+                DecodeBlock(inputHandle, lzma2Props, packStart, block, outputHandle, bufferPool)
         );
     }
 
-    private sealed class RandomAccessBlockStream : Stream
+    /// <summary>
+    /// As <see cref="DecodeBlocksParallel(SafeFileHandle, byte[], long, IReadOnlyList{Lzma2Block}, SafeFileHandle, int)"/>,
+    /// but throws the first failure itself, not an <see cref="AggregateException"/>.
+    /// </summary>
+    internal static async ValueTask DecodeBlocksParallelAsync(
+        SafeFileHandle inputHandle,
+        byte[] lzma2Props,
+        long packStart,
+        IReadOnlyList<Lzma2Block> blocks,
+        SafeFileHandle outputHandle,
+        int maxDegreeOfParallelism,
+        CancellationToken cancellationToken
+    )
     {
-        private readonly SafeFileHandle _inputHandle;
-        private readonly long _start;
-        private readonly long _length;
-        private readonly ArrayPool<byte> _bufferPool;
-        private byte[]? _buffer;
-        private long _bufferStart = -1;
-        private int _bufferLength;
-        private long _position;
-
-        internal RandomAccessBlockStream(
-            SafeFileHandle inputHandle,
-            long start,
-            long length,
-            ArrayPool<byte> bufferPool
-        )
-        {
-            ThrowHelper.ThrowIfNegative(length);
-
-            _inputHandle = inputHandle;
-            _start = start;
-            _length = length;
-            _bufferPool = bufferPool;
-            _buffer = bufferPool.Rent(BlockInputBufferSize);
-        }
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => _length;
-
-        public override long Position
-        {
-            get => _position;
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() { }
-
-        public override int Read(byte[] buffer, int offset, int count) =>
-            Read(buffer.AsSpan(offset, count));
-
-        public override int Read(Span<byte> buffer)
-        {
-            var total = 0;
-            while (!buffer.IsEmpty && _position < _length)
-            {
-                if (!FillBuffer())
+        LzmaStream.GetLzma2DictionarySize(lzma2Props[0]);
+        await Parallel
+            .ForEachAsync(
+                blocks,
+                new ParallelOptions
                 {
-                    break;
-                }
-                var bufferOffset = checked((int)(_position - _bufferStart));
-                var count = Math.Min(_bufferLength - bufferOffset, buffer.Length);
-                _buffer!.AsSpan(bufferOffset, count).CopyTo(buffer);
-                _position += count;
-                total += count;
-                buffer = buffer.Slice(count);
-            }
-            return total;
-        }
-
-        public override int ReadByte()
-        {
-            if (_position >= _length)
-            {
-                return -1;
-            }
-
-            if (!FillBuffer())
-            {
-                return -1;
-            }
-            var value = _buffer![checked((int)(_position - _bufferStart))];
-            _position++;
-            return value;
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) =>
-            throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) =>
-            throw new NotSupportedException();
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && _buffer is not null)
-            {
-                _bufferPool.Return(_buffer, clearArray: true);
-                _buffer = null;
-            }
-
-            base.Dispose(disposing);
-        }
-
-        private bool FillBuffer()
-        {
-            if (
-                _bufferStart >= 0
-                && _position >= _bufferStart
-                && _position - _bufferStart < _bufferLength
+                    MaxDegreeOfParallelism = maxDegreeOfParallelism,
+                    CancellationToken = cancellationToken,
+                },
+                (block, workerToken) =>
+                    DecodeBlockAsync(
+                        inputHandle,
+                        lzma2Props,
+                        packStart,
+                        block,
+                        outputHandle,
+                        ArrayPool<byte>.Shared,
+                        workerToken
+                    )
             )
-            {
-                return true;
-            }
+            .ConfigureAwait(false);
+    }
 
-            var buffer = _buffer
-                ?? throw new ObjectDisposedException(nameof(RandomAccessBlockStream));
-            var requested = (int)Math.Min(buffer.Length, _length - _position);
-            var total = 0;
-            while (total < requested)
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private static async ValueTask DecodeBlockAsync(
+        SafeFileHandle inputHandle,
+        byte[] lzma2Props,
+        long packStart,
+        Lzma2Block block,
+        SafeFileHandle outputHandle,
+        ArrayPool<byte> bufferPool,
+        CancellationToken cancellationToken
+    )
+    {
+        using var packStream = new RandomAccessStream(
+            inputHandle,
+            checked(packStart + block.PackOffset),
+            block.PackLen,
+            BlockInputBufferSize,
+            bufferPool
+        );
+        using var lzma = await LzmaStream
+            .CreateAsync(lzma2Props, packStream, block.PackLen, block.UnpackLen, leaveOpen: true)
+            .ConfigureAwait(false);
+
+        var bufferSize = checked(
+            (int)Math.Min(Math.Max(block.UnpackLen, 1), BlockOutputBufferSize)
+        );
+        var buffer = bufferPool.Rent(bufferSize);
+        try
+        {
+            long total = 0;
+            while (total < block.UnpackLen)
             {
-                var read = RandomAccess.Read(
-                    _inputHandle,
-                    buffer.AsSpan(total, requested - total),
-                    checked(_start + _position + total)
-                );
+                var toRead = (int)Math.Min(bufferSize, block.UnpackLen - total);
+                var read = await lzma.ReadAsync(buffer, 0, toRead, cancellationToken)
+                    .ConfigureAwait(false);
                 if (read <= 0)
                 {
-                    break;
+                    throw new EndOfStreamException(
+                        $"LZMA2 block at unpack offset {block.UnpackOffset:N0} ended early after {total:N0}/{block.UnpackLen:N0} bytes."
+                    );
                 }
+                await RandomAccess
+                    .WriteAsync(
+                        outputHandle,
+                        buffer.AsMemory(0, read),
+                        checked(block.UnpackOffset + total),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
                 total += read;
             }
-
-            _bufferStart = _position;
-            _bufferLength = total;
-            return total > 0;
+        }
+        finally
+        {
+            bufferPool.Return(buffer, clearArray: true);
         }
     }
 #endif

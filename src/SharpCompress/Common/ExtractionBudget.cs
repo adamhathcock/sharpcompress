@@ -7,10 +7,11 @@ using System.Threading.Tasks;
 namespace SharpCompress.Common;
 
 // One instance per extraction call, shared across the entries of a bulk extraction.
+// Entries can be copied at the same time, so the total is updated atomically.
 internal sealed class ExtractionBudget(long? maxEntryBytes, long? maxTotalBytes)
 {
     private readonly long? totalLimit = maxTotalBytes;
-    private long? remainingTotal = maxTotalBytes;
+    private long remainingTotal = maxTotalBytes ?? long.MaxValue;
 
     public static ExtractionBudget? Create(ExtractionOptions? options)
     {
@@ -101,7 +102,7 @@ internal sealed class ExtractionBudget(long? maxEntryBytes, long? maxTotalBytes)
 
     private int ReadSize(int bufferSize, long remainingEntry)
     {
-        var remaining = Math.Min(remainingEntry, remainingTotal ?? long.MaxValue);
+        var remaining = Math.Min(remainingEntry, Interlocked.Read(ref remainingTotal));
         // Probe for EOF at the limit so exact-size and empty entries can still succeed.
         return (int)Math.Min(bufferSize, Math.Max(1, remaining));
     }
@@ -115,7 +116,7 @@ internal sealed class ExtractionBudget(long? maxEntryBytes, long? maxTotalBytes)
                 $"The entry exceeds the {nameof(ExtractionOptions.MaxEntryBytes)} limit of {maxEntryBytes} bytes."
             );
         }
-        if (count > remainingTotal)
+        if (Interlocked.Add(ref remainingTotal, -count) < 0)
         {
             abort?.Invoke();
             throw new ExtractionException(
@@ -123,6 +124,5 @@ internal sealed class ExtractionBudget(long? maxEntryBytes, long? maxTotalBytes)
             );
         }
         remainingEntry -= count;
-        remainingTotal -= count;
     }
 }

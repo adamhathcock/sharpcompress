@@ -225,9 +225,17 @@ public partial class LzmaStream
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<bool> DecodeBufferedLzmaAsync(CancellationToken cancellationToken)
     {
-        await _rangeDecoder!.BufferLzmaInputAsync(cancellationToken).ConfigureAwait(false);
-        _bufferedAsyncInputReady = true;
-        return await DecodeBlockAsync(cancellationToken).ConfigureAwait(false);
+        var budget = await _rangeDecoder!
+            .BufferLzmaInputAsync(cancellationToken)
+            .ConfigureAwait(false);
+        _bufferedAsyncInputReady = budget == int.MaxValue;
+        cancellationToken.ThrowIfCancellationRequested();
+        // Stop before another symbol could require synchronous I/O. The read loop
+        // drains this output before requesting more compressed input asynchronously.
+        _outWindow.SetLimit(Math.Min(budget, _outWindow.FastLimit - _outWindow.Total));
+#pragma warning disable VSTHRD103 // The input budget covers all symbols in this batch.
+        return _decoder!.Code(_dictionarySize, _outWindow, _rangeDecoder);
+#pragma warning restore VSTHRD103
     }
 
     private bool CanDecodeBufferedInput =>

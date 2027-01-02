@@ -171,6 +171,9 @@ public class ZipEntry : Entry
 
     internal override bool HasData => _filePart?.Header.HasData ?? false;
 
+    internal override bool CanOpenConcurrently =>
+        _filePart is SeekableZipFilePart { HasIndependentInput: true };
+
     public override int? Attrib => (int?)_filePart?.Header.ExternalFileAttributes;
 
     // The high 16 bits hold the Unix mode.

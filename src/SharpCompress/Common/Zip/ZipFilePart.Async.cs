@@ -23,9 +23,17 @@ internal abstract partial class ZipFilePart
         {
             return Stream.Null;
         }
+        return await OpenDataAsync(CreateBaseStream(), cancellationToken).ConfigureAwait(false);
+    }
+
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    protected async ValueTask<Stream> OpenDataAsync(
+        Stream baseStream,
+        CancellationToken cancellationToken = default
+    )
+    {
         var decompressionStream = await CreateDecompressionStreamAsync(
-                await GetCryptoStreamAsync(CreateBaseStream(), cancellationToken)
-                    .ConfigureAwait(false),
+                await GetCryptoStreamAsync(baseStream, cancellationToken).ConfigureAwait(false),
                 Header.CompressionMethod,
                 cancellationToken
             )

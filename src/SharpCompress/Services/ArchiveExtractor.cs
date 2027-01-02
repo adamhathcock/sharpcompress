@@ -38,6 +38,13 @@ internal sealed partial class ArchiveExtractor(
     {
         if (archive.IsSolid || archive.Type == ArchiveType.SevenZip)
         {
+            options ??= new ExtractionOptions();
+#if !LEGACY_DOTNET
+            if (TryExtractFoldersInParallel(archive, destinationDirectory, options, progress))
+            {
+                return;
+            }
+#endif
             using var reader = archive.ExtractAllEntries();
             readers.WriteAllToDirectory(reader, destinationDirectory, options);
         }
@@ -59,6 +66,13 @@ internal sealed partial class ArchiveExtractor(
         var fullDestinationDirectoryPath = DirectoryManagement.GetFullDestinationDirectoryPath(
             destinationDirectory
         );
+
+#if !LEGACY_DOTNET
+        if (TryExtractInParallel(archive, fullDestinationDirectoryPath, options, budget, progress))
+        {
+            return;
+        }
+#endif
 
         var totalBytes = progress is not null ? archive.TotalUncompressedSize : 0L;
         var bytesRead = 0L;

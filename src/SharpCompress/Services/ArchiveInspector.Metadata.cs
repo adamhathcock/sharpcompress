@@ -61,6 +61,7 @@ internal sealed partial class ArchiveInspector
                 : null,
             isSolid,
             solidStreamCount,
+            GetParallelExtractionSupport(archive.Type, physicalPartCount, entries),
             GetEncryptionScope(hasEncryptedHeaders, hasEncryptedEntries),
             hasEncryptedHeaders || hasEncryptedEntries,
             isMultiVolume,
@@ -117,6 +118,7 @@ internal sealed partial class ArchiveInspector
             null,
             null,
             null,
+            GetParallelExtractionSupport(detection.ContainerType, physicalPartCount, null),
             limitations.HasFlag(ArchiveInformationLimitations.EncryptedHeaders)
                 ? ArchiveEncryptionScope.Headers
                 : null,
@@ -156,6 +158,44 @@ internal sealed partial class ArchiveInspector
         }
 
         return (false, 0);
+    }
+
+    // Uses only metadata that is already loaded. Entries are null if the headers are encrypted.
+    private static ParallelExtractionSupport? GetParallelExtractionSupport(
+        ArchiveType? type,
+        int physicalPartCount,
+        IReadOnlyCollection<IArchiveEntry>? entries
+    )
+    {
+#if LEGACY_DOTNET
+        return ParallelExtractionSupport.No;
+#else
+        if (physicalPartCount != 1 || type is not (ArchiveType.Zip or ArchiveType.SevenZip))
+        {
+            return ParallelExtractionSupport.No;
+        }
+        if (entries is null)
+        {
+            return null;
+        }
+        if (type == ArchiveType.Zip)
+        {
+            return ParallelExtractionSupport.Yes;
+        }
+        var folders = entries
+            .OfType<SevenZipArchiveEntry>()
+            .Select(entry => entry.FilePart.Folder)
+            .Where(folder => folder is not null)
+            .Distinct()
+            .Take(2)
+            .ToList();
+        return folders.Count switch
+        {
+            2 => ParallelExtractionSupport.Yes,
+            1 when folders[0]!.IsPlainLzma2 => ParallelExtractionSupport.Maybe,
+            _ => ParallelExtractionSupport.No,
+        };
+#endif
     }
 
     private static long CountRarSolidStreams(IEnumerable<IArchiveEntry> entries)
@@ -362,6 +402,7 @@ internal sealed partial class ArchiveInspector
                 uncompressedPayloadSize,
                 isSolid,
                 solidStreamCount,
+                ParallelExtractionSupport.No,
                 isEncrypted ? ArchiveEncryptionScope.EntryData : ArchiveEncryptionScope.None,
                 isEncrypted,
                 isMultiVolume,

@@ -52,7 +52,7 @@ internal sealed partial class ReaderExtractor : IReaderExtractor
             ExtractionBudget.Create(options)
         );
 
-    private void WriteEntryToDirectory(
+    public void WriteEntryToDirectory(
         IReader reader,
         string destinationDirectory,
         ExtractionOptions? options,

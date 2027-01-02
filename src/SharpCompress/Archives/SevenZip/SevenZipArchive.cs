@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Common;
 using SharpCompress.Common.SevenZip;
+using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.LZMA.Utilities;
 using SharpCompress.IO;
 using SharpCompress.Readers;
@@ -14,6 +15,8 @@ namespace SharpCompress.Archives.SevenZip;
 
 public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, SevenZipVolume>
 {
+    private const int FolderInputBufferSize = 4096;
+    private const long MaxFolderWindowBytes = 512L << 20;
     private ArchiveDatabase? _database;
 
     /// <summary>
@@ -106,6 +109,67 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
         }
     }
 
+#if !LEGACY_DOTNET
+    /// <summary>
+    /// Gets one reader for each folder, in archive order. The readers can be used at the same
+    /// time, up to <paramref name="workerCount"/> of them. Returns null if the archive is not one
+    /// file or has fewer than two folders.
+    /// </summary>
+    internal List<Func<SevenZipReader>>? GetFolderReaders(
+        IEnumerable<SevenZipArchiveEntry> entries,
+        int maxThreads,
+        out int workerCount
+    )
+    {
+        workerCount = 0;
+        if (!RandomAccessStream.TryGetFile(Volumes.Single().Stream, out var file))
+        {
+            return null;
+        }
+
+        // Entries without data have no folder. They need no decoder and can share one reader.
+        var folders = entries
+            .Where(entry => !entry.IsDirectory)
+            .GroupBy(entry => entry.FilePart.Folder)
+            .ToList();
+        if (folders.Count(folder => folder.Key is not null) < 2)
+        {
+            return null;
+        }
+
+        // Each decoder keeps a window of up to the folder size. Limit the total, even if the
+        // largest folders are open at the same time.
+        var windowLimit = Math.Max(DictionarySizeLimits.Lzma, DictionarySizeLimits.Lzma2);
+        var windowBytes = 0L;
+        var workersInLimit = folders
+            .Select(folder => Math.Min(GetSize(folder.Key), windowLimit))
+            .OrderDescending()
+            .TakeWhile(size => (windowBytes += size) <= MaxFolderWindowBytes)
+            .Count();
+        workerCount = Math.Clamp(workersInLimit, 1, maxThreads);
+
+        var handle = file.SafeFileHandle;
+        var length = file.Length;
+        var totalSize = Math.Max(1d, folders.Sum(folder => (double)GetSize(folder.Key)));
+        return folders
+            .Select(folder =>
+                (Func<SevenZipReader>)(
+                    () =>
+                        new SevenZipReader(
+                            this,
+                            folder.ToList(),
+                            new RandomAccessStream(handle, 0, length, FolderInputBufferSize),
+                            // LZMA2 blocks of a large folder can use a share of the threads.
+                            (int)Math.Max(1, maxThreads * (GetSize(folder.Key) / totalSize))
+                        )
+                )
+            )
+            .ToList();
+
+        static long GetSize(CFolder? folder) => folder?.GetUnpackSize() ?? 0;
+    }
+#endif
+
     protected override IReader CreateReaderForSolidExtraction() =>
         new SevenZipReader(ReaderOptions, this);
 
@@ -146,13 +210,46 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
         internal Stream? DiagnosticsCurrentFolderStream =>
             DiagnosticsEnabled ? _currentFolderStream : null;
 
+        // Set for a reader of one folder, which must not use the state that readers share.
+        private readonly IReadOnlyList<SevenZipEntry>? _folderEntries;
+        private readonly Stream? _folderInput;
+        private readonly int _maxThreads;
+
         internal SevenZipReader(ReaderOptions readerOptions, SevenZipArchive archive)
-            : base(readerOptions, ArchiveType.SevenZip, false) => this._archive = archive;
+            : base(readerOptions, ArchiveType.SevenZip, false)
+        {
+            _archive = archive;
+            _maxThreads = Lzma2ParallelDecoder.GetThreads(readerOptions.EnableParallelism);
+        }
+
+        internal SevenZipReader(
+            SevenZipArchive archive,
+            IReadOnlyList<SevenZipEntry> folderEntries,
+            Stream folderInput,
+            int maxThreads
+        )
+            : base(archive.ReaderOptions, ArchiveType.SevenZip, false)
+        {
+            _archive = archive;
+            _folderEntries = folderEntries;
+            _folderInput = folderInput;
+            _maxThreads = maxThreads;
+        }
 
         public override SevenZipVolume Volume => _archive.Volumes.Single();
 
         protected override IEnumerable<SevenZipEntry> GetEntries(Stream stream)
         {
+            if (_folderEntries is not null)
+            {
+                foreach (var entry in _folderEntries)
+                {
+                    _currentEntry = entry;
+                    yield return entry;
+                }
+                yield break;
+            }
+
             var entries = _archive.Entries.ToList();
             stream.Position = 0;
             foreach (var dir in entries.Where(x => x.IsDirectory))
@@ -199,10 +296,10 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             if (_currentFolderStream is null)
             {
                 _currentFolderStream = _archive._database!.GetFolderStream(
-                    _archive.Volumes.Single().Stream,
+                    _folderInput ?? _archive.Volumes.Single().Stream,
                     folder!,
                     _archive._database.PasswordProvider,
-                    Options.EnableParallelism
+                    _maxThreads
                 );
             }
 
@@ -243,17 +340,16 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             }
 
             // Create the folder stream once per folder. LZMA, PPMd and BZip2 read their first
-            // input bytes here, so this uses the async decoders. Like the archive entries'
-            // OpenEntryStreamAsync, it decodes sequentially: the parallel LZMA2 decoder reads
-            // the input synchronously.
+            // input bytes here, so this uses the async decoders.
             if (_currentFolderStream is null)
             {
                 _currentFolderStream = await _archive
                     ._database!.GetFolderStreamAsync(
-                        _archive.Volumes.Single().Stream,
+                        _folderInput ?? _archive.Volumes.Single().Stream,
                         folder,
                         _archive._database.PasswordProvider,
-                        cancellationToken
+                        cancellationToken,
+                        _maxThreads
                     )
                     .ConfigureAwait(false);
             }
@@ -286,6 +382,7 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             }
             finally
             {
+                _folderInput?.Dispose();
                 base.Dispose();
             }
         }
@@ -308,6 +405,7 @@ public partial class SevenZipArchive : AbstractArchive<SevenZipArchiveEntry, Sev
             }
             finally
             {
+                _folderInput?.Dispose();
                 await base.DisposeAsync().ConfigureAwait(false);
             }
         }

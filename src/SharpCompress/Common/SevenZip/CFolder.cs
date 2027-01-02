@@ -135,6 +135,16 @@ internal class CFolder
         return -1;
     }
 
+    // Only a lone, unchained LZMA2 coder can be split into independently-decodable blocks.
+    // Any bind pairs (BCJ/delta filters, etc.) or additional coders (e.g. AES encryption)
+    // mean the folder's bytes depend on more than just this one LZMA2 stream.
+    internal bool IsPlainLzma2 =>
+        _coders.Count == 1
+        && _coders[0]._methodId == CMethodId.K_LZMA2
+        && _packStreams.Count == 1
+        && _bindPairs.Count == 0
+        && _coders[0]._props is { Length: > 0 };
+
     public bool IsEncrypted()
     {
         for (var i = _coders.Count - 1; i >= 0; i--)

@@ -31,6 +31,22 @@ internal sealed partial class ArchiveExtractor
             || archive.Type == ArchiveType.SevenZip
         )
         {
+#if !LEGACY_DOTNET
+            if (
+                await TryExtractFoldersInParallelAsync(
+                        archive,
+                        destinationDirectory,
+                        options,
+                        budget,
+                        progress,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+            )
+            {
+                return;
+            }
+#endif
             var totalBytes = progress is not null
                 ? await archive.TotalUncompressedSizeAsync().ConfigureAwait(false)
                 : 0L;
@@ -85,6 +101,23 @@ internal sealed partial class ArchiveExtractor
         var fullDestinationDirectoryPath = DirectoryManagement.GetFullDestinationDirectoryPath(
             destinationDirectory
         );
+
+#if !LEGACY_DOTNET
+        if (
+            await TryExtractInParallelAsync(
+                    archive,
+                    fullDestinationDirectoryPath,
+                    options,
+                    budget,
+                    progress,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+        )
+        {
+            return;
+        }
+#endif
 
         var totalBytes = progress is not null
             ? await archive.TotalUncompressedSizeAsync().ConfigureAwait(false)

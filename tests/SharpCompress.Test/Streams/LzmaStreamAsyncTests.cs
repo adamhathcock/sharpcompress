@@ -270,9 +270,64 @@ public class LzmaStreamAsyncTests : TestBase
         );
     }
 
-    private sealed class RangeReadInput(Stream stream)
+    [Theory]
+    [InlineData(false, 65536)]
+    [InlineData(true, 997)]
+    public async Task LzmaStream_AsyncRefillsPreserveRangeInput(bool memory, int maxRead)
+    {
+        var expected = new byte[160 * 1024];
+        new Random(42).NextBytes(expected);
+        using var packed = new MemoryStream();
+        byte[] properties;
+        using (
+            var encoder = LzmaStream.Create(new LzmaEncoderProperties(true, 65536), false, packed)
+        )
+        {
+            properties = encoder.Properties;
+            encoder.Write(expected, 0, expected.Length);
+        }
+        var size = packed.Length;
+        Assert.True(size > 2 * 65536);
+        packed.WriteByte(0xAB);
+        packed.Position = 0;
+        using var input = new RangeReadInput(packed, maxRead);
+        await using var decoder = await LzmaStream.CreateAsync(
+            properties,
+            input,
+            size,
+            expected.Length,
+            leaveOpen: true
+        );
+        var actual = new byte[expected.Length];
+        var token = TestContext.Current.CancellationToken;
+        var count = memory
+            ? await decoder.ReadAsync(actual.AsMemory(), token)
+            : await decoder.ReadAsync(actual, 0, actual.Length, token);
+        Assert.Equal(expected.Length, count);
+        Assert.Equal(expected, actual);
+        Assert.Equal(0xAB, packed.ReadByte());
+
+        // A truncated second fill must not decode stale bytes from the first fill.
+        packed.SetLength(65536 + 19);
+        packed.Position = 0;
+        await using var truncated = await LzmaStream.CreateAsync(
+            properties,
+            input,
+            size,
+            expected.Length,
+            leaveOpen: true
+        );
+        await Assert.ThrowsAsync<IncompleteArchiveException>(() =>
+            truncated.ReadAsync(actual, 0, actual.Length, token)
+        );
+    }
+
+    private sealed class RangeReadInput(Stream stream, int maxRead = 7)
         : TestStream(stream, read: true, write: false, seek: false)
     {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new InvalidOperationException("Unexpected synchronous refill.");
+
         public bool RequestedMultipleBytes { get; private set; }
         public CancellationTokenSource? CancelAfterBulkRead { get; set; }
         public bool ReportOversizedBulkRead { get; set; }
@@ -287,7 +342,10 @@ public class LzmaStreamAsyncTests : TestBase
             {
                 return new ValueTask<int>(buffer.Length + 1);
             }
-            var read = base.ReadAsync(buffer[..Math.Min(buffer.Length, 7)], cancellationToken);
+            var read = base.ReadAsync(
+                buffer[..Math.Min(buffer.Length, maxRead)],
+                cancellationToken
+            );
             if (buffer.Length > 1)
             {
                 CancelAfterBulkRead?.Cancel();

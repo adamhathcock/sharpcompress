@@ -68,6 +68,7 @@ public partial class ZipArchive
     protected override IEnumerable<ZipArchiveEntry> LoadEntries(IEnumerable<ZipVolume> volumes)
     {
         var vols = volumes.ToArray();
+        var openIndependentInput = GetIndependentInput(vols);
         foreach (var h in headerFactory.NotNull().ReadSeekableHeader(vols.Last().Stream))
         {
             if (h != null)
@@ -103,7 +104,8 @@ public partial class ZipArchive
                                     deh,
                                     s,
                                     // Share one cache even when entries span multiple volumes.
-                                    vols[0].GetProviders(deh)
+                                    vols[0].GetProviders(deh),
+                                    openIndependentInput
                                 ),
                                 ReaderOptions
                             );
@@ -119,6 +121,25 @@ public partial class ZipArchive
                 }
             }
         }
+    }
+
+    // Entries can only be read at the same time if the archive is one file.
+    private Func<int, Stream>? GetIndependentInput(ZipVolume[] volumes)
+    {
+#if !LEGACY_DOTNET
+        if (
+            ReaderOptions.EnableParallelism
+            && volumes.Length == 1
+            && RandomAccessStream.TryGetFile(volumes[0].Stream, out var file)
+        )
+        {
+            // FileStream flushes its buffer to expose the handle, so workers must not do this.
+            var handle = file.SafeFileHandle;
+            var length = file.Length;
+            return bufferSize => new RandomAccessStream(handle, 0, length, bufferSize);
+        }
+#endif
+        return null;
     }
 
     // A single-volume archive cannot refer to another disk, and a split archive cannot refer to a
