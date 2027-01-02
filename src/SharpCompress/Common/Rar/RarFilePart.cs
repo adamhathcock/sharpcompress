@@ -54,4 +54,12 @@ internal abstract class RarFilePart : FilePart
 
         return null;
     }
+
+    /// <summary>
+    /// Gets the key for <see cref="Rar5ChecksumMac"/>, or null when the header has a plain checksum.
+    /// </summary>
+    internal byte[]? GetHashKey() =>
+        FileHeader.Rar5CryptoInfo is { UseHashKey: true } cryptoInfo
+            ? _keyCache.GetKeys(_password ?? "", cryptoInfo.Salt, cryptoInfo.LG2Count)[1]
+            : null;
 }

@@ -114,7 +114,7 @@ partially read entry does not verify the unread tail.
 | --- | --- |
 | ZIP | CRC32 when reliable metadata is available at stream open. A forward-only data descriptor may arrive too late. |
 | 7z | Stored CRC32 for entries with data. |
-| RAR | CRC32 or BLAKE2sp for unencrypted entries; CRC32 for encrypted RAR 2.9–4.x entries. |
+| RAR | CRC32 or BLAKE2sp for entries with checksums. |
 | Standalone GZip | Member CRC32 and size with the built-in decoder. |
 | ARC, ARJ, ACE | ARC CRC16, ARJ CRC32 or ACE CRC32 where supported. |
 | TAR, LZW, CAB | No entry payload CRC. CAB verifies nonzero block checksums independently of `CheckCrc`. |
@@ -137,8 +137,11 @@ The drain skips the optional checksum but can still report decoding errors.
 For encrypted RAR 2.9–4.x entries, a CRC mismatch can indicate a wrong
 password or damaged data. Read to EOF before accepting the output, especially
 for stored files where decompression cannot detect a wrong password.
-Encrypted RAR5 entries skip CRC32 and BLAKE2sp validation. A CRC does not
-authenticate encrypted data.
+
+RAR5 stores a MAC instead of the checksum of an encrypted entry, unless the
+headers are encrypted too. It is validated in the same way, but `Crc` returns
+the stored value, which is not the CRC32 of the contents then. None of these
+checks authenticates encrypted data.
 
 ### 7z Entry Integrity
 

@@ -22,15 +22,9 @@ internal partial class RarCrcStream : RarStream
         {
             _currentCrc = RarCRC.CheckCrc(_currentCrc, buffer, offset, result);
         }
-        else if (
-            !_disableCrc
-            && count != 0
-            && _readStream.CurrentCrc is { } crc
-            && GetCrc() != BitConverter.ToUInt32(crc, 0)
-        )
+        else if (count != 0)
         {
-            // NOTE: we use the last FileHeader in a multipart volume to check CRC
-            throw ChecksumMismatch("file crc mismatch: " + _key);
+            VerifyCrc();
         }
 
         return result;
@@ -49,15 +43,9 @@ internal partial class RarCrcStream : RarStream
         {
             _currentCrc = RarCRC.CheckCrc(_currentCrc, buffer.Span, 0, result);
         }
-        else if (
-            !_disableCrc
-            && buffer.Length != 0
-            && _readStream.CurrentCrc is { } crc
-            && GetCrc() != BitConverter.ToUInt32(crc, 0)
-        )
+        else if (buffer.Length != 0)
         {
-            // NOTE: we use the last FileHeader in a multipart volume to check CRC
-            throw ChecksumMismatch("file crc mismatch: " + _key);
+            VerifyCrc();
         }
 
         return result;

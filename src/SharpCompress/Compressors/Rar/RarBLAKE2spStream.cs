@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using SharpCompress.Common;
+using SharpCompress.Common.Rar;
 using SharpCompress.Common.Rar.Headers;
 
 namespace SharpCompress.Compressors.Rar;
@@ -115,9 +116,6 @@ internal partial class RarBLAKE2spStream : RarStream, IEntryChecksum
     {
         this.readStream = readStream;
         _key = fileHeader.FileName;
-
-        // TODO: rar uses a modified hash xor'ed with encryption key?
-        disableCRCCheck = fileHeader.IsEncrypted;
         this._blake2sp = CreateBlake2sp();
     }
 
@@ -335,6 +333,27 @@ internal partial class RarBLAKE2spStream : RarStream, IEntryChecksum
         }
     }
 
+    private void VerifyHash()
+    {
+        EnsureHash();
+        if (disableCRCCheck)
+        {
+            return;
+        }
+
+        var hash = GetCrc();
+        if (readStream.GetHashKey() is { } hashKey)
+        {
+            hash = Rar5ChecksumMac.Convert(hash, hashKey);
+        }
+
+        // NOTE: we use the last FileHeader in a multipart volume to check CRC
+        if (!hash.SequenceEqual(readStream.CurrentCrc))
+        {
+            throw ChecksumMismatch("file crc mismatch: " + _key);
+        }
+    }
+
     public override int Read(byte[] buffer, int offset, int count)
     {
         var result = base.Read(buffer, offset, count);
@@ -344,12 +363,7 @@ internal partial class RarBLAKE2spStream : RarStream, IEntryChecksum
         }
         else if (count != 0)
         {
-            EnsureHash();
-            if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
-            {
-                // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch: " + _key);
-            }
+            VerifyHash();
         }
 
         return result;

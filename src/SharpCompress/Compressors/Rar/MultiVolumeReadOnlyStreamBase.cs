@@ -18,4 +18,10 @@ internal abstract class MultiVolumeReadOnlyStreamBase : AsyncDisposableStream
     /// decryption state for all volumes too (ComprDataIO::UnpRead in reference/unrar/rdwrfn.cpp).
     /// </summary>
     internal BlockTransformer? Decryptor { get; private protected set; }
+
+    /// <summary>
+    /// Gets the key of <see cref="CurrentCrc"/> when that is a MAC, or null when it is a plain
+    /// checksum. In a file that is split into volumes, only the last header has a MAC.
+    /// </summary>
+    internal abstract byte[]? GetHashKey();
 }

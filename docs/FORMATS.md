@@ -54,7 +54,7 @@
 - RAR 7 uses the RAR5 container. Archive and Reader support compression version 0 and both version 1 modes (compatibility and native). Tests cover a version 0 solid archive written by RAR 7.22, a version 1 solid stream switching from compatibility to native, and a native file split across volumes.
 - RAR5 extraction supports fractional and segmented dictionaries. Tests cover filters crossing a fractional window boundary and a native match at distance 4 GiB + 1 byte with a 4,224 MiB dictionary. `DictionarySizeLimits.Rar5` defaults to 64 MiB. Dictionaries above 2 GiB require a 64-bit process. Stored entries need no decoder window. See [dictionary limits](API.md#decompression-dictionary-limits).
 - RAR 2.9 extraction supports built-in filters only. Custom RAR VM programs raise `NotSupportedException`.
-- [Entry checksum validation](API.md#rar-entry-integrity) covers encrypted RAR 2.9–4.x files by default. Encrypted RAR5 files skip payload checksum validation.
+- [Entry checksum validation](API.md#rar-entry-integrity) covers encrypted files by default, including RAR5 files that have a MAC instead of the checksum.
 
 - RAR4 DOS timestamps are local times. Extended records restore odd seconds and fractions to 100 ns precision. RAR5 Unix timestamps and Windows file times are stored in UTC and returned in local time. Nanoseconds are truncated to the nearest lower `DateTime` tick (100 ns).
 - RAR5 encrypted headers and data accept KDF counts from 0 through 24 (the binary logarithm of the PBKDF2 iteration count), matching UnRAR's acceptance limit. Larger counts are rejected before key derivation.

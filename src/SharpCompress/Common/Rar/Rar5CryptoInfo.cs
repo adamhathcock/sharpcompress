@@ -24,6 +24,10 @@ internal class Rar5CryptoInfo
             encryptionFlags,
             EncryptionFlagsV5.CHFL_CRYPT_PSWCHECK
         );
+        cryptoInfo.UseHashKey = FlagUtility.HasFlag(
+            encryptionFlags,
+            EncryptionFlagsV5.FHEXTRA_CRYPT_HASHMAC
+        );
         cryptoInfo.LG2Count = reader.ReadByte();
 
         if (cryptoInfo.LG2Count > EncryptionConstV5.CRYPT5_KDF_LG2_COUNT_MAX)
@@ -78,6 +82,10 @@ internal class Rar5CryptoInfo
             encryptionFlags,
             EncryptionFlagsV5.CHFL_CRYPT_PSWCHECK
         );
+        cryptoInfo.UseHashKey = FlagUtility.HasFlag(
+            encryptionFlags,
+            EncryptionFlagsV5.FHEXTRA_CRYPT_HASHMAC
+        );
         cryptoInfo.LG2Count = await reader
             .ReadByteAsync(CancellationToken.None)
             .ConfigureAwait(false);
@@ -128,6 +136,9 @@ internal class Rar5CryptoInfo
             .ConfigureAwait(false);
 
     public bool UsePswCheck = false;
+
+    // The header has a MAC instead of the checksum of the file, see Rar5ChecksumMac.
+    public bool UseHashKey = false;
 
     public int LG2Count = 0;
 
