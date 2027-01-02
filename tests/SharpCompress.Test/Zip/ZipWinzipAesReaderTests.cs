@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
@@ -30,6 +31,7 @@ public class ZipWinzipAesReaderTests : TestBase
             { ManyEntries, "test" },
             { "Zip.deflate.WinzipAES.zip", "test" },
             { "Zip.deflate.WinzipAES2.zip", "test" },
+            { "Zip.lzma.WinzipAES.zip", "test" },
         };
 
     [Theory]
@@ -203,6 +205,40 @@ public class ZipWinzipAesReaderTests : TestBase
             var entryStream = await entry.OpenEntryStreamAsync();
             await using var scope = entryStream.DisposeAsyncScope().ConfigureAwait(false);
             Assert.Equal(expected, await ReadInChunksAsync(entryStream, bufferSize));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async ValueTask Lzma_Entry_Is_Authenticated(bool async)
+    {
+        var options = Options("test", enableParallelism: false);
+        var data = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Zip.lzma.WinzipAES.zip"));
+
+        // jpg/ is the next entry, so the authentication tag of exe/test.exe ends at its header.
+        var nextHeader = data.AsSpan().IndexOf(Encoding.ASCII.GetBytes("jpg/")) - 30;
+        data[nextHeader - 1] ^= 1;
+
+        if (async)
+        {
+            using Stream stream = new AsyncOnlyStream(new MemoryStream(data));
+            await using var reader = await ReaderFactory.OpenAsyncReader(stream, options);
+            do
+            {
+                Assert.True(await reader.MoveToNextEntryAsync());
+            } while (reader.Entry.IsDirectory);
+            await Assert.ThrowsAsync<InvalidFormatException>(async () => await ReadAsync(reader));
+        }
+        else
+        {
+            using var stream = new MemoryStream(data);
+            using var reader = ZipReader.OpenReader(stream, options);
+            do
+            {
+                Assert.True(reader.MoveToNextEntry());
+            } while (reader.Entry.IsDirectory);
+            Assert.Throws<InvalidFormatException>(() => Read(reader));
         }
     }
 

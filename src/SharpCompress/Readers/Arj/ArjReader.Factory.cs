@@ -16,7 +16,7 @@ public partial class ArjReader : IReaderOpenable
     {
         cancellationToken.ThrowIfCancellationRequested();
         filePath.NotNullOrEmpty(nameof(filePath));
-        return new((IAsyncReader)OpenReader(new FileInfo(filePath), readerOptions));
+        return OpenAsyncReader(new FileInfo(filePath), readerOptions, cancellationToken);
     }
 
     public static ValueTask<IAsyncReader> OpenAsyncReader(
@@ -36,20 +36,19 @@ public partial class ArjReader : IReaderOpenable
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncReader)OpenReader(fileInfo, readerOptions));
+        return new((IAsyncReader)OpenReader(fileInfo, ArchiveFile.ForAsyncRead(readerOptions)));
     }
 
     public static IReader OpenReader(string filePath, ReaderOptions? readerOptions = null)
     {
         filePath.NotNullOrEmpty(nameof(filePath));
-        return OpenReader(new FileInfo(filePath), readerOptions);
+        return ArchiveFile.OpenReader(filePath, readerOptions, OpenReader);
     }
 
     public static IReader OpenReader(FileInfo fileInfo, ReaderOptions? readerOptions = null)
     {
         fileInfo.NotNull(nameof(fileInfo));
-        readerOptions ??= ReaderOptions.ForFilePath;
-        return OpenReader(fileInfo.OpenRead(), readerOptions);
+        return ArchiveFile.OpenReader(fileInfo, readerOptions, OpenReader);
     }
 }
 #endif

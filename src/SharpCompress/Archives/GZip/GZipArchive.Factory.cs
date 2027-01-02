@@ -116,7 +116,10 @@ public partial class GZipArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IWritableAsyncArchive<GZipWriterOptions>)OpenArchive(fileInfo, readerOptions));
+        return new(
+            (IWritableAsyncArchive<GZipWriterOptions>)
+                OpenArchive(fileInfo, ArchiveFile.ForAsyncRead(readerOptions))
+        );
     }
 
     public static ValueTask<IWritableAsyncArchive<GZipWriterOptions>> OpenAsyncArchive(
@@ -136,7 +139,10 @@ public partial class GZipArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IWritableAsyncArchive<GZipWriterOptions>)OpenArchive(fileInfos, readerOptions));
+        return new(
+            (IWritableAsyncArchive<GZipWriterOptions>)
+                OpenArchive(fileInfos, ArchiveFile.ForAsyncRead(readerOptions))
+        );
     }
 
     public static IWritableArchive<GZipWriterOptions> CreateArchive() => new GZipArchive();
@@ -153,7 +159,7 @@ public partial class GZipArchive
             return false;
         }
 
-        using Stream stream = fileInfo.OpenRead();
+        using Stream stream = ArchiveFile.OpenRead(fileInfo);
         return IsGZipFile(stream);
     }
 

@@ -75,8 +75,44 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
         }
     }
 
+    /// <summary>
+    /// Finds the entry with the data of this one. A RAR5 hard link or reference to an identical
+    /// file only names an earlier entry; every other entry has its own data.
+    /// </summary>
+    private RarArchiveEntry GetContentEntry(bool isSolid)
+    {
+        if (isSolid)
+        {
+            // Reading the target again would change the decoder state that later entries need.
+            throw new ArchiveOperationException(
+                $"The RAR entry '{Key}' has the content of '{RedirTargetName}', which can't be read again in a solid archive."
+            );
+        }
+
+        var content = this;
+        while (content.FileHeader.IsFileReference)
+        {
+            var target = content.RedirTargetName;
+            var candidate = content.previousEntry;
+            while (candidate is not null && (candidate.IsDirectory || candidate.Key != target))
+            {
+                candidate = candidate.previousEntry;
+            }
+            content = candidate
+                ?? throw new InvalidFormatException(
+                    $"The RAR entry '{Key}' refers to '{target}', which is not in the archive before it."
+                );
+        }
+        return content;
+    }
+
     public Stream OpenEntryStream()
     {
+        if (FileHeader.IsFileReference)
+        {
+            return GetContentEntry(archive.IsSolid).OpenEntryStream();
+        }
+
         ThrowIfCannotDecrypt();
         TrackSolidOrder();
         var readStream = new MultiVolumeReadOnlyStream(Parts.Cast<RarFilePart>());

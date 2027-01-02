@@ -15,6 +15,14 @@ public partial class RarArchiveEntry
         CancellationToken cancellationToken = default
     )
     {
+        if (FileHeader.IsFileReference)
+        {
+            var isSolid = await archive.IsSolidAsync().ConfigureAwait(false);
+            return await GetContentEntry(isSolid)
+                .OpenEntryStreamAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         ThrowIfCannotDecrypt();
         TrackSolidOrder();
         var readStream = await MultiVolumeReadOnlyAsyncStream

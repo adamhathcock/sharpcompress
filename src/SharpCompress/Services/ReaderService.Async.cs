@@ -46,9 +46,15 @@ internal sealed partial class ReaderService
         CancellationToken cancellationToken = default
     )
     {
-        options ??= ReaderOptions.ForFilePath;
-        var stream = fileInfo.OpenAsyncReadStream(cancellationToken);
-        return await OpenAsyncReader(stream, options, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        options = ArchiveFile.ForAsyncRead(options) with { LeaveStreamOpen = false };
+        return await ArchiveFile
+            .TransferAsync(
+                ArchiveFile.OpenRead(fileInfo, options),
+                (stream, ct) => OpenAsyncReader(stream, options, ct),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     public async ValueTask<IAsyncReader> OpenAsyncReader(

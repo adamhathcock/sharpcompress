@@ -35,6 +35,32 @@ When a low-level codec would close your stream, pass
 [`SharpCompressStream.CreateNonDisposing(stream)`](API.md#non-disposing-streams)
 and dispose the wrapper and codec normally.
 
+## Opening files
+
+Use [file open options](API.md#file-open-options) to change sharing or protect
+an existing output file. Start with the preset for the operation:
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive("input.zip", new ReaderOptions
+{
+    FileOpenOptions = FileOpenOptions.ForReading with
+    {
+        Share = FileShare.Read | FileShare.Delete,
+        Options = FileOptions.RandomAccess,
+    },
+});
+
+// Fail if output.zip already exists. The default would replace its contents.
+using var writer = WriterFactory.OpenWriter("output.zip", ArchiveType.Zip,
+    new WriterOptions(CompressionType.Deflate)
+    {
+        FileOpenOptions = FileOpenOptions.ForWriting with { Mode = FileMode.CreateNew },
+    });
+```
+
+For extraction, use `new ExtractionOptions { Overwrite = false }` to protect
+existing files regardless of the file mode in `FileOpenOptions`.
+
 ## GZip entry names and trailers
 
 For a standalone GZip entry with a missing or empty header filename, the Archive and Reader APIs derive `Entry.Key` from the source filename. `sample.txt.gz` becomes `sample.txt`, `sample.tgz` becomes `sample.tar`, and other filenames get an `.out` suffix so you can extract beside the source. If the stream has no filename or stripping `.gz` leaves no usable name, the key is `data`.
@@ -667,6 +693,10 @@ allocating dictionaries/windows or PPMd models. Defaults are 4 MiB for RAR4,
 64 MiB for RAR5, LZMA (including LZip), LZMA2 (including XZ), and PPMd, and
 128 MiB for Zstandard streaming windows. A tiny RAR5 entry therefore cannot rent
 a 256 MiB or 1 GiB window under the default settings.
+
+For archives written by RAR 7, check the compression version before adjusting
+`DictionarySizeLimits.Rar5`. The limit applies to supported RAR5 version 0
+entries. Increasing it cannot enable version 1 decoding.
 
 LZMA2 accepts dictionary declarations up to 4 GiB minus one byte if the
 history needed for decoding fits within the configured limit and the decoder's

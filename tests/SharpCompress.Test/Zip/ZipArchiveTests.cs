@@ -604,6 +604,29 @@ public class ZipArchiveTests : ArchiveTests
         VerifyFiles();
     }
 
+    [Theory]
+    [InlineData("Zip.lzma.WinzipAES.zip")]
+    [InlineData("Zip.lzma.pkware.zip")]
+    public void Zip_LZMA_Encrypted_ArchiveFileRead(string archiveName)
+    {
+        using (
+            var archive = ZipArchive.OpenArchive(
+                Path.Combine(TEST_ARCHIVES_PATH, archiveName),
+                ReaderOptions.ForFilePath with
+                {
+                    Password = "test",
+                }
+            )
+        )
+        {
+            foreach (var entry in archive.Entries.Where(x => !x.IsDirectory))
+            {
+                entry.WriteToDirectory(SCRATCH_FILES_PATH);
+            }
+        }
+        VerifyFiles();
+    }
+
     [Fact]
     public void Zip_Deflate_WinzipAES_MultiOpenEntryStream()
     {

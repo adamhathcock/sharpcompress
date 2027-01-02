@@ -98,11 +98,10 @@ Reading the property does not validate the payload. A format may verify other
 integrity data even when `Crc` is `null`, such as RAR5 BLAKE2sp or WinZip AE-2
 authentication.
 
-A ZIP entry written in streaming mode (data descriptor, general purpose flag bit 3) has its
-CRC and sizes after the data. A forward-only `ZipReader` reports `Size` and
-`CompressedSize` as 0 and `Crc` as `null` until it has read past the descriptor,
-which happens when it moves to the next entry. Use `ZipArchive` to get these
-values from the central directory before reading the entry.
+For ZIP entries with a data descriptor, `ZipReader` can initially report
+`Size` and `CompressedSize` as 0 and `Crc` as `null`. It reads the descriptor
+when advancing to the next entry. Use `ZipArchive` to read available values
+from the central directory before opening the entry.
 
 ### Entry checksums
 
@@ -115,7 +114,7 @@ partially read entry does not verify the unread tail.
 | --- | --- |
 | ZIP | CRC32 when reliable metadata is available at stream open. A forward-only data descriptor may arrive too late. |
 | 7z | Stored CRC32 for entries with data. |
-| RAR | CRC32 or BLAKE2sp for unencrypted entries with checksums. |
+| RAR | CRC32 or BLAKE2sp for unencrypted entries; CRC32 for encrypted RAR 2.9–4.x entries. |
 | Standalone GZip | Member CRC32 and size with the built-in decoder. |
 | ARC, ARJ, ACE | ARC CRC16, ARJ CRC32 or ACE CRC32 where supported. |
 | TAR, LZW, CAB | No entry payload CRC. CAB verifies nonzero block checksums independently of `CheckCrc`. |
@@ -134,8 +133,12 @@ checksum validation. Disposing a partially read Archive entry stream does not
 validate the unread payload. Reader entry streams normally drain unread data
 on disposal (synchronous or asynchronous) unless the reader is cancelled.
 The drain skips the optional checksum but can still report decoding errors.
-Encrypted entries retain the existing checksum-checking
-limitations; this does not add authentication for encrypted RAR data.
+
+For encrypted RAR 2.9–4.x entries, a CRC mismatch can indicate a wrong
+password or damaged data. Read to EOF before accepting the output, especially
+for stored files where decompression cannot detect a wrong password.
+Encrypted RAR5 entries skip CRC32 and BLAKE2sp validation. A CRC does not
+authenticate encrypted data.
 
 ### 7z Entry Integrity
 
@@ -397,6 +400,34 @@ matching directory below the source that is empty on disk:
 
 ## Common Options
 
+### File open options
+
+`ReaderOptions`, `WriterOptions`, the format-specific writer options, and
+`ExtractionOptions` expose a `FileOpenOptions` property that accepts a `SharpCompress.Common.FileOpenOptions`
+record. These settings apply to paths and `FileInfo` objects. Supplied streams
+keep their existing configuration and follow `LeaveStreamOpen`.
+
+| Property | `ForReading` | `ForWriting` |
+| --- | --- | --- |
+| `Mode` | `Open` | `Create` |
+| `Access` | `Read` | `Write` |
+| `Share` | `Read` | `None` |
+| `Options` | `None` | `None` |
+| `BufferSize` | 4096 bytes | 4096 bytes |
+
+Reading (including detection and additional volumes) requires `Open` and
+`Read` or `ReadWrite` access. `DeleteOnClose` is rejected for inputs.
+Writers and `SaveTo` require `Create`, `CreateNew` or `Truncate` and `Write`
+or `ReadWrite` access. Opening a writer now truncates an existing destination
+by default, even when the resulting archive is shorter. This happens at open
+time; a later write failure can leave a partial file. These settings apply to
+the destination archive, not files added as entries.
+
+Extraction uses the writing defaults and always selects the mode from
+`Overwrite` (`Create` when true, `CreateNew` when false). Async file operations
+add `FileOptions.Asynchronous`. File buffering is independent of the copy
+buffer configured on reader, writer and extraction options.
+
 ### Decompression dictionary limits
 
 `SharpCompress.Common.DictionarySizeLimits` contains process-wide static size limits
@@ -568,7 +599,7 @@ and `ZipArchive.SaveTo` / `SaveToAsync`. The default is `null` (unencrypted).
 | `PkwareTraditional` | Legacy ZipCrypto for compatibility with older tools |
 
 Empty passwords and explicit encryption methods without a password are rejected.
-Encrypted LZMA entries are unsupported. See [writing a password-protected ZIP](USAGE.md#write-a-password-protected-zip).
+Writing encrypted LZMA entries is unsupported. See [writing a password-protected ZIP](USAGE.md#write-a-password-protected-zip).
 
 ```csharp
 // ZIP archive-level options

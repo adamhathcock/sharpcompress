@@ -97,7 +97,10 @@ public partial class ZipArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IWritableAsyncArchive<ZipWriterOptions>)OpenArchive(filePath, readerOptions));
+        return new(
+            (IWritableAsyncArchive<ZipWriterOptions>)
+                OpenArchive(filePath, ArchiveFile.ForAsyncRead(readerOptions))
+        );
     }
 
     public static ValueTask<IWritableAsyncArchive<ZipWriterOptions>> OpenAsyncArchive(
@@ -117,7 +120,10 @@ public partial class ZipArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IWritableAsyncArchive<ZipWriterOptions>)OpenArchive(fileInfo, readerOptions));
+        return new(
+            (IWritableAsyncArchive<ZipWriterOptions>)
+                OpenArchive(fileInfo, ArchiveFile.ForAsyncRead(readerOptions))
+        );
     }
 
     public static ValueTask<IWritableAsyncArchive<ZipWriterOptions>> OpenAsyncArchive(
@@ -137,7 +143,10 @@ public partial class ZipArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IWritableAsyncArchive<ZipWriterOptions>)OpenArchive(fileInfos, readerOptions));
+        return new(
+            (IWritableAsyncArchive<ZipWriterOptions>)
+                OpenArchive(fileInfos, ArchiveFile.ForAsyncRead(readerOptions))
+        );
     }
 
     public static bool IsZipFile(string filePath, string? password = null) =>
@@ -149,7 +158,7 @@ public partial class ZipArchive
         {
             return false;
         }
-        using Stream stream = fileInfo.OpenRead();
+        using Stream stream = ArchiveFile.OpenRead(fileInfo);
         return IsZipFile(stream, password);
     }
 

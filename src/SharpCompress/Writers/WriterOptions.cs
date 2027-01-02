@@ -17,6 +17,9 @@ namespace SharpCompress.Writers;
 /// </remarks>
 public sealed record WriterOptions : IWriterOptions
 {
+    /// <summary>File settings for path and FileInfo operations. Ignored for supplied streams.</summary>
+    public FileOpenOptions FileOpenOptions { get; set; } = FileOpenOptions.ForWriting;
+
     /// <summary>
     /// The compression type to use for the archive.
     /// </summary>

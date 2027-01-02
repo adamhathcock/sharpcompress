@@ -278,8 +278,6 @@ internal sealed partial class CBZip2OutputStream : Stream
     */
     private readonly int blockSize100k;
 
-    private bool blockRandomised;
-
     private int bytesOut;
     private int bsBuff;
     private int bsLive;
@@ -305,14 +303,11 @@ internal sealed partial class CBZip2OutputStream : Stream
 
     /*
     * Used when sorting.  If too many long comparisons
-    * happen, we stop sorting, randomise the block
-    * slightly, and try again.
+    * happen, we stop sorting and use SortRotations().
     */
     private readonly int workFactor;
     private int workDone;
     private int workLimit;
-    private bool firstAttempt;
-    private int nBlocksRandomised;
 
     private int currentChar = -1;
     private int runLength;
@@ -512,7 +507,6 @@ internal sealed partial class CBZip2OutputStream : Stream
     private void Initialize()
     {
         bytesOut = 0;
-        nBlocksRandomised = 0;
 
         /* Write `magic' bytes h indicating file-format == huffmanised,
         followed by a digit indicating blockSize100k.
@@ -581,15 +575,7 @@ internal sealed partial class CBZip2OutputStream : Stream
         BsPutint(blockCRC);
 
         /* Now a single bit indicating randomisation. */
-        if (blockRandomised)
-        {
-            BsW(1, 1);
-            nBlocksRandomised++;
-        }
-        else
-        {
-            BsW(1, 0);
-        }
+        BsW(1, 0);
 
         /* Finally, block's contents proper. */
         MoveToFrontCodeAndSend();
@@ -1196,7 +1182,7 @@ internal sealed partial class CBZip2OutputStream : Stream
                 zptr[j] = v;
                 i++;
 
-                if (workDone > workLimit && firstAttempt)
+                if (workDone > workLimit)
                 {
                     return;
                 }
@@ -1283,7 +1269,7 @@ internal sealed partial class CBZip2OutputStream : Stream
             if (hi - lo < SMALL_THRESH || d > DEPTH_THRESH)
             {
                 SimpleSort(lo, hi, d);
-                if (workDone > workLimit && firstAttempt)
+                if (workDone > workLimit)
                 {
                     return;
                 }
@@ -1435,8 +1421,6 @@ internal sealed partial class CBZip2OutputStream : Stream
             {
                 zptr[i] = i;
             }
-            firstAttempt = false;
-            workDone = workLimit = 0;
             SimpleSort(0, last, 0);
         }
         else
@@ -1552,7 +1536,7 @@ internal sealed partial class CBZip2OutputStream : Stream
                         {
                             QSort3(lo, hi, 2);
                             numQSorted += (hi - lo + 1);
-                            if (workDone > workLimit && firstAttempt)
+                            if (workDone > workLimit)
                             {
                                 return;
                             }
@@ -1626,31 +1610,79 @@ internal sealed partial class CBZip2OutputStream : Stream
         }
     }
 
-    private void RandomiseBlock()
+    // MainSort() compares repetitive data (a flat image, equal lines) over long distances again
+    // and again, which can take many seconds for one block. This sort doubles the compared length
+    // with each pass, so it needs at most 20 passes whatever the data is.
+    private void SortRotations()
     {
-        int i;
-        var rNToGo = 0;
-        var rTPos = 0;
-        for (i = 0; i < 256; i++)
+        var n = last + 1;
+        var rank = quadrant;
+        var next = new int[n];
+        var starts = new int[Math.Max(n, 256) + 1];
+
+        // Equal rotations have the same rank, and there are rankCount different ranks.
+        var rankCount = 0;
+        foreach (var used in inUse)
         {
-            inUse[i] = false;
+            rankCount += used ? 1 : 0;
         }
-
-        for (i = 0; i <= last; i++)
+        for (var i = 0; i < n; i++)
         {
-            if (rNToGo == 0)
-            {
-                rNToGo = (char)BZip2Constants.rNums[rTPos];
-                rTPos++;
-                if (rTPos == 512)
-                {
-                    rTPos = 0;
-                }
-            }
-            rNToGo--;
-            block[i + 1] ^= (byte)((rNToGo == 1) ? 1 : 0);
+            rank[i] = block[i + 1];
+            next[i] = i;
+        }
+        SortByRank(next, rank, starts);
 
-            inUse[block[i + 1]] = true;
+        // The ranks compare the first length bytes, and each pass compares twice as many.
+        for (var length = 1; length < n; length *= 2)
+        {
+            // Sorted by their second half already, the rotations only need a stable sort by the first.
+            for (var i = 0; i < n; i++)
+            {
+                var start = zptr[i] - length;
+                next[i] = start < 0 ? start + n : start;
+            }
+            SortByRank(next, rank, starts);
+
+            var newRank = 0;
+            next[zptr[0]] = 0;
+            for (var i = 1; i < n; i++)
+            {
+                var a = zptr[i - 1];
+                var b = zptr[i];
+                if (rank[a] != rank[b] || rank[(a + length) % n] != rank[(b + length) % n])
+                {
+                    newRank++;
+                }
+                next[b] = newRank;
+            }
+            (rank, next) = (next, rank);
+
+            // Rotations that a pass can't tell apart anymore are equal in full.
+            if (newRank + 1 == rankCount)
+            {
+                break;
+            }
+            rankCount = newRank + 1;
+        }
+    }
+
+    // Stable counting sort of the rotations into zptr.
+    private void SortByRank(int[] rotations, int[] rank, int[] starts)
+    {
+        var n = last + 1;
+        Array.Clear(starts, 0, starts.Length);
+        for (var i = 0; i < n; i++)
+        {
+            starts[rank[i] + 1]++;
+        }
+        for (var i = 1; i < starts.Length; i++)
+        {
+            starts[i] += starts[i - 1];
+        }
+        for (var i = 0; i < n; i++)
+        {
+            zptr[starts[rank[rotations[i]]]++] = rotations[i];
         }
     }
 
@@ -1662,18 +1694,12 @@ internal sealed partial class CBZip2OutputStream : Stream
 
         workLimit = workFactor * last;
         workDone = 0;
-        blockRandomised = false;
-        firstAttempt = true;
 
         MainSort();
 
-        if (workDone > workLimit && firstAttempt)
+        if (workDone > workLimit)
         {
-            RandomiseBlock();
-            workLimit = workDone = 0;
-            blockRandomised = true;
-            firstAttempt = false;
-            MainSort();
+            SortRotations();
         }
 
         origPtr = -1;

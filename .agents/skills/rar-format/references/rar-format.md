@@ -273,10 +273,16 @@ RAR5 file compression information is a packed vint bit field:
 
 | Bits/mask | Meaning |
 | --- | --- |
-| `0x003f` | Compression algorithm version, currently 0 in RAR5; SharpCompress stores it as value + 50 |
+| `0x003f` | Compression algorithm version; SharpCompress stores it as value + 50 and decodes version 0 |
 | `0x0040` | Solid flag; dictionary continues from preceding files |
 | `0x0380` | Compression method, values 0-5 are used; 0 is store/no compression |
-| `0x3c00` | Minimum dictionary size: 0 means 128 KB, 1 means 256 KB, through 15 meaning 4096 MB |
+| `0x3c00` | Version 0 dictionary exponent: 0 means 128 KiB, 1 means 256 KiB, through 15 meaning 4 GiB |
+
+RAR 7.22 can write version 0. `Rar7.solid.rar` exercises method 3 with a
+1 MiB window and solid continuation (see `Rar7Tests.cs`). `DictionarySizeLimits.Rar5`
+defaults to 64 MiB. Check each entry's low six bits. Version 1 uses an extended
+exponent (`0x7c00`), fraction (`0xf8000`) and optional version 0 decoder flag
+(`0x100000`); SharpCompress does not support these version 1 headers.
 
 SharpCompress maps these to `FileHeader.CompressionAlgorithm`, `FileHeader.IsSolid`, `FileHeader.CompressionMethod`, and `FileHeader.WindowSize`.
 

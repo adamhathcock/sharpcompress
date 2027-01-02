@@ -1,15 +1,12 @@
 name: Performance Benchmarks
 
 on:
-  push:
-    branches:
-      - 'master'
-      - 'release'
-  pull_request:
-    branches:
-      - 'master'
-      - 'release'
   workflow_dispatch:
+    inputs:
+      filter:
+        description: 'BenchmarkDotNet filter (e.g. *RarBenchmarks*)'
+        type: string
+        default: '*'
 
 permissions:
   contents: read
@@ -31,7 +28,9 @@ jobs:
       run: dotnet build tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release
     
     - name: Run Benchmarks
-      run: dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release --no-build -- --filter "*" --exporters json markdown --artifacts benchmark-results
+      env:
+        BENCHMARK_FILTER: ${{ inputs.filter || '*' }}
+      run: dotnet run --project tests/SharpCompress.Performance/SharpCompress.Performance.csproj --configuration Release --no-build -- --filter "$BENCHMARK_FILTER" --exporters json markdown --artifacts benchmark-results
       continue-on-error: true
     
     - name: Display Benchmark Results
@@ -39,7 +38,7 @@ jobs:
       run: dotnet run --project build/build.csproj -- display-benchmark-results
     
     - name: Compare with Baseline
-      if: always()
+      if: always() && (inputs.filter || '*') == '*'
       run: dotnet run --project build/build.csproj -- compare-benchmark-results
     
     - name: Upload Benchmark Results

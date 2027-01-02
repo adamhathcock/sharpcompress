@@ -81,7 +81,7 @@ public class GZipFactory
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IAsyncArchive)OpenArchive(fileInfo, readerOptions));
+        return new((IAsyncArchive)OpenArchive(fileInfo, ArchiveFile.ForAsyncRead(readerOptions)));
     }
 
     #endregion

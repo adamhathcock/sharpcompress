@@ -28,7 +28,12 @@ public partial class RarArchive
     {
         cancellationToken.ThrowIfCancellationRequested();
         filePath.NotNullOrEmpty(nameof(filePath));
-        return new((IRarAsyncArchive)OpenArchive(new FileInfo(filePath), readerOptions));
+        return new(
+            (IRarAsyncArchive)OpenArchive(
+                new FileInfo(filePath),
+                ArchiveFile.ForAsyncRead(readerOptions)
+            )
+        );
     }
 
     public static IRarArchive OpenArchive(string filePath, ReaderOptions? readerOptions = null)
@@ -114,7 +119,9 @@ public partial class RarArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IRarAsyncArchive)OpenArchive(fileInfo, readerOptions));
+        return new(
+            (IRarAsyncArchive)OpenArchive(fileInfo, ArchiveFile.ForAsyncRead(readerOptions))
+        );
     }
 
     public static ValueTask<IRarAsyncArchive> OpenAsyncArchive(
@@ -134,7 +141,9 @@ public partial class RarArchive
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return new((IRarAsyncArchive)OpenArchive(fileInfos, readerOptions));
+        return new(
+            (IRarAsyncArchive)OpenArchive(fileInfos, ArchiveFile.ForAsyncRead(readerOptions))
+        );
     }
 
     public static bool IsRarFile(string filePath) => IsRarFile(new FileInfo(filePath));
@@ -145,7 +154,7 @@ public partial class RarArchive
         {
             return false;
         }
-        using Stream stream = fileInfo.OpenRead();
+        using Stream stream = ArchiveFile.OpenRead(fileInfo);
         return IsRarFile(stream);
     }
 

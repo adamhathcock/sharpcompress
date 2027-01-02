@@ -24,6 +24,9 @@ namespace SharpCompress.Readers;
 /// </remarks>
 public sealed record ReaderOptions : IReaderOptions
 {
+    /// <summary>File settings for path and FileInfo operations. Ignored for supplied streams.</summary>
+    public FileOpenOptions FileOpenOptions { get; set; } = FileOpenOptions.ForReading;
+
     /// <summary>
     /// Whether SharpCompress leaves the supplied streams open when the reader/archive is disposed.
     /// As of v0.21, the library is documented to close streams by default; this option now defaults to false.

@@ -17,7 +17,7 @@ internal class FileInfoRarArchiveVolume : RarVolume
     internal FileInfoRarArchiveVolume(FileInfo fileInfo, ReaderOptions options, int index)
         : base(
             StreamingMode.Seekable,
-            fileInfo.OpenRead(),
+            ArchiveFile.OpenRead(fileInfo, options),
             options.WithLeaveStreamOpen(false),
             index
         )

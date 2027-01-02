@@ -26,9 +26,10 @@ public partial class GZipArchive
     )
     {
 #if SYNC_ONLY
-        using var stream = fileInfo.Open(FileMode.Create, FileAccess.Write);
+        using var stream = ArchiveFile.OpenWrite(fileInfo);
 #else
-        var stream = fileInfo.Open(FileMode.Create, FileAccess.Write);
+        cancellationToken.ThrowIfCancellationRequested();
+        var stream = ArchiveFile.OpenWrite(fileInfo, asynchronous: true);
         await using var scope = stream.DisposeAsyncScope().ConfigureAwait(false);
 #endif
         await SaveToAsync(stream, new GZipWriterOptions(CompressionType.GZip), cancellationToken)
