@@ -18,7 +18,7 @@ namespace SharpCompress.Factories;
 /// <summary>
 /// Represents the foundation factory of ZIP archive.
 /// </summary>
-public class ZipFactory
+public partial class ZipFactory
     : Factory,
         IArchiveFactory,
         IMultiArchiveFactory,
@@ -43,35 +43,7 @@ public class ZipFactory
     }
 
     /// <inheritdoc/>
-    public override bool IsArchive(Stream stream, ReaderOptions readerOptions)
-    {
-        var startPosition = stream.CanSeek ? stream.Position : -1;
-        if (ZipArchive.IsZipFile(stream, readerOptions.Password))
-        {
-            return true;
-        }
-
-        // probe for a multipart zip
-
-        if (!stream.CanSeek)
-        {
-            return false;
-        }
-
-        stream.Position = startPosition;
-
-        //test the zip (last) file of a multipart zip
-        if (ZipArchive.IsZipMulti(stream, readerOptions.Password))
-        {
-            return true;
-        }
-
-        stream.Position = startPosition;
-
-        return false;
-    }
-
-    /// <inheritdoc/>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async ValueTask<bool> IsArchiveAsync(
         Stream stream,
         ReaderOptions readerOptions,
@@ -81,37 +53,14 @@ public class ZipFactory
         cancellationToken.ThrowIfCancellationRequested();
         var startPosition = stream.CanSeek ? stream.Position : -1;
 
-        // probe for single volume zip
-        if (
-            await ZipArchive
-                .IsZipFileAsync(stream, readerOptions.Password, cancellationToken)
-                .ConfigureAwait(false)
-        )
+        var found = await ZipArchive
+            .ProbeAsync(stream, readerOptions, cancellationToken)
+            .ConfigureAwait(false);
+        if (!found && startPosition >= 0)
         {
-            return true;
+            stream.Position = startPosition;
         }
-
-        // probe for a multipart zip
-        if (!stream.CanSeek)
-        {
-            return false;
-        }
-
-        stream.Position = startPosition;
-
-        //test the zip (last) file of a multipart zip
-        if (
-            await ZipArchive
-                .IsZipMultiAsync(stream, readerOptions.Password, cancellationToken)
-                .ConfigureAwait(false)
-        )
-        {
-            return true;
-        }
-
-        stream.Position = startPosition;
-
-        return false;
+        return found;
     }
 
     /// <inheritdoc/>

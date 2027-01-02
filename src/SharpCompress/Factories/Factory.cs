@@ -24,7 +24,11 @@ public abstract class Factory : IFactory
         RegisterFactory(new AceFactory());
         RegisterFactory(new CabFactory());
         RegisterFactory(new SevenZipFactory());
+        BuiltInFactories = [.. _factories];
     }
+
+    // Nested probes must not call user factories that may themselves delegate to detection.
+    internal static IReadOnlyList<Factory> BuiltInFactories { get; }
 
     private static readonly HashSet<Factory> _factories = new();
 

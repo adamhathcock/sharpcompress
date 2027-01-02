@@ -38,6 +38,7 @@
 
 ### Zip Format Notes
 
+- When a recognized archive contains a stored ZIP near its end, automatic detection prefers the outer archive. Set `ReaderOptions.LookForHeader` to detect a RAR or 7Zip header behind a self-extracting stub.
 - For a ZIP appended to another file, use `ZipArchive` or `ArchiveFactory.OpenArchive` with seekable input. Single-volume ZIP and ZIP64 readers on the Archive API use the recorded directory offset if valid and can compensate for a prefix when offsets still refer to the original ZIP. This works without `LookForHeader`. For forward-only `ZipReader`, supply input starting at the ZIP data.
 - Multi-volume/split ZIP archives require ZipArchive (seekable streams) as ZipReader cannot seek across volume files.
 - ZIP/ZIPX companion volumes are discovered with a case-insensitive filename fallback, including on case-sensitive filesystems. An exact generated filename takes precedence; ambiguous fallback matches throw `InvalidFormatException`.

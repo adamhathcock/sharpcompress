@@ -87,6 +87,7 @@ internal sealed partial class SeekableZipHeaderFactory
             stream.Seek(entry.DirectoryStartOffsetRelativeToDisk + prefixLength, SeekOrigin.Begin);
         }
 
+        PrefixLength = prefixLength;
         var position = stream.Position;
         var foundDirectoryEntry = false;
         while (true)
