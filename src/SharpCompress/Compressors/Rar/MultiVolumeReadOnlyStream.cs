@@ -42,7 +42,7 @@ internal sealed partial class MultiVolumeReadOnlyStream : MultiVolumeReadOnlyStr
         currentPosition = 0;
         currentStream = filePartEnumerator.Current.GetCompressedStream();
 
-        CurrentCrc = filePartEnumerator.Current.FileHeader.FileCrc;
+        CurrentHeader = filePartEnumerator.Current.FileHeader;
     }
 
     public override int Read(byte[] buffer, int offset, int count)

@@ -455,6 +455,8 @@ internal partial class FileHeader : RarHeader
 
     public bool IsSolid { get; private set; }
 
+    internal bool IsSizeUnknown => IsRar5 && HasFlag(FileFlagsV5.UNPACKED_SIZE_UNKNOWN);
+
     public byte RedirType { get; private set; }
     public bool IsRedir => RedirType != 0;
 
