@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Compressors.Lzx;
 
 namespace SharpCompress.Common.Cab;
 
@@ -30,6 +31,10 @@ internal sealed partial class CabFolderDecoder : IDisposable
     private byte[]? _history;
     private int _historyLength;
     private ZlibCodec? _codec;
+
+    // The blocks of an LZX folder are the frames of one stream. The window can take 2 MB, so it is
+    // released with the folder. Entries that the caller keeps still refer to this object.
+    private LzxDecoder? _lzx;
 
     internal CabFolderDecoder(CabInput input, CabFolder folder)
     {
@@ -173,6 +178,27 @@ internal sealed partial class CabFolderDecoder : IDisposable
             return;
         }
 
+        if (_folder.Method == CabCompressionMethod.Lzx)
+        {
+            if (_blocksRead == 1)
+            {
+                _lzx = new LzxDecoder(_folder.WindowBits);
+            }
+            else if (_lzx is null)
+            {
+                throw new ObjectDisposedException(
+                    nameof(CabFolderDecoder),
+                    "The reader has moved past the folder of this cabinet entry."
+                );
+            }
+            if (_block.Length < length)
+            {
+                _block = new byte[Math.Max(length, LzxDecoder.FrameSize)];
+            }
+            _lzx.DecodeFrame(_packed, packedLength, _block.AsSpan(0, length));
+            return;
+        }
+
         if (length > WindowSize || packedLength < 2 || !_packed.AsSpan(0, 2).SequenceEqual("CK"u8))
         {
             throw new InvalidFormatException("Invalid MSZIP block in the cabinet.");
@@ -258,5 +284,6 @@ internal sealed partial class CabFolderDecoder : IDisposable
     {
         _codec?.EndInflate();
         _codec = null;
+        _lzx = null;
     }
 }

@@ -21,6 +21,7 @@ internal sealed record CabFolder(
     uint DataOffset,
     ushort BlockCount,
     CabCompressionMethod Method,
+    int WindowBits,
     byte BlockReserveSize
 );
 
@@ -121,6 +122,7 @@ internal sealed partial class CabHeader
                 UInt32At(buffer, 0),
                 UInt16At(buffer, 4),
                 (CabCompressionMethod)(UInt16At(buffer, 6) & 0xF),
+                (UInt16At(buffer, 6) >> 8) & 0x1F,
                 blockReserve
             );
             if (folders[i].BlockCount > 0)

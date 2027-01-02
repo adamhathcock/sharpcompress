@@ -26,22 +26,27 @@ public class CabReaderTests : ReaderTests
     [Theory]
     [InlineData("Cab.none.cab", CompressionType.None)]
     [InlineData("Cab.mszip.cab", CompressionType.Deflate)]
+    [InlineData("Cab.lzx.cab", CompressionType.Lzx)]
     public void Cab_Read(string fileName, CompressionType compressionType) =>
         Read(fileName, compressionType);
 
     [Theory]
     [InlineData("Cab.none.cab", CompressionType.None)]
     [InlineData("Cab.mszip.cab", CompressionType.Deflate)]
+    [InlineData("Cab.lzx.cab", CompressionType.Lzx)]
     public Task Cab_Read_Async(string fileName, CompressionType compressionType) =>
         ReadAsync(fileName, compressionType);
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(4093)]
-    [InlineData(100_000)]
-    public async Task Cab_MsZip_LargeFile_ReadInChunks(int chunkSize)
+    [InlineData("Cab.mszip.largefile.cab", 1)]
+    [InlineData("Cab.mszip.largefile.cab", 4093)]
+    [InlineData("Cab.mszip.largefile.cab", 100_000)]
+    [InlineData("Cab.lzx.largefile.cab", 1)]
+    [InlineData("Cab.lzx.largefile.cab", 4093)]
+    [InlineData("Cab.lzx.largefile.cab", 100_000)]
+    public async Task Cab_LargeFile_ReadInChunks(string fileName, int chunkSize)
     {
-        var path = Path.Combine(TEST_ARCHIVES_PATH, "Cab.mszip.largefile.cab");
+        var path = Path.Combine(TEST_ARCHIVES_PATH, fileName);
         var expected = File.ReadAllBytes(Path.Combine(MISC_TEST_FILES_PATH, "alice29.txt"));
 
         using (var reader = CabReader.OpenReader(path))
@@ -93,20 +98,111 @@ public class CabReaderTests : ReaderTests
         Assert.Null(reader.Entry.Crc);
     }
 
+    /// <summary>
+    /// The other LZX archives have no blocks with a tree for the low bits of the distances.
+    /// </summary>
     [Fact]
-    public void Cab_Lzx_ListsEntriesButDoesNotExtract()
+    public void Cab_Lzx_AlignedOffsets()
     {
-        using var reader = ReaderFactory.OpenReader(
-            Path.Combine(TEST_ARCHIVES_PATH, "Cab.lzx.cab")
+        using var reader = CabReader.OpenReader(
+            Path.Combine(TEST_ARCHIVES_PATH, "Cab.lzx.aligned.cab")
         );
-        var keys = new List<string?>();
-        while (reader.MoveToNextEntry())
+        Assert.True(reader.MoveToNextEntry());
+        using var output = new MemoryStream();
+        reader.WriteEntryTo(output);
+        Assert.Equal(CreateRecords(80_000), output.ToArray());
+    }
+
+    // Repeats earlier records at distances that are a multiple of 8, with new bytes in between.
+    private static byte[] CreateRecords(int size)
+    {
+        var random = 1u;
+        int Next()
         {
-            keys.Add(reader.Entry.Key);
-            Assert.Equal(CompressionType.Unknown, reader.Entry.CompressionType);
-            Assert.Throws<NotSupportedException>(() => reader.OpenEntryStream());
+            random = (random * 1103515245 + 12345) & 0x7FFFFFFF;
+            return (int)(random >> 16);
         }
-        Assert.Equal(["test.txt", "exe/test.exe", "jpg/test.jpg"], keys);
+
+        var data = new List<byte>();
+        while (data.Count < size)
+        {
+            if (data.Count >= 2048)
+            {
+                var records = Math.Min(data.Count, 24_000) / 8 - 4;
+                var start = data.Count - 8 * (4 + Next() % records);
+                for (var i = 0; i < 24; i++)
+                {
+                    data.Add(data[start + i]);
+                }
+            }
+            for (var i = 0; i < 8; i++)
+            {
+                data.Add((byte)Next());
+            }
+        }
+        return data.ToArray();
+    }
+
+    [Fact]
+    public async Task Cab_Lzx_EntriesCanBeSkipped()
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, "Cab.lzx.cab");
+        using var reader = ReaderFactory.OpenReader(path);
+        Assert.True(reader.MoveToNextEntry());
+        Assert.True(reader.MoveToNextEntry());
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal("jpg/test.jpg", reader.Entry.Key);
+        using var output = new MemoryStream();
+        reader.WriteEntryTo(output);
+
+        using var all = new MemoryStream();
+        await using var asyncReader = await CabReader.OpenAsyncReader(path);
+        while (await asyncReader.MoveToNextEntryAsync())
+        {
+            all.SetLength(0);
+            await asyncReader.WriteEntryToAsync(all);
+        }
+        Assert.Equal(all.ToArray(), output.ToArray());
+    }
+
+    /// <summary>
+    /// The decoder has a window of up to 2 MB, which must not stay in memory with the entries.
+    /// </summary>
+    [Fact]
+    public void Cab_Lzx_DecoderIsReleasedWithTheFolder()
+    {
+        using var reader = CabReader.OpenReader(
+            Path.Combine(TEST_ARCHIVES_PATH, "Cab.lzx.largefile.cab")
+        );
+        Assert.True(reader.MoveToNextEntry());
+        using var entry = reader.OpenEntryStream();
+        Assert.NotEqual(-1, entry.ReadByte());
+        Assert.False(reader.MoveToNextEntry());
+        Assert.Throws<ObjectDisposedException>(() => entry.CopyTo(Stream.Null));
+    }
+
+    [Fact]
+    public void Cab_Quantum_ListsEntriesButDoesNotExtract()
+    {
+        using var stream = new CabTestArchive().Folder(2, [1, 2, 3]).File("a", 100).Build();
+        using var reader = CabReader.OpenReader(stream);
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Equal(CompressionType.Unknown, reader.Entry.CompressionType);
+        Assert.Throws<NotSupportedException>(() => reader.OpenEntryStream());
+    }
+
+    [Theory]
+    [InlineData(0x0F03)]
+    [InlineData(0x0003)]
+    public void Cab_Lzx_DamagedData_Throws(int method)
+    {
+        using var stream = new CabTestArchive()
+            .Folder((ushort)method, [1, 2, 3])
+            .File("a", 3)
+            .Build();
+        using var reader = CabReader.OpenReader(stream);
+        Assert.True(reader.MoveToNextEntry());
+        Assert.Throws<InvalidFormatException>(() => reader.WriteEntryTo(Stream.Null));
     }
 
     [Fact]
