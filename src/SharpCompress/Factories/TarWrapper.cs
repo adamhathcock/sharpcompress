@@ -68,10 +68,10 @@ public class TarWrapper(
                     .CreateAsync(stream, CompressionMode.Decompress, true)
                     .ConfigureAwait(false),
             ["tar.bz2", "tb2", "tbz", "tbz2", "tz2"],
-            // BZip2 decompresses in whole blocks; the compressed size of the first block
-            // can be close to the uncompressed maximum (9 × 100 000 = 900 000 bytes).
+            // BZip2 decompresses in whole blocks of up to 9 × 100 000 = 900 000 bytes, and
+            // incompressible data can take 1% and 600 bytes more when compressed.
             // The ring buffer must hold all compressed bytes read during format detection.
-            minimumRewindBufferSize: BZip2Constants.baseBlockSize * 9
+            minimumRewindBufferSize: BZip2Constants.baseBlockSize * 9 * 101 / 100 + 600
         ),
         new(
             CompressionType.GZip,

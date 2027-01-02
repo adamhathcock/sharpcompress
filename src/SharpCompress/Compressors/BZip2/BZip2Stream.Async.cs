@@ -73,26 +73,24 @@ public sealed partial class BZip2Stream : IAsyncDisposable
     }
 
     /// <summary>
-    /// Asynchronously consumes two bytes to test if there is a BZip2 header
+    /// Consumes four bytes to test if there is a BZip2 header
     /// </summary>
     /// <param name="stream"></param>
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public static async ValueTask<bool> IsBZip2Async(
         Stream stream,
         CancellationToken cancellationToken = default
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var buffer = new byte[2];
-        var bytesRead = await stream
-            .ReadAsync(buffer, 0, 2, cancellationToken)
-            .ConfigureAwait(false);
-        if (bytesRead < 2 || buffer[0] != 'B' || buffer[1] != 'Z')
-        {
-            return false;
-        }
-        return true;
+        var header = new byte[4];
+        return await stream.ReadFullyAsync(header, cancellationToken).ConfigureAwait(false)
+            && header[0] == 'B'
+            && header[1] == 'Z'
+            && header[2] == 'h'
+            && header[3] is >= (byte)'1' and <= (byte)'9';
     }
 
 #if !LEGACY_DOTNET

@@ -189,6 +189,22 @@ public partial class SharpCompressStream : Stream, IStreamStack, IFaultableStrea
     }
 
     /// <summary>
+    /// Takes over the buffer of a nested recording that started at the same position, if it read
+    /// more than this stream's own buffer can replay.
+    /// </summary>
+    internal void TakeRecording(SharpCompressStream nested)
+    {
+        if (
+            _ringBuffer is not null
+            && nested._ringBuffer is not null
+            && streamPosition - _recordingStartPosition > _ringBuffer.Length
+        )
+        {
+            (_ringBuffer, nested._ringBuffer) = (nested._ringBuffer, _ringBuffer);
+        }
+    }
+
+    /// <summary>
     /// Begins recording reads so that <see cref="Rewind()"/> can replay them.
     /// </summary>
     /// <param name="minBufferSize">

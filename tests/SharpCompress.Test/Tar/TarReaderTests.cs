@@ -4,7 +4,6 @@ using System.IO;
 using System.Text;
 using SharpCompress.Common;
 using SharpCompress.Common.Tar;
-using SharpCompress.Compressors.BZip2;
 using SharpCompress.Factories;
 using SharpCompress.Readers;
 using SharpCompress.Readers.Tar;
@@ -87,12 +86,13 @@ public class TarReaderTests : ReaderTests
     public void TarWrapper_BZip2_MinimumRewindBufferSize_IsMaxBZip2BlockSize()
     {
         // The BZip2 TarWrapper must declare a MinimumRewindBufferSize large enough
-        // to hold an entire maximum-size compressed BZip2 block (9 × 100 000 bytes).
+        // to hold an entire maximum-size compressed BZip2 block (9 × 100 000 bytes,
+        // and up to 1% and 600 bytes more if the data is incompressible).
         var bzip2Wrapper = Array.Find(TarWrapper.Wrappers, w =>
             w.CompressionType == CompressionType.BZip2
         );
         Assert.NotNull(bzip2Wrapper);
-        Assert.Equal(BZip2Constants.baseBlockSize * 9, bzip2Wrapper.MinimumRewindBufferSize);
+        Assert.Equal(909_600, bzip2Wrapper.MinimumRewindBufferSize);
     }
 
     [Fact]

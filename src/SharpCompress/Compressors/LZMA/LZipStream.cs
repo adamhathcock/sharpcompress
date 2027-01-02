@@ -67,7 +67,7 @@ public sealed partial class LZipStream : Stream, IFinishable
             }
             var properties = GetProperties(dSize);
             var trailerStream = GetSeekableTrailerStream(stream);
-            if (trailerStream is not null)
+            if (trailerStream is not null && trailerStream.Length >= HeaderSize + TrailerSize)
             {
                 var position = trailerStream.Position;
                 trailerStream.Position = trailerStream.Length - 16;

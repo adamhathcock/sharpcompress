@@ -290,25 +290,34 @@ internal sealed partial class ArchiveDetector
     )
     {
         using var nonDisposingStream = TarFactory.CreateProbeInput(stream, compressionType);
-        var testStream =
-            compressionType == CompressionType.GZip
-                ? await readerOptions
-                    .Providers.CreateDecompressStreamAsync(
-                        compressionType,
-                        nonDisposingStream,
-                        CompressionContext
-                            .FromStream(nonDisposingStream)
-                            .WithReaderOptions(readerOptions),
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
-                : await readerOptions
-                    .Providers.CreateDecompressStreamAsync(
-                        compressionType,
-                        nonDisposingStream,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
+        Stream testStream;
+        try
+        {
+            testStream =
+                compressionType == CompressionType.GZip
+                    ? await readerOptions
+                        .Providers.CreateDecompressStreamAsync(
+                            compressionType,
+                            nonDisposingStream,
+                            CompressionContext
+                                .FromStream(nonDisposingStream)
+                                .WithReaderOptions(readerOptions),
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                    : await readerOptions
+                        .Providers.CreateDecompressStreamAsync(
+                            compressionType,
+                            nonDisposingStream,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false);
+        }
+        catch (SharpCompressException)
+        {
+            // The BZip2 and LZip decoders read the first data here, which can be damaged.
+            return false;
+        }
 
         try
         {

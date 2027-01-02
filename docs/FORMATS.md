@@ -26,6 +26,10 @@
 | Tar.XZ             | LZMA2                                                               | Decompress          | N/A             | TarReader  | N/A             |
 | Tar.LZW            | LZW                                                                 | Decompress          | N/A             | TarReader  | N/A             |
 | GZip (single file) | DEFLATE                                                             | Both                | GZipArchive     | GZipReader | GZipWriter      |
+| BZip2 (.bz2)       | BZip2                                                               | Decompress          | N/A             | (6)        | N/A             |
+| LZip (.lz)         | LZMA                                                                | Decompress          | N/A             | (6)        | N/A             |
+| XZ (.xz)           | LZMA2                                                               | Decompress          | N/A             | (6)        | N/A             |
+| Zstandard (.zst)   | ZStandard                                                           | Decompress          | N/A             | (6)        | N/A             |
 | 7Zip (4)           | LZMA, LZMA2, BZip2, PPMd, BCJ, BCJ2, Deflate, Deflate64             | Both                | SevenZipArchive | N/A        | SevenZipWriter  |
 
 1. For solid RAR, use `RarReader` or open a `RarArchive` and call `ExtractAllEntries()` to read in order. If you open entries directly from a solid `RarArchive`, open every entry in order and read it to the end, including empty ones. After a partly read or skipped entry, the next one can fail, or return wrong bytes without an error when `CheckCrc` is off.
@@ -33,8 +37,9 @@
 3. TAR requires the size before writing file data. Supply the byte count for non-seekable inputs. See [TAR source sizes](TAR_SPEC.md#file-writing).
 4. The 7Zip format doesn't allow for reading as a forward-only stream, so 7Zip read support is only through the Archive API. Writing is supported through SevenZipWriter for non-solid archives with LZMA/LZMA2 and requires a seekable output stream. See [7Zip Format Notes](#7zip-format-notes) for details on async extraction behavior.
 5. Microsoft cabinets. See [Cab Format Notes](#cab-format-notes).
+6. `ReaderFactory` opens a file that is not a compressed TAR as a reader with one entry. See [Single File Notes](#single-file-notes).
 
-`SharpCompress.Detection.ArchiveDetector.DetectArchive(...)` reports which APIs in this table are available through `SharpCompress.Detection.ArchiveDetection.SupportedApis`. Reader-only formats include Ace, Arc, Arj, Cab, and standalone LZW. Compressed TAR wrappers are detected as a TAR container with an outer compression type and support the Reader API, not the Archive API. Use `SharpCompress.Detection.ArchiveInspector.InspectArchive(...)` when complete archive metadata is required.
+`SharpCompress.Detection.ArchiveDetector.DetectArchive(...)` reports which APIs in this table are available through `SharpCompress.Detection.ArchiveDetection.SupportedApis`. Reader-only formats include Ace, Arc, Arj, Cab, and standalone LZW, BZip2, LZip, XZ and Zstandard. Compressed TAR wrappers are detected as a TAR container with an outer compression type and support the Reader API, not the Archive API. Use `SharpCompress.Detection.ArchiveInspector.InspectArchive(...)` when complete archive metadata is required.
 
 ### Zip Format Notes
 
@@ -123,6 +128,15 @@ A GZip file can consist of several members, one after another, for example when 
 
 A `.Z` file stores no length, checksum or end marker. If it is cut, `LzwReader` and `LzwStream` return the data up to that point and report no error. Compare the size or a hash from another source when this matters. LZW compressed TAR files are not affected, because TAR headers store each entry size.
 
+## Single File Notes
+
+`.bz2`, `.lz`, `.xz` and `.zst` files hold one file without its name:
+
+- `Key` is the name of the source file without the extension, or `data` if the source is not a file. The rules are the same as for [GZip](USAGE.md#gzip-entry-names-and-trailers).
+- `Size` and `CompressedSize` are zero and `Crc` is `null`, because the formats don't tell them up front.
+- All concatenated streams of a file are read as one entry.
+- Checksums are verified while the entry is read, also when `CheckCrc` is disabled. A Zstandard file may have none.
+
 ## Compression Streams
 
 For those who want to directly compress/decompress bits. The single file formats are represented here as well. However, BZip2, LZip and XZ have no metadata (GZip has a little) so using them without something like a Tar file makes little sense.
@@ -157,4 +171,4 @@ Formats like Zip, 7Zip, Rar are archive formats only. They use other compression
 
 GZip, BZip2, LZip, XZ, LZW, and ZStandard are single file or compression wrapper formats. The overlap in the API happens because Tar uses these formats as "compression" methods and the API tries to hide this a bit.
 
-`ArchiveType` represents archive containers exposed by the high-level APIs (`Rar`, `Zip`, `Tar`, `SevenZip`, `GZip`, `Arc`, `Arj`, `Ace`, `Lzw`, and `Cab`). `XZ` and `ZStandard` are represented as `CompressionType` values rather than `ArchiveType` values.
+`ArchiveType` represents archive containers exposed by the high-level APIs (`Rar`, `Zip`, `Tar`, `SevenZip`, `GZip`, `Arc`, `Arj`, `Ace`, `Lzw`, and `Cab`) and the other single file formats (`BZip2`, `LZip`, `Xz`, and `ZStandard`). `CompressionType` has the last four as well, for the compression of an entry: a `.tar.xz` is `ArchiveType.Tar` with `CompressionType.Xz`, a plain `.xz` is `ArchiveType.Xz`.

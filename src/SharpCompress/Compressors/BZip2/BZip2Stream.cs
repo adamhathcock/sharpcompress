@@ -119,21 +119,5 @@ public sealed partial class BZip2Stream : Stream, IFinishable
 
     public override void WriteByte(byte value) => stream.WriteByte(value);
 
-    /// <summary>
-    /// Consumes two bytes to test if there is a BZip2 header
-    /// </summary>
-    /// <param name="stream"></param>
-    /// <returns></returns>
-    public static bool IsBZip2(Stream stream)
-    {
-        using var br = new BinaryReader(stream, Encoding.Default, leaveOpen: true);
-        var chars = br.ReadBytes(2);
-        if (chars.Length < 2 || chars[0] != 'B' || chars[1] != 'Z')
-        {
-            return false;
-        }
-        return true;
-    }
-
     // Async methods moved to BZip2Stream.Async.cs
 }

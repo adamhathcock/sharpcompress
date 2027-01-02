@@ -67,9 +67,9 @@ internal sealed partial class ReaderService(IFactoryCatalog catalog) : IReaderSe
                 && reader != null
             )
             {
-                // TarFactory manages its own rewind scope and may already have
-                // transferred a live decoder with buffered input to the reader.
-                if (reader is not Readers.Tar.TarReader { ReusesProbe: true })
+                // TarFactory manages its own rewind scope, and its reader may already
+                // have buffered input that it reads before the rest of this stream.
+                if (reader is not Readers.Tar.TarReader)
                 {
                     sharpCompressStream.Rewind(true);
                 }

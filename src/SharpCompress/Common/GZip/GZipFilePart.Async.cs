@@ -25,7 +25,7 @@ internal sealed partial class GZipFilePart
         await part.ReadAndValidateGzipHeaderAsync(cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrEmpty(part._name))
         {
-            part._name = DeriveFileName(stream);
+            part._name = CompressedFileName.Derive(stream, "gz");
         }
         if (part._canSeekToTrailer)
         {
