@@ -240,37 +240,37 @@ public class ZipReaderAsyncTests : ReaderTests
         Assert.False(stream.IsDisposed);
     }
 
-    [Fact]
-    public async ValueTask Zip_LZMA_WinzipAES_Read_Async() =>
-        await Assert.ThrowsAsync<NotSupportedException>(async () =>
-        {
-            using (
-                Stream stream = new AsyncOnlyStream(
-                    File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, "Zip.lzma.WinzipAES.zip"))
-                )
+    [Theory]
+    [InlineData("Zip.lzma.WinzipAES.zip")]
+    [InlineData("Zip.lzma.pkware.zip")]
+    public async ValueTask Zip_LZMA_Encrypted_Read_Async(string archive)
+    {
+        using (
+            Stream stream = new AsyncOnlyStream(
+                File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, archive))
             )
-            using (
-                IReader baseReader = ZipReader.OpenReader(
-                    stream,
-                    ReaderOptions.ForExternalStream with
-                    {
-                        Password = "test",
-                    }
-                )
-            )
-            {
-                IAsyncReader reader = (IAsyncReader)baseReader;
-                while (await reader.MoveToNextEntryAsync())
+        )
+        await using (
+            var reader = await ReaderFactory.OpenAsyncReader(
+                stream,
+                ReaderOptions.ForExternalStream with
                 {
-                    if (!reader.Entry.IsDirectory)
-                    {
-                        Assert.Equal(CompressionType.LZMA, reader.Entry.CompressionType);
-                        await reader.WriteEntryToDirectoryAsync(SCRATCH_FILES_PATH);
-                    }
+                    Password = "test",
+                }
+            )
+        )
+        {
+            while (await reader.MoveToNextEntryAsync())
+            {
+                if (!reader.Entry.IsDirectory)
+                {
+                    Assert.Equal(CompressionType.LZMA, reader.Entry.CompressionType);
+                    await reader.WriteEntryToDirectoryAsync(SCRATCH_FILES_PATH);
                 }
             }
-            VerifyFiles();
-        });
+        }
+        VerifyFiles();
+    }
 
     [Fact]
     public async ValueTask Zip_Deflate_WinzipAES_Read_Async()
