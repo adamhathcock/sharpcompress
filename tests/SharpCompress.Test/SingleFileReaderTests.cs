@@ -139,6 +139,11 @@ public class SingleFileReaderTests : TestBase
         }
 
         VerifyFiles();
+        foreach (var hint in new[] { extension, "tar." + extension })
+        {
+            using var file = File.OpenRead(path);
+            Assert.Equal(6, await CountEntriesAsync(new ForwardOnlyStream(file), hint, useAsync));
+        }
         var detection = ArchiveDetector.DetectArchive(path).NotNull();
         Assert.NotEqual(archiveType, detection.ContainerType);
         Assert.Equal(compressionType, detection.OuterCompressionType);
@@ -235,6 +240,27 @@ public class SingleFileReaderTests : TestBase
         Assert.False(BZip2Stream.IsBZip2(new MemoryStream(bytes)));
         Assert.False(await BZip2Stream.IsBZip2Async(new MemoryStream(bytes)));
         Assert.False(ArchiveDetector.IsArchive(new MemoryStream(bytes), out _));
+    }
+
+    private static async Task<int> CountEntriesAsync(Stream stream, string hint, bool useAsync)
+    {
+        var options = ReaderOptions.ForExternalStream.WithExtensionHint(hint);
+        var count = 0;
+        if (useAsync)
+        {
+            await using var asyncReader = await ReaderFactory.OpenAsyncReader(stream, options);
+            while (await asyncReader.MoveToNextEntryAsync())
+            {
+                count++;
+            }
+            return count;
+        }
+        using var reader = ReaderFactory.OpenReader(stream, options);
+        while (reader.MoveToNextEntry())
+        {
+            count++;
+        }
+        return count;
     }
 
     internal static byte[] Compress(CompressionType type, byte[] content)
