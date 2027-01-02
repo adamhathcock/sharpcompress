@@ -15,6 +15,8 @@ internal sealed partial class MultiVolumeReadOnlyAsyncStream : MultiVolumeReadOn
     internal override bool AllPartsConsumed =>
         PartConsumed && !filePartEnumerator.Current.FileHeader.IsSplitAfter;
 
+    internal override byte[]? GetHashKey() => filePartEnumerator.Current.GetHashKey();
+
     private readonly IAsyncEnumerator<RarFilePart> filePartEnumerator;
     private Stream? currentStream;
     private bool isDisposed;

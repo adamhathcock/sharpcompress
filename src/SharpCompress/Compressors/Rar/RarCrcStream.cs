@@ -1,5 +1,6 @@
 using System;
 using SharpCompress.Common;
+using SharpCompress.Common.Rar;
 using SharpCompress.Common.Rar.Headers;
 
 namespace SharpCompress.Compressors.Rar;
@@ -22,10 +23,6 @@ internal partial class RarCrcStream : RarStream, IEntryChecksum
     {
         this._readStream = readStream;
         _key = fileHeader.FileName;
-        // RAR 2.9 - 4.x stores the plain CRC32 of encrypted files, and it is the only way to
-        // detect a wrong password there. RAR5 can store checksums tweaked with the encryption
-        // key, which is not done here; RAR5 has a password check value for wrong passwords.
-        _disableCrc = fileHeader.IsEncrypted && fileHeader.IsRar5;
         ResetCrc();
     }
 
@@ -34,6 +31,28 @@ internal partial class RarCrcStream : RarStream, IEntryChecksum
 
     public void ResetCrc() => _currentCrc = 0xffffffff;
 
+    private void VerifyCrc()
+    {
+        // NOTE: we use the last FileHeader in a multipart volume to check CRC
+        if (_disableCrc || _readStream.CurrentCrc is not { } expected)
+        {
+            return;
+        }
+
+        // RAR 2.9 - 4.x stores the plain CRC32 of encrypted files too, and it is the only way to
+        // detect a wrong password there.
+        var crc = GetCrc();
+        if (_readStream.GetHashKey() is { } hashKey)
+        {
+            crc = Rar5ChecksumMac.Convert(crc, hashKey);
+        }
+
+        if (crc != BitConverter.ToUInt32(expected, 0))
+        {
+            throw ChecksumMismatch("file crc mismatch: " + _key);
+        }
+    }
+
     public override int Read(byte[] buffer, int offset, int count)
     {
         var result = base.Read(buffer, offset, count);
@@ -41,15 +60,9 @@ internal partial class RarCrcStream : RarStream, IEntryChecksum
         {
             _currentCrc = RarCRC.CheckCrc(_currentCrc, buffer, offset, result);
         }
-        else if (
-            !_disableCrc
-            && count != 0
-            && _readStream.CurrentCrc is { } crc
-            && GetCrc() != BitConverter.ToUInt32(crc, 0)
-        )
+        else if (count != 0)
         {
-            // NOTE: we use the last FileHeader in a multipart volume to check CRC
-            throw ChecksumMismatch("file crc mismatch: " + _key);
+            VerifyCrc();
         }
 
         return result;

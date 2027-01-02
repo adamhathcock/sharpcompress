@@ -24,12 +24,7 @@ internal partial class RarBLAKE2spStream : RarStream
         }
         else if (count != 0)
         {
-            EnsureHash();
-            if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
-            {
-                // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch: " + _key);
-            }
+            VerifyHash();
         }
 
         return result;
@@ -49,12 +44,7 @@ internal partial class RarBLAKE2spStream : RarStream
         }
         else if (!buffer.IsEmpty)
         {
-            EnsureHash();
-            if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
-            {
-                // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch: " + _key);
-            }
+            VerifyHash();
         }
 
         return result;
