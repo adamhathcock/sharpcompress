@@ -58,7 +58,9 @@ public partial class RarArchiveEntry : RarEntry, IArchiveEntry
         get
         {
             CheckIncomplete();
-            return parts.First().FileHeader.UncompressedSize;
+            return FileHeader.IsSizeUnknown
+                ? parts.Last().FileHeader.UncompressedSize
+                : FileHeader.UncompressedSize;
         }
     }
 

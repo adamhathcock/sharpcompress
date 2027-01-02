@@ -111,7 +111,16 @@ internal partial class RarStream
                 fetch = false;
             }
             _position += outTotal;
-            if (count > 0 && outTotal == 0 && _position < Length)
+            if (
+                count > 0
+                && outTotal == 0
+                && (
+                    fileHeader.IsSizeUnknown
+                        ? !readStream.AllPartsConsumed
+                            || (!readStream.CurrentHeader.IsSizeUnknown && _position != Length)
+                        : _position < Length
+                )
+            )
             {
                 // sanity check, eg if we try to decompress a redir entry
                 throw new ArchiveOperationException(

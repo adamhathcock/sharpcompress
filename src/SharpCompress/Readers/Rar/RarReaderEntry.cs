@@ -56,5 +56,8 @@ public class RarReaderEntry : RarEntry
     /// <summary>
     /// The uncompressed file size
     /// </summary>
-    public override long Size => Part.FileHeader.UncompressedSize;
+    public override long Size =>
+        FileHeader.IsSizeUnknown && LastPartFileHeader is not null
+            ? LastPartFileHeader.UncompressedSize
+            : FileHeader.UncompressedSize;
 }

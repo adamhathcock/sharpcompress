@@ -23,6 +23,29 @@ public class Rar7CompressionTests : TestBase
 {
     private string Fixture(string name) => Path.Combine(TEST_ARCHIVES_PATH, $"Rar7.{name}.rar");
 
+    [Theory]
+    [InlineData("compat")]
+    [InlineData("native")]
+    [InlineData("writer.meta")]
+    public async Task Version_One_Reports_Rar7(string name)
+    {
+        using var archive = RarArchive.OpenArchive(Fixture(name));
+        Assert.Equal(7, archive.MinVersion);
+        Assert.Equal(7, archive.MaxVersion);
+
+        var token = TestContext.Current.CancellationToken;
+        await using var asyncArchive = await RarArchive.OpenAsyncArchive(
+            Fixture(name),
+            cancellationToken: token
+        );
+        await foreach (var volume in asyncArchive.VolumesAsync.WithCancellation(token))
+        {
+            var rar = (RarVolume)volume;
+            Assert.Equal(7, await rar.MinVersionAsync(token));
+            Assert.Equal(7, await rar.MaxVersionAsync(token));
+        }
+    }
+
     // Fixed compression vint offsets in the constructed archives. Check each part
     // independently of the library parser, including the solid predecessor.
     [Theory]

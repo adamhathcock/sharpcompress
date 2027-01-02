@@ -100,7 +100,11 @@ internal partial class RarStream : AsyncDisposableStream, IFaultableStream, IEnt
 
     public override void Flush() { }
 
-    public override long Length => fileHeader.UncompressedSize;
+    // For split input from stdin, only the final part may declare the unpacked size.
+    public override long Length =>
+        fileHeader.IsSizeUnknown
+            ? readStream.CurrentHeader.UncompressedSize
+            : fileHeader.UncompressedSize;
 
     //commented out code always returned the length of the file
     public override long Position

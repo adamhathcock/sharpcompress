@@ -39,6 +39,26 @@ solid predecessors and split parts. Select the mode per entry:
 
 ### Reference vectors
 
+`Rar7.writer.*.rar` came directly from RAR 7.22 for macOS. Reading stdin
+keeps the requested dictionary even for small inputs. Use `rar a -cfg- -mt1
+-m1 -md6g -sifirst.txt` with the ASCII bytes from `Rar7WriterInteropTests.Original(0)`
+on stdin. The native compression vint is `81 f9 20` (`c1 f9 20` for a solid continuation).
+
+- `meta`: add `-ams -tk20260102030405 -qo+ -zcomment.txt meta.rar` with the
+  UTF-8 comment `RAR 7.22 – native` without a newline. The archive metadata
+  and quick-open record are skipped; only the comment and file are read.
+- `solid`: add `-s -ds -pfixture -qo- solid.rar`, then update the same archive
+  with `-sisecond.txt` and `Original(1)` to exercise encrypted solid history.
+- `split`: add `-s -ds -hpfixture -v3k -qo- split.rar`. The encrypted first
+  header has unknown unpacked size; the last part declares 27,600 bytes.
+- `large`: use `-siwide.bin -qo- large.rar` with bytes 0 through 255 repeated
+  to 5 GiB. Run with `SHARPCOMPRESS_RAR_LARGE=1` on a 64-bit process to
+  check the entire output against the input SHA-256. This tests window growth;
+  the constructed wide-distance vector separately exercises a distant match.
+
+All passed `rar t -mdx6g -pfixture` starting at the first volume. The small
+archives also matched their input byte for byte with `rar p -inul`.
+
 The `Rar7.{compat,native,mixed,split.part1,split.part2}.rar` fixtures are
 constructed RAR5 blocks, independently checked with RAR 7.22 `rar t` and
 `rar p -inul` on each archive (start at part 1). All use method 3 and a

@@ -11,6 +11,7 @@ namespace SharpCompress.Compressors.Rar.UnpackV2017;
 
 internal partial class Unpack
 {
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask Unpack5Async(bool Solid, CancellationToken cancellationToken = default)
     {
         FileExtracted = true;
@@ -112,6 +113,7 @@ internal partial class Unpack
         await UnpWriteBufAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<bool> ReadFilterAsync(
         BitInput Inp,
         UnpackFilter Filter,
@@ -145,6 +147,7 @@ internal partial class Unpack
         return true;
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<bool> UnpReadBufAsync(CancellationToken cancellationToken = default)
     {
         var DataSize = ReadTop - Inp.InAddr; // Data left to process.
@@ -280,6 +283,7 @@ internal partial class Unpack
         }
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<bool> ReadBlockHeaderAsync(
         BitInput Inp,
         CancellationToken cancellationToken = default
@@ -335,6 +339,7 @@ internal partial class Unpack
         return true;
     }
 
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
     private async ValueTask<bool> ReadTablesAsync(
         BitInput Inp,
         CancellationToken cancellationToken = default
@@ -353,7 +358,11 @@ internal partial class Unpack
             }
         }
 
+#if SYNC_ONLY
+        Span<byte> BitLength = stackalloc byte[checked((int)BC)];
+#else
         var BitLength = tableReadBitLengths = EnsureCapacity(tableReadBitLengths, checked((int)BC));
+#endif
         for (int I = 0; I < BC; I++)
         {
             uint Length = (byte)(Inp.fgetbits() >> 12);
@@ -386,10 +395,14 @@ internal partial class Unpack
 
         MakeDecodeTables(BitLength, 0, BlockTables.BD, BC);
 
+#if SYNC_ONLY
+        Span<byte> Table = stackalloc byte[(int)MAX_HUFF_TABLE_SIZE];
+#else
         var Table = tableReadLengths = EnsureCapacity(
             tableReadLengths,
             checked((int)MAX_HUFF_TABLE_SIZE)
         );
+#endif
         var TableSize = (int)(NC + distanceCodes + LDC + RC);
         for (int I = 0; I < TableSize; )
         {
