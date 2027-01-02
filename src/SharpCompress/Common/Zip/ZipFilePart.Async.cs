@@ -92,12 +92,14 @@ internal abstract partial class ZipFilePart
                 case ZipCompressionMethod.Reduce2:
                 case ZipCompressionMethod.Reduce3:
                 case ZipCompressionMethod.Reduce4:
+                case ZipCompressionMethod.Explode:
                 case ZipCompressionMethod.Deflate:
                 case ZipCompressionMethod.Deflate64:
                 case ZipCompressionMethod.BZip2:
                 case ZipCompressionMethod.LZMA:
                 case ZipCompressionMethod.PPMd:
                 case ZipCompressionMethod.ZStandard:
+                case ZipCompressionMethod.Xz:
                 {
                     return new PkwareTraditionalCryptoStream(
                         plainStream,
@@ -155,6 +157,12 @@ internal abstract partial class ZipFilePart
             {
                 return await CreateWinzipAesDecompressionStreamAsync(stream, cancellationToken)
                     .ConfigureAwait(false);
+            }
+            case ZipCompressionMethod.Xz when Header.IsEncrypted:
+            {
+                // XZ padding depends on the input position, which the decryption streams lack.
+                stream = new ReadOnlySubStream(stream, long.MaxValue);
+                break;
             }
         }
 
