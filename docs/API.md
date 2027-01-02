@@ -599,7 +599,7 @@ and `ZipArchive.SaveTo` / `SaveToAsync`. The default is `null` (unencrypted).
 | `PkwareTraditional` | Legacy ZipCrypto for compatibility with older tools |
 
 Empty passwords and explicit encryption methods without a password are rejected.
-Encrypted LZMA entries are unsupported. See [writing a password-protected ZIP](USAGE.md#write-a-password-protected-zip).
+Writing encrypted LZMA entries is unsupported. See [writing a password-protected ZIP](USAGE.md#write-a-password-protected-zip).
 
 ```csharp
 // ZIP archive-level options

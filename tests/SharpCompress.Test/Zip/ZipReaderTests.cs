@@ -224,36 +224,33 @@ public class ZipReaderTests : ReaderTests
         Assert.False(stream.IsDisposed);
     }
 
-    [Fact]
-    public void Zip_LZMA_WinzipAES_Read() =>
-        Assert.Throws<NotSupportedException>(() =>
-        {
-            using (
-                Stream stream = File.OpenRead(
-                    Path.Combine(TEST_ARCHIVES_PATH, "Zip.lzma.WinzipAES.zip")
-                )
-            )
-            using (
-                var reader = ZipReader.OpenReader(
-                    stream,
-                    ReaderOptions.ForExternalStream with
-                    {
-                        Password = "test",
-                    }
-                )
-            )
-            {
-                while (reader.MoveToNextEntry())
+    [Theory]
+    [InlineData("Zip.lzma.WinzipAES.zip")]
+    [InlineData("Zip.lzma.pkware.zip")]
+    public void Zip_LZMA_Encrypted_Read(string archive)
+    {
+        using (Stream stream = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, archive)))
+        using (
+            var reader = ZipReader.OpenReader(
+                stream,
+                ReaderOptions.ForExternalStream with
                 {
-                    if (!reader.Entry.IsDirectory)
-                    {
-                        Assert.Equal(CompressionType.LZMA, reader.Entry.CompressionType);
-                        reader.WriteEntryToDirectory(SCRATCH_FILES_PATH);
-                    }
+                    Password = "test",
+                }
+            )
+        )
+        {
+            while (reader.MoveToNextEntry())
+            {
+                if (!reader.Entry.IsDirectory)
+                {
+                    Assert.Equal(CompressionType.LZMA, reader.Entry.CompressionType);
+                    reader.WriteEntryToDirectory(SCRATCH_FILES_PATH);
                 }
             }
-            VerifyFiles();
-        });
+        }
+        VerifyFiles();
+    }
 
     [Fact]
     public void Zip_Deflate_WinzipAES_Read()

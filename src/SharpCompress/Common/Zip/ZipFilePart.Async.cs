@@ -166,10 +166,6 @@ internal abstract partial class ZipFilePart
         {
             case ZipCompressionMethod.LZMA:
             {
-                if (Header.IsEncrypted)
-                {
-                    throw new NotSupportedException("LZMA with pkware encryption.");
-                }
                 // When the uncompressed size is known to be zero, skip remaining compressed
                 // bytes (required for streaming reads) and return an empty stream.
                 // Bit1 (EOS marker flag) means the output size is not stored in the header
@@ -225,8 +221,7 @@ internal abstract partial class ZipFilePart
                 context = context with
                 {
                     Properties = props,
-                    InputSize =
-                        Header.CompressedSize > 0 ? Header.CompressedSize - 4 - props.Length : -1,
+                    InputSize = GetLzmaInputSize(props.Length),
                     OutputSize = FlagUtility.HasFlag(Header.Flags, HeaderFlags.Bit1)
                         ? -1
                         : Header.UncompressedSize,

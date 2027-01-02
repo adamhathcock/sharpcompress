@@ -9,6 +9,7 @@ using SharpCompress.Archives;
 using SharpCompress.Archives.Zip;
 using SharpCompress.Common;
 using SharpCompress.Compressors.Deflate;
+using SharpCompress.Readers;
 using SharpCompress.Test.Mocks;
 using SharpCompress.Writers;
 using SharpCompress.Writers.Zip;
@@ -332,6 +333,25 @@ public class ZipArchiveAsyncTests : ArchiveTests
             finally
             {
                 await archive.DisposeAsync();
+            }
+        }
+        VerifyFiles();
+    }
+
+    [Theory]
+    [InlineData("Zip.lzma.WinzipAES.zip")]
+    [InlineData("Zip.lzma.pkware.zip")]
+    public async ValueTask Zip_LZMA_Encrypted_ArchiveFileRead_Async(string archiveName)
+    {
+        using (Stream stream = File.OpenRead(Path.Combine(TEST_ARCHIVES_PATH, archiveName)))
+        {
+            await using IAsyncArchive archive = await ZipArchive.OpenAsyncArchive(
+                new AsyncOnlyStream(stream),
+                new ReaderOptions { Password = "test" }
+            );
+            await foreach (var entry in archive.EntriesAsync.Where(entry => !entry.IsDirectory))
+            {
+                await entry.WriteToDirectoryAsync(SCRATCH_FILES_PATH);
             }
         }
         VerifyFiles();

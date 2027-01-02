@@ -199,7 +199,7 @@ private package reference in `src/SharpCompress/SharpCompress.csproj`).
 - Supports Zip64 for large files on seekable streams and non-seekable output when `ZipWriterOptions.UseZip64` is enabled before writing entries; non-seekable output uses 64-bit data descriptors.
 - Supports PKWare and WinZip AES encryption
 - Multiple compression methods: None, Shrink, Reduce, Implode, DEFLATE, Deflate64, BZip2, LZMA, PPMd
-- Encrypted LZMA is not supported
+- Encrypted LZMA can be read but not written
 
 ### Performance Considerations
 - Use [sharpcompress-performance](.agents/skills/sharpcompress-performance/SKILL.md) for optimization work, pooling or decoder reuse, profiling, benchmarks and regression analysis.

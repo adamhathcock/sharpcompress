@@ -70,6 +70,25 @@ internal abstract partial class ZipFilePart : FilePart
             _ => throw new NotSupportedException($"Unsupported compression method: {method}"),
         };
 
+    /// <summary>
+    /// Gets the length of the LZMA data behind its ZIP header and properties, or -1 if unknown.
+    /// </summary>
+    private long GetLzmaInputSize(int propertiesLength)
+    {
+        if (Header.CompressedSize <= 0)
+        {
+            return -1;
+        }
+
+        // The compressed size still includes the PKWARE header or the WinZip AES authentication
+        // tag. The AES salt and password verifier were already subtracted with the local header.
+        var encryptionOverhead =
+            !Header.IsEncrypted ? 0
+            : Header.CompressionMethod == ZipCompressionMethod.WinzipAes ? 10
+            : 12;
+        return Header.CompressedSize - encryptionOverhead - 4 - propertiesLength;
+    }
+
     protected Stream CreateDecompressionStream(Stream stream, ZipCompressionMethod method)
     {
         // Handle special cases first
@@ -109,11 +128,6 @@ internal abstract partial class ZipFilePart : FilePart
         {
             case ZipCompressionMethod.LZMA:
             {
-                if (Header.IsEncrypted)
-                {
-                    throw new NotSupportedException("LZMA with pkware encryption.");
-                }
-
                 // LZMA version (2 bytes), then the properties size (2 bytes) and properties.
                 Span<byte> lzmaHeader = stackalloc byte[4];
                 if (!stream.ReadFully(lzmaHeader))
@@ -148,8 +162,7 @@ internal abstract partial class ZipFilePart : FilePart
                 context = context with
                 {
                     Properties = props,
-                    InputSize =
-                        Header.CompressedSize > 0 ? Header.CompressedSize - 4 - props.Length : -1,
+                    InputSize = GetLzmaInputSize(props.Length),
                     OutputSize = FlagUtility.HasFlag(Header.Flags, HeaderFlags.Bit1)
                         ? -1
                         : Header.UncompressedSize,
