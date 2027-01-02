@@ -147,7 +147,7 @@ public partial class TarWriter : AbstractWriter
         header.Name = NormalizeFilename(filename);
         header.Size = realSize;
         header.Metadata = metadata;
-        SetLink(header, link);
+        SetEntryType(header, link);
         header.Write(OutputStream.NotNull(), HeaderBuffer);
         var progressStream = WrapWithProgress(source, filename);
         var written = progressStream.TransferTo(
@@ -188,10 +188,14 @@ public partial class TarWriter : AbstractWriter
         return realSize;
     }
 
-    private void SetLink(TarHeader header, TarHeader? link)
+    private void SetEntryType(TarHeader header, TarHeader? link)
     {
         if (link is null)
         {
+            // This is '0', the POSIX type of regular files. EntryType.File is the NUL of V7 archives,
+            // which readers such as Python take for a directory if the name field ends with a slash.
+            // The shortened name that follows a GNU long name can do that.
+            header.EntryType = EntryType.OldFile;
             return;
         }
 
