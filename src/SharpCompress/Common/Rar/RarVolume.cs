@@ -23,6 +23,24 @@ public abstract class RarVolume : Volume
     private readonly RarHeaderFactory _headerFactory;
     internal Rar5KeyCache KeyCache => _headerFactory.KeyCache;
     private int _maxCompressionAlgorithm;
+    private bool _requiresRar7;
+
+    private void TrackVersion(FileHeader header)
+    {
+        // Version 1 compatibility mode also uses decoder 50.
+        _requiresRar7 |= header.CompressionVersion == 1;
+        _maxCompressionAlgorithm = Math.Max(_maxCompressionAlgorithm, header.CompressionAlgorithm);
+    }
+
+    private (int Min, int Max) VersionRange =>
+        _maxCompressionAlgorithm switch
+        {
+            _ when _requiresRar7 => (7, 7),
+            >= 50 => (5, 6),
+            >= 29 => (3, 4),
+            >= 20 => (2, 2),
+            _ => (1, 1),
+        };
 
     internal RarVolume(StreamingMode mode, Stream stream, ReaderOptions options, int index)
         : base(stream, options, index) => _headerFactory = new RarHeaderFactory(mode, options);
@@ -59,10 +77,7 @@ public abstract class RarVolume : Volume
                 case HeaderType.File:
                     {
                         var fh = (FileHeader)header;
-                        if (_maxCompressionAlgorithm < fh.CompressionAlgorithm)
-                        {
-                            _maxCompressionAlgorithm = fh.CompressionAlgorithm;
-                        }
+                        TrackVersion(fh);
 
                         // Opening an entry can leave the shared stream inside its payload.
                         var nextHeader = Mode == StreamingMode.Seekable ? Stream.Position : -1;
@@ -128,10 +143,7 @@ public abstract class RarVolume : Volume
                 case HeaderType.File:
                     {
                         var fh = (FileHeader)header;
-                        if (_maxCompressionAlgorithm < fh.CompressionAlgorithm)
-                        {
-                            _maxCompressionAlgorithm = fh.CompressionAlgorithm;
-                        }
+                        TrackVersion(fh);
 
                         var nextHeader = Mode == StreamingMode.Seekable ? Stream.Position : -1;
                         yield return CreateFilePart(lastMarkHeader!, fh);
@@ -261,22 +273,7 @@ public abstract class RarVolume : Volume
         get
         {
             EnsureArchiveHeaderLoaded();
-            if (_maxCompressionAlgorithm >= 50)
-            {
-                return 5; //5-6
-            }
-            else if (_maxCompressionAlgorithm >= 29)
-            {
-                return 3; //3-4
-            }
-            else if (_maxCompressionAlgorithm >= 20)
-            {
-                return 2; //2
-            }
-            else
-            {
-                return 1;
-            }
+            return VersionRange.Min;
         }
     }
 
@@ -285,22 +282,7 @@ public abstract class RarVolume : Volume
         get
         {
             EnsureArchiveHeaderLoaded();
-            if (_maxCompressionAlgorithm >= 50)
-            {
-                return 6; //5-6
-            }
-            else if (_maxCompressionAlgorithm >= 29)
-            {
-                return 4; //3-4
-            }
-            else if (_maxCompressionAlgorithm >= 20)
-            {
-                return 2; //2
-            }
-            else
-            {
-                return 1;
-            }
+            return VersionRange.Max;
         }
     }
 
@@ -328,22 +310,7 @@ public abstract class RarVolume : Volume
     )
     {
         await EnsureArchiveHeaderLoadedAsync(cancellationToken).ConfigureAwait(false);
-        if (_maxCompressionAlgorithm >= 50)
-        {
-            return 5; //5-6
-        }
-        else if (_maxCompressionAlgorithm >= 29)
-        {
-            return 3; //3-4
-        }
-        else if (_maxCompressionAlgorithm >= 20)
-        {
-            return 2; //2
-        }
-        else
-        {
-            return 1;
-        }
+        return VersionRange.Min;
     }
 
     public virtual async ValueTask<int> MaxVersionAsync(
@@ -351,22 +318,7 @@ public abstract class RarVolume : Volume
     )
     {
         await EnsureArchiveHeaderLoadedAsync(cancellationToken).ConfigureAwait(false);
-        if (_maxCompressionAlgorithm >= 50)
-        {
-            return 6; //5-6
-        }
-        else if (_maxCompressionAlgorithm >= 29)
-        {
-            return 4; //3-4
-        }
-        else if (_maxCompressionAlgorithm >= 20)
-        {
-            return 2; //2
-        }
-        else
-        {
-            return 1;
-        }
+        return VersionRange.Max;
     }
 
     public string? Comment { get; internal set; }

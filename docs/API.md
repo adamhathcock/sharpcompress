@@ -155,6 +155,8 @@ Set `ReaderOptions.CheckCrc = false` when opening the archive to turn the check 
 
 ### RAR5 Archive Comments
 
+`RarVolume.MinVersion` and `MaxVersion` report 7 once a compression version 1 file header is read, including compatibility mode. Version 0 retains the 5–6 range. These values describe the compression format observed so far; they cannot identify the writer release. `RarArchive` reports the first volume's range.
+
 `SharpCompress.Common.Rar.RarVolume.Comment` exposes UTF-8 archive comments, including encrypted comments when `ReaderOptions.Password` is supplied. Comments are loaded while entries are enumerated; the property can be `null` before enumeration or when no comment is present.
 
 Stored (compression method 0) comments are supported up to 16 MiB of unpacked data; larger or unknown-size comments throw `InvalidFormatException`. Comments using other compression methods are skipped without affecting entry extraction.
