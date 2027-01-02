@@ -90,6 +90,12 @@ internal abstract partial class ZipFilePart : FilePart
             {
                 return CreateWinzipAesDecompressionStream(stream);
             }
+            case ZipCompressionMethod.Xz when Header.IsEncrypted:
+            {
+                // XZ padding depends on the input position, which the decryption streams lack.
+                stream = new ReadOnlySubStream(stream, long.MaxValue);
+                break;
+            }
         }
 
         // Get the compression type and providers
