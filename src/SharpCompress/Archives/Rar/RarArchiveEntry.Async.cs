@@ -24,6 +24,7 @@ public partial class RarArchiveEntry
         }
 
         ThrowIfCannotDecrypt();
+        TrackSolidOrder();
         var readStream = await MultiVolumeReadOnlyAsyncStream
             .Create(Parts.ToAsyncEnumerable().CastAsync<RarFilePart>())
             .ConfigureAwait(false);
