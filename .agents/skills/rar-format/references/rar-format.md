@@ -273,18 +273,31 @@ RAR5 file compression information is a packed vint bit field:
 
 | Bits/mask | Meaning |
 | --- | --- |
-| `0x003f` | Compression algorithm version; SharpCompress stores it as value + 50 and decodes version 0 |
+| `0x003f` | Encoded compression version: 0 or 1. Versions 2–63 are unsupported on extraction. |
 | `0x0040` | Solid flag; dictionary continues from preceding files |
 | `0x0380` | Compression method, values 0-5 are used; 0 is store/no compression |
-| `0x3c00` | Version 0 dictionary exponent: 0 means 128 KiB, 1 means 256 KiB, through 15 meaning 4 GiB |
+| `0x3c00` | Version 0 dictionary exponent, from 128 KiB to 4 GiB |
+| `0x7c00` | Version 1 dictionary exponent N: base size is `131072L << N` bytes |
+| `0xf8000` | Version 1 fraction F: add `(base / 32) * F` bytes; format maximum 1 TiB |
+| `0x100000` | Version 1 compatibility flag: decode with the version 0 distance alphabet |
 
 RAR 7.22 can write version 0. `Rar7.solid.rar` exercises method 3 with a
-1 MiB window and solid continuation (see `Rar7Tests.cs`). `DictionarySizeLimits.Rar5`
-defaults to 64 MiB. Check each entry's low six bits. Version 1 uses an extended
-exponent (`0x7c00`), fraction (`0xf8000`) and optional version 0 decoder flag
-(`0x100000`); SharpCompress does not support these version 1 headers.
+1 MiB window and solid continuation (see `Rar7Tests.cs`).
 
-SharpCompress maps these to `FileHeader.CompressionAlgorithm`, `FileHeader.IsSolid`, `FileHeader.CompressionMethod`, and `FileHeader.WindowSize`.
+`FileHeader.ParseCompressionInfo` stores `CompressionVersion` separately from
+`CompressionAlgorithm` (50 for version 0 or compatibility, 51 for native).
+`UnpackV2017` selects 64 or 80 distance codes per entry. Preserve solid history
+across mode changes. `Rar7CompressionTests` covers both modes, mixed solid
+entries and a native split table using constructed archives verified by RAR 7.22.
+
+`WindowSize` stays wide through validation. `DictionarySizeLimits.Rar5` defaults
+to 64 MiB. `Rar5Window` uses 64-bit positions and allocates segments of up to
+1 MiB on demand. Matches, filters and output wrap at the exact declared size.
+Solid continuations must keep the same dictionary size. Stored entries bypass
+window allocation. Windows above 2 GiB require a 64-bit process. Opt in to
+the 4,224 MiB extraction tests with `SHARPCOMPRESS_RAR_LARGE=1`.
+See [UnRAR 7.3.3](https://www.rarlab.com/rar/unrarsrc-7.3.3.tar.gz)
+for `arcread.cpp`, `compress.hpp`, `unpack.cpp` and `unpack50.cpp`.
 
 RAR4 and older algorithm values are distinct. `RarEntry.IsRarV3` currently treats algorithm values `15`, `20`, `26`, `29`, and `36` as legacy RAR code paths.
 

@@ -24,7 +24,6 @@ internal sealed partial class Unpack : BitInput
 
         //UnpIO=DataIO;
         Window = null;
-        Fragmented = false;
         Suspended = false;
         UnpAllBuf = false;
         UnpSomeRead = false;
@@ -54,13 +53,13 @@ internal sealed partial class Unpack : BitInput
         }
 
         base.Dispose();
+        history?.Dispose();
         if (Window != null)
         {
             ArrayPool<byte>.Shared.Return(Window);
             Window = null;
         }
 
-        FragWindow.Reset();
         if (FilterSrcMemory.Length != 0)
         {
             ArrayPool<byte>.Shared.Return(FilterSrcMemory);
@@ -88,156 +87,69 @@ internal sealed partial class Unpack : BitInput
         disposed = true;
     }
 
-    private void Init(size_t WinSize, bool Solid)
+    private void InitLegacyWindow(long requestedSize, bool solid)
     {
-        // If 32-bit RAR unpacks an archive with 4 GB dictionary, the window size
-        // will be 0 because of size_t overflow. Let's issue the memory error.
-        if (WinSize == 0)
-        //ErrHandler.MemoryError();
+        if (requestedSize == 0)
         {
-            throw new InvalidFormatException(
-                "invalid window size (possibly due to a rar file with a 4GB being unpacked on a 32-bit platform)"
-            );
+            throw new InvalidFormatException("Invalid RAR window size.");
         }
 
-        // Minimum window size must be at least twice more than maximum possible
-        // size of filter block, which is 0x10000 in RAR now. If window size is
-        // smaller, we can have a block with never cleared flt->NextWindow flag
-        // in UnpWriteBuf(). Minimum window size 0x20000 would be enough, but let's
-        // use 0x40000 for extra safety and possible filter area size expansion.
-        const size_t MinAllocSize = 0x40000;
-        if (WinSize < MinAllocSize)
+        var allocationSize = Math.Max(requestedSize, 0x40000);
+        DictionarySizeLimits.Validate(allocationSize, DictionarySizeLimits.Rar4, "RAR4");
+
+        // Only legacy decoding still uses a single mask-wrapped array.
+        if ((requestedSize & (requestedSize - 1)) != 0 || allocationSize > int.MaxValue)
         {
-            WinSize = MinAllocSize;
+            throw new NotSupportedException($"Unsupported RAR window size: {requestedSize} bytes.");
         }
 
-        // Validate before renting or reusing a solid window. The RAR5 header can
-        // request a huge dictionary even when there are no compressed bytes.
-        DictionarySizeLimits.Validate(
-            WinSize,
-            fileHeader.IsRar5 ? DictionarySizeLimits.Rar5 : DictionarySizeLimits.Rar4,
-            fileHeader.IsRar5 ? "RAR5" : "RAR4"
-        );
-
-        if (WinSize <= MaxWinSize) // Use the already allocated window.
+        var WinSize = (size_t)allocationSize;
+        if (WinSize <= MaxWinSize)
         {
             return;
         }
 
-        if (WinSize > int.MaxValue)
-        {
-            throw new InvalidFormatException("RAR window exceeds the supported array size.");
-        }
-
-        // Archiving code guarantees that window size does not grow in the same
-        // solid stream. So if we are here, we are either creating a new window
-        // or increasing the size of non-solid window. So we could safely reject
-        // current window data without copying them to a new window, though being
-        // extra cautious, we still handle the solid window grow case below.
-        var Grow = Solid && (Window != null || Fragmented);
-
-        // We do not handle growth for existing fragmented window.
-        if (Grow && Fragmented)
-        //throw std::bad_alloc();
-        {
-            throw new InvalidFormatException("Grow && Fragmented");
-        }
-
-        byte[] NewWindow = null;
+        var replacement = RarBuffer.RentCleared((int)WinSize);
         try
         {
-            NewWindow = Fragmented ? null : RarBuffer.RentCleared((int)WinSize);
-
-            if (NewWindow == null)
+            if (solid && Window is not null)
             {
-                if (Grow || WinSize < 0x1000000)
+                for (size_t i = 1; i <= MaxWinSize; i++)
                 {
-                    // We do not support growth for new fragmented window.
-                    // Also exclude RAR4 and small dictionaries.
-                    //throw std::bad_alloc();
-                    throw new InvalidFormatException("Grow || WinSize<0x1000000");
-                }
-                else
-                {
-                    if (Window != null) // If allocated by preceding files.
-                    {
-                        //free(Window);
-                        ArrayPool<byte>.Shared.Return(Window);
-                        Window = null;
-                    }
-
-                    FragWindow.Init(WinSize);
-                    Fragmented = true;
+                    replacement[(UnpPtr - i) & (WinSize - 1)] = Window[(UnpPtr - i) & MaxWinMask];
                 }
             }
-
-            if (!Fragmented)
+            if (Window is not null)
             {
-                // If Window is not NULL, it means that window size has grown.
-                // In solid streams we need to copy data to a new window in such case.
-                // RAR archiving code does not allow it in solid streams now,
-                // but let's implement it anyway just in case we'll change it sometimes.
-                if (Grow)
-                {
-                    for (size_t I = 1; I <= MaxWinSize; I++)
-                    {
-                        NewWindow[(UnpPtr - I) & (WinSize - 1)] = Window[
-                            (UnpPtr - I) & (MaxWinSize - 1)
-                        ];
-                    }
-                }
-
-                if (Window != null)
-                {
-                    ArrayPool<byte>.Shared.Return(Window);
-                }
-
-                Window = NewWindow;
-                NewWindow = null;
+                ArrayPool<byte>.Shared.Return(Window);
             }
+            Window = replacement;
         }
-        finally
+        catch
         {
-            if (NewWindow != null)
-            {
-                ArrayPool<byte>.Shared.Return(NewWindow);
-            }
+            ArrayPool<byte>.Shared.Return(replacement);
+            throw;
         }
-
         MaxWinSize = WinSize;
         MaxWinMask = MaxWinSize - 1;
     }
 
     private void DoUnpack(uint Method, bool Solid)
     {
-        // Methods <50 will crash in Fragmented mode when accessing NULL Window.
-        // They cannot be called in such mode now, but we check it below anyway
-        // just for extra safety.
         switch (Method)
         {
             case 15: // rar 1.5 compression
-                if (!Fragmented)
-                {
-                    Unpack15(Solid);
-                }
-
+                Unpack15(Solid);
                 break;
             case 20: // rar 2.x compression
             case 26: // files larger than 2GB
-                if (!Fragmented)
-                {
-                    Unpack20(Solid);
-                }
-
+                Unpack20(Solid);
                 break;
             case 29: // rar 3.x compression
-                if (!Fragmented)
-                {
-                    throw new NotImplementedException();
-                }
-
-                break;
+                throw new NotImplementedException();
             case 50: // RAR 5.0 compression algorithm.
+            case 51: // RAR 7.0 extended distance alphabet.
+                distanceCodes = Method == 51 ? DCX : DC;
                 Unpack5(Solid);
                 break;
 #if !Rar2017_NOSTRICT
@@ -253,39 +165,25 @@ internal sealed partial class Unpack : BitInput
         CancellationToken cancellationToken = default
     )
     {
-        // Methods <50 will crash in Fragmented mode when accessing NULL Window.
-        // They cannot be called in such mode now, but we check it below anyway
-        // just for extra safety.
         switch (Method)
         {
 #if !RarV2017_SFX_MODULE
             case 15: // rar 1.5 compression
-                if (!Fragmented)
-                {
-                    await Unpack15Async(Solid, cancellationToken).ConfigureAwait(false);
-                }
-
+                await Unpack15Async(Solid, cancellationToken).ConfigureAwait(false);
                 break;
             case 20: // rar 2.x compression
             case 26: // files larger than 2GB
-                if (!Fragmented)
-                {
-                    await Unpack20Async(Solid, cancellationToken).ConfigureAwait(false);
-                }
-
+                await Unpack20Async(Solid, cancellationToken).ConfigureAwait(false);
                 break;
 #endif
 #if !RarV2017_RAR5ONLY
             case 29: // rar 3.x compression
-                if (!Fragmented)
-                {
-                    // TODO: Create Unpack29Async when ready
-                    throw new NotImplementedException();
-                }
-
-                break;
+                // TODO: Create Unpack29Async when ready
+                throw new NotImplementedException();
 #endif
             case 50: // RAR 5.0 compression algorithm.
+            case 51:
+                distanceCodes = Method == 51 ? DCX : DC;
                 // RAR 5.0 has full async support via UnpReadBufAsync and UnpWriteBuf
                 await Unpack5Async(Solid, cancellationToken).ConfigureAwait(false);
                 break;
@@ -307,7 +205,6 @@ internal sealed partial class Unpack : BitInput
             // Non-solid entries start with empty tables; solid entries inherit them.
             BlockTables.Reset();
             UnpPtr = WrPtr = 0;
-            WriteBorder = Math.Min(MaxWinSize, UNPACK_MAX_WRITE) & MaxWinMask;
         }
 
         // Filters never share several solid files, so we can safely reset them

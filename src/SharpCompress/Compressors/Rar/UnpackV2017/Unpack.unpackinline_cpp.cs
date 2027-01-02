@@ -4,14 +4,6 @@ namespace SharpCompress.Compressors.Rar.UnpackV2017;
 
 internal partial class Unpack
 {
-    private void InsertOldDist(uint Distance)
-    {
-        OldDist[3] = OldDist[2];
-        OldDist[2] = OldDist[1];
-        OldDist[1] = OldDist[0];
-        OldDist[0] = Distance;
-    }
-
     //#ifdef _MSC_VER
     //#define FAST_MEMCPY
     //#endif

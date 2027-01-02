@@ -1,14 +1,131 @@
 #nullable disable
 
 using System;
+using System.Threading;
+using System.Threading.Tasks;
+using SharpCompress.Common;
 using static SharpCompress.Compressors.Rar.UnpackV2017.PackDef;
 using static SharpCompress.Compressors.Rar.UnpackV2017.UnpackGlobal;
-using size_t = System.UInt32;
 
 namespace SharpCompress.Compressors.Rar.UnpackV2017;
 
 internal partial class Unpack
 {
+    private uint distanceCodes = DC;
+    private readonly long[] recentDistances = new long[4];
+    private Rar5Window history;
+    private long flushed;
+    private long writeBorder;
+
+    private void InitWindow5(long size, bool solid)
+    {
+        DictionarySizeLimits.Validate(Math.Max(size, 0x40000), DictionarySizeLimits.Rar5, "RAR5");
+        if (size > 1L << 31 && !Environment.Is64BitProcess)
+        {
+            throw new NotSupportedException(
+                "RAR dictionaries above 2 GiB require a 64-bit process."
+            );
+        }
+        // A solid block shares one dictionary, even when the distance alphabet
+        // changes. Never resize or discard initialized history on continuation.
+        if (solid && history is not null && history.Capacity != size)
+        {
+            throw new InvalidFormatException("RAR dictionary size changed within a solid block.");
+        }
+        if (history is null || history.Capacity != size)
+        {
+            history?.Dispose();
+            history = new Rar5Window(size);
+        }
+        if (!solid)
+        {
+            history.Reset();
+            Array.Clear(recentDistances, 0, recentDistances.Length);
+        }
+        flushed = history.Position;
+        writeBorder = flushed + UNPACK_MAX_WRITE;
+    }
+
+    private void DecodeMatch5(BitInput input, uint symbol)
+    {
+        uint length;
+        long distance;
+        if (symbol >= 262)
+        {
+            length = SlotToLength(input, symbol - 262);
+            distance = ReadDistance5(input);
+            if (distance > 0x100)
+            {
+                length++;
+            }
+            if (distance > 0x2000)
+            {
+                length++;
+            }
+            if (distance > 0x40000)
+            {
+                length++;
+            }
+            recentDistances[3] = recentDistances[2];
+            recentDistances[2] = recentDistances[1];
+            recentDistances[1] = recentDistances[0];
+            recentDistances[0] = distance;
+        }
+        else if (symbol == 257)
+        {
+            length = LastLength;
+            distance = recentDistances[0];
+        }
+        else
+        {
+            var index = symbol - 258;
+            distance = recentDistances[index];
+            for (var i = index; i > 0; i--)
+            {
+                recentDistances[i] = recentDistances[i - 1];
+            }
+            recentDistances[0] = distance;
+            length = SlotToLength(input, DecodeNumber(input, BlockTables.RD));
+        }
+
+        LastLength = length;
+        history.CopyMatch(distance, (int)length);
+    }
+
+    private long ReadDistance5(BitInput input)
+    {
+        var slot = DecodeNumber(input, BlockTables.DD);
+        if (slot < 4)
+        {
+            return slot + 1;
+        }
+        var bits = (int)(slot / 2) - 1;
+        var distance = 1L + ((2L | (slot & 1)) << bits);
+        if (distance > history.Capacity)
+        {
+            throw new InvalidFormatException("RAR match distance exceeds the window.");
+        }
+        if (bits >= 4)
+        {
+            // The top four slots have up to 34 raw bits before the low symbol.
+            var remaining = bits - 4;
+            while (remaining > 0)
+            {
+                var take = Math.Min(remaining, 32);
+                remaining -= take;
+                distance += (long)(input.getbits32() >> (32 - take)) << (remaining + 4);
+                input.addbits((uint)take);
+            }
+            distance += DecodeNumber(input, BlockTables.LDD);
+        }
+        else
+        {
+            distance += input.getbits32() >> (32 - bits);
+            input.addbits((uint)bits);
+        }
+        return distance;
+    }
+
     private void Unpack5(bool Solid)
     {
         FileExtracted = true;
@@ -32,8 +149,6 @@ internal partial class Unpack
 
         while (true)
         {
-            UnpPtr &= MaxWinMask;
-
             if (Inp.InAddr >= ReadBorder)
             {
                 var FileDone = false;
@@ -62,7 +177,7 @@ internal partial class Unpack
                 }
             }
 
-            if (((WriteBorder - UnpPtr) & MaxWinMask) < MAX_LZ_MATCH + 3 && WriteBorder != UnpPtr)
+            if (writeBorder - history.Position < MAX_LZ_MATCH + 3)
             {
                 // Still set from the write that ended the previous call. UnpWriteBuf writes nothing when a filter
                 // block that is not decoded completely yet starts at the write position: then go on decoding,
@@ -84,77 +199,7 @@ internal partial class Unpack
             var MainSlot = DecodeNumber(Inp, BlockTables.LD);
             if (MainSlot < 256)
             {
-                if (Fragmented)
-                {
-                    FragWindow[UnpPtr++] = (byte)MainSlot;
-                }
-                else
-                {
-                    Window[UnpPtr++] = (byte)MainSlot;
-                }
-
-                continue;
-            }
-            if (MainSlot >= 262)
-            {
-                var Length = SlotToLength(Inp, MainSlot - 262);
-
-                uint DBits,
-                    Distance = 1,
-                    DistSlot = DecodeNumber(Inp, BlockTables.DD);
-                if (DistSlot < 4)
-                {
-                    DBits = 0;
-                    Distance += DistSlot;
-                }
-                else
-                {
-                    DBits = (DistSlot / 2) - 1;
-                    Distance += (2 | (DistSlot & 1)) << (int)DBits;
-                }
-
-                if (DBits > 0)
-                {
-                    if (DBits >= 4)
-                    {
-                        if (DBits > 4)
-                        {
-                            Distance += ((Inp.getbits32() >> (int)(36 - DBits)) << 4);
-                            Inp.addbits(DBits - 4);
-                        }
-                        var LowDist = DecodeNumber(Inp, BlockTables.LDD);
-                        Distance += LowDist;
-                    }
-                    else
-                    {
-                        Distance += Inp.getbits32() >> (int)(32 - DBits);
-                        Inp.addbits(DBits);
-                    }
-                }
-
-                if (Distance > 0x100)
-                {
-                    Length++;
-                    if (Distance > 0x2000)
-                    {
-                        Length++;
-                        if (Distance > 0x40000)
-                        {
-                            Length++;
-                        }
-                    }
-                }
-
-                InsertOldDist(Distance);
-                LastLength = Length;
-                if (Fragmented)
-                {
-                    FragWindow.CopyString(Length, Distance, ref UnpPtr, MaxWinMask);
-                }
-                else
-                {
-                    CopyString(Length, Distance);
-                }
+                history.Put((byte)MainSlot);
 
                 continue;
             }
@@ -169,47 +214,7 @@ internal partial class Unpack
 
                 continue;
             }
-            if (MainSlot == 257)
-            {
-                if (LastLength != 0)
-                {
-                    if (Fragmented)
-                    {
-                        FragWindow.CopyString(LastLength, OldDist[0], ref UnpPtr, MaxWinMask);
-                    }
-                    else
-                    {
-                        CopyString(LastLength, OldDist[0]);
-                    }
-                }
-
-                continue;
-            }
-            if (MainSlot < 262)
-            {
-                var DistNum = MainSlot - 258;
-                var Distance = OldDist[DistNum];
-                for (var I = DistNum; I > 0; I--)
-                {
-                    OldDist[I] = OldDist[I - 1];
-                }
-
-                OldDist[0] = Distance;
-
-                var LengthSlot = DecodeNumber(Inp, BlockTables.RD);
-                var Length = SlotToLength(Inp, LengthSlot);
-                LastLength = Length;
-                if (Fragmented)
-                {
-                    FragWindow.CopyString(Length, Distance, ref UnpPtr, MaxWinMask);
-                }
-                else
-                {
-                    CopyString(Length, Distance);
-                }
-
-                continue;
-            }
+            DecodeMatch5(Inp, MainSlot);
         }
         UnpWriteBuf();
     }
@@ -257,23 +262,22 @@ internal partial class Unpack
         return true;
     }
 
-    private bool AddFilter(UnpackFilter Filter)
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    private async ValueTask<bool> AddFilterAsync(
+        UnpackFilter Filter,
+        CancellationToken cancellationToken
+    )
     {
         if (Filters.Count >= MAX_UNPACK_FILTERS)
         {
-            UnpWriteBuf(); // Write data, apply and flush filters.
+            await UnpWriteBufAsync(cancellationToken).ConfigureAwait(false);
             if (Filters.Count >= MAX_UNPACK_FILTERS)
             {
                 InitFilters(); // Still too many filters, prevent excessive memory use.
             }
         }
 
-        // If distance to filter start is that large that due to circular dictionary
-        // mode now it points to old not written yet data, then we set 'NextWindow'
-        // flag and process this filter only after processing that older data.
-        Filter.NextWindow = WrPtr != UnpPtr && ((WrPtr - UnpPtr) & MaxWinMask) <= Filter.BlockStart;
-
-        Filter.BlockStart = (Filter.BlockStart + UnpPtr) & MaxWinMask;
+        Filter.BlockStart = checked(Filter.BlockStart + history.Position);
         Filters.Add(Filter);
         return true;
     }
@@ -329,201 +333,6 @@ internal partial class Unpack
             ReadBorder = Math.Min(ReadBorder, BlockHeader.BlockStart + BlockHeader.BlockSize - 1);
         }
         return ReadCode != -1;
-    }
-
-    private void UnpWriteBuf()
-    {
-        var WrittenBorder = WrPtr;
-        var FullWriteSize = (UnpPtr - WrittenBorder) & MaxWinMask;
-        var WriteSizeLeft = FullWriteSize;
-        var NotAllFiltersProcessed = false;
-        //for (size_t I=0;I<Filters.Count;I++)
-        // sharpcompress: size_t -> int
-        for (var I = 0; I < Filters.Count; I++)
-        {
-            // Here we apply filters to data which we need to write.
-            // We always copy data to another memory block before processing.
-            // We cannot process them just in place in Window buffer, because
-            // these data can be used for future string matches, so we must
-            // preserve them in original form.
-
-            var flt = Filters[I];
-            if (flt.Type == FILTER_NONE)
-            {
-                continue;
-            }
-
-            if (flt.NextWindow)
-            {
-                // Here we skip filters which have block start in current data range
-                // due to address wrap around in circular dictionary, but actually
-                // belong to next dictionary block. If such filter start position
-                // is included to current write range, then we reset 'NextWindow' flag.
-                // In fact we can reset it even without such check, because current
-                // implementation seems to guarantee 'NextWindow' flag reset after
-                // buffer writing for all existing filters. But let's keep this check
-                // just in case. Compressor guarantees that distance between
-                // filter block start and filter storing position cannot exceed
-                // the dictionary size. So if we covered the filter block start with
-                // our write here, we can safely assume that filter is applicable
-                // to next block on no further wrap arounds is possible.
-                if (((flt.BlockStart - WrPtr) & MaxWinMask) <= FullWriteSize)
-                {
-                    flt.NextWindow = false;
-                }
-
-                continue;
-            }
-            var BlockStart = flt.BlockStart;
-            var BlockLength = flt.BlockLength;
-            if (((BlockStart - WrittenBorder) & MaxWinMask) < WriteSizeLeft)
-            {
-                if (WrittenBorder != BlockStart)
-                {
-                    UnpWriteArea(WrittenBorder, BlockStart);
-                    WrittenBorder = BlockStart;
-                    WriteSizeLeft = (UnpPtr - WrittenBorder) & MaxWinMask;
-                }
-                if (BlockLength <= WriteSizeLeft)
-                {
-                    if (BlockLength > 0) // We set it to 0 also for invalid filters.
-                    {
-                        var BlockEnd = (BlockStart + BlockLength) & MaxWinMask;
-
-                        //x FilterSrcMemory.Alloc(BlockLength);
-                        FilterSrcMemory = EnsureCapacity(
-                            FilterSrcMemory,
-                            checked((int)BlockLength)
-                        );
-                        var Mem = FilterSrcMemory;
-                        if (BlockStart < BlockEnd || BlockEnd == 0)
-                        {
-                            if (Fragmented)
-                            {
-                                FragWindow.CopyData(Mem, 0, BlockStart, BlockLength);
-                            }
-                            else
-                            //x memcpy(Mem,Window+BlockStart,BlockLength);
-                            {
-                                Buffer.BlockCopy(Window, (int)BlockStart, Mem, 0, (int)BlockLength);
-                            }
-                        }
-                        else
-                        {
-                            var FirstPartLength = MaxWinSize - BlockStart;
-                            if (Fragmented)
-                            {
-                                FragWindow.CopyData(Mem, 0, BlockStart, FirstPartLength);
-                                FragWindow.CopyData(Mem, FirstPartLength, 0, BlockEnd);
-                            }
-                            else
-                            {
-                                //x memcpy(Mem,Window+BlockStart,FirstPartLength);
-                                Buffer.BlockCopy(
-                                    Window,
-                                    (int)BlockStart,
-                                    Mem,
-                                    0,
-                                    (int)FirstPartLength
-                                );
-                                //x memcpy(Mem+FirstPartLength,Window,BlockEnd);
-                                Buffer.BlockCopy(
-                                    Window,
-                                    0,
-                                    Mem,
-                                    (int)FirstPartLength,
-                                    (int)BlockEnd
-                                );
-                            }
-                        }
-
-                        var OutMem = ApplyFilter(Mem, BlockLength, flt);
-
-                        Filters[I].Type = FILTER_NONE;
-
-                        if (OutMem != null)
-                        {
-                            UnpIO_UnpWrite(OutMem, 0, BlockLength);
-                        }
-
-                        UnpSomeRead = true;
-                        WrittenFileSize += BlockLength;
-                        WrittenBorder = BlockEnd;
-                        WriteSizeLeft = (UnpPtr - WrittenBorder) & MaxWinMask;
-                    }
-                }
-                else
-                {
-                    // Current filter intersects the window write border, so we adjust
-                    // the window border to process this filter next time, not now.
-                    WrPtr = WrittenBorder;
-
-                    // Since Filter start position can only increase, we quit processing
-                    // all following filters for this data block and reset 'NextWindow'
-                    // flag for them.
-                    //for (size_t J=I;J<Filters.Count;J++)
-                    // sharpcompress: size_t -> int
-                    for (var J = I; J < Filters.Count; J++)
-                    {
-                        var _flt = Filters[J];
-                        if (_flt.Type != FILTER_NONE)
-                        {
-                            _flt.NextWindow = false;
-                        }
-                    }
-
-                    // Do not write data left after current filter now.
-                    NotAllFiltersProcessed = true;
-                    break;
-                }
-            }
-        }
-
-        // Remove processed filters from queue.
-        // sharpcompress: size_t -> int
-        var EmptyCount = 0;
-        // sharpcompress: size_t -> int
-        for (var I = 0; I < Filters.Count; I++)
-        {
-            if (EmptyCount > 0)
-            {
-                Filters[I - EmptyCount] = Filters[I];
-            }
-
-            if (Filters[I].Type == FILTER_NONE)
-            {
-                ReturnFilter(Filters[I]);
-                EmptyCount++;
-            }
-        }
-        if (EmptyCount > 0)
-        //Filters.Alloc(Filters.Count-EmptyCount);
-        {
-            Filters.RemoveRange(Filters.Count - EmptyCount, EmptyCount);
-        }
-
-        if (!NotAllFiltersProcessed) // Only if all filters are processed.
-        {
-            // Write data left after last filter.
-            UnpWriteArea(WrittenBorder, UnpPtr);
-            WrPtr = UnpPtr;
-        }
-
-        // We prefer to write data in blocks not exceeding UNPACK_MAX_WRITE
-        // instead of potentially huge MaxWinSize blocks. It also allows us
-        // to keep the size of Filters array reasonable.
-        WriteBorder = (UnpPtr + Math.Min(MaxWinSize, UNPACK_MAX_WRITE)) & MaxWinMask;
-
-        // Choose the nearest among WriteBorder and WrPtr actual written border.
-        // If border is equal to UnpPtr, it means that we have MaxWinSize data ahead.
-        if (
-            WriteBorder == UnpPtr
-            || WrPtr != UnpPtr
-                && ((WrPtr - UnpPtr) & MaxWinMask) < ((WriteBorder - UnpPtr) & MaxWinMask)
-        )
-        {
-            WriteBorder = WrPtr;
-        }
     }
 
     private byte[] ApplyFilter(byte[] __d, uint DataSize, UnpackFilter Flt)
@@ -589,60 +398,6 @@ internal partial class Unpack
             }
         }
         return null;
-    }
-
-    private void UnpWriteArea(size_t StartPtr, size_t EndPtr)
-    {
-        if (EndPtr != StartPtr)
-        {
-            UnpSomeRead = true;
-        }
-
-        if (EndPtr < StartPtr)
-        {
-            UnpAllBuf = true;
-        }
-
-        if (Fragmented)
-        {
-            var SizeToWrite = (EndPtr - StartPtr) & MaxWinMask;
-            while (SizeToWrite > 0)
-            {
-                var BlockSize = FragWindow.GetBlockSize(StartPtr, SizeToWrite);
-                //UnpWriteData(&FragWindow[StartPtr],BlockSize);
-                FragWindow.GetBuffer(StartPtr, out var __buffer, out var __offset);
-                UnpWriteData(__buffer, __offset, BlockSize);
-                SizeToWrite -= BlockSize;
-                StartPtr = (StartPtr + BlockSize) & MaxWinMask;
-            }
-        }
-        else if (EndPtr < StartPtr)
-        {
-            UnpWriteData(Window, StartPtr, MaxWinSize - StartPtr);
-            UnpWriteData(Window, 0, EndPtr);
-        }
-        else
-        {
-            UnpWriteData(Window, StartPtr, EndPtr - StartPtr);
-        }
-    }
-
-    private void UnpWriteData(byte[] Data, size_t offset, size_t Size)
-    {
-        if (WrittenFileSize >= DestUnpSize)
-        {
-            return;
-        }
-
-        var WriteSize = Size;
-        var LeftToWrite = DestUnpSize - WrittenFileSize;
-        if (WriteSize > LeftToWrite)
-        {
-            WriteSize = (size_t)LeftToWrite;
-        }
-
-        UnpIO_UnpWrite(Data, offset, WriteSize);
-        WrittenFileSize += Size;
     }
 
     private void UnpInitData50(bool Solid)
@@ -752,8 +507,8 @@ internal partial class Unpack
 
         MakeDecodeTables(BitLength, 0, BlockTables.BD, BC);
 
-        Span<byte> Table = stackalloc byte[checked((int)HUFF_TABLE_SIZE)];
-        const int TableSize = checked((int)HUFF_TABLE_SIZE);
+        Span<byte> Table = stackalloc byte[(int)MAX_HUFF_TABLE_SIZE];
+        var TableSize = (int)(NC + distanceCodes + LDC + RC);
         for (int I = 0; I < TableSize; )
         {
             if (!Inp.ExternalBuffer && Inp.InAddr > ReadTop - 5)
@@ -820,17 +575,27 @@ internal partial class Unpack
                 }
             }
         }
-        TablesRead5 = true;
-        if (!Inp.ExternalBuffer && Inp.InAddr > ReadTop)
-        {
-            return false;
-        }
-
-        MakeDecodeTables(Table, 0, BlockTables.LD, NC);
-        MakeDecodeTables(Table, (int)NC, BlockTables.DD, DC);
-        MakeDecodeTables(Table, (int)(NC + DC), BlockTables.LDD, LDC);
-        MakeDecodeTables(Table, (int)(NC + DC + LDC), BlockTables.RD, RC);
+        BuildTables5(Inp, Table);
         return true;
+    }
+
+    private void BuildTables5(BitInput input, Span<byte> table)
+    {
+        var consumed = (input.InAddr - BlockHeader.BlockStart) * 8 + input.InBit;
+        var blockBits = (BlockHeader.BlockSize - 1) * 8 + BlockHeader.BlockBitSize;
+        if (
+            consumed > blockBits
+            || (!input.ExternalBuffer && input.InAddr * 8 + input.InBit > ReadTop * 8)
+        )
+        {
+            throw new InvalidFormatException("Truncated RAR Huffman table.");
+        }
+        var codes = distanceCodes;
+        MakeDecodeTables(table, 0, BlockTables.LD, NC);
+        MakeDecodeTables(table, (int)NC, BlockTables.DD, codes);
+        MakeDecodeTables(table, (int)(NC + codes), BlockTables.LDD, LDC);
+        MakeDecodeTables(table, (int)(NC + codes + LDC), BlockTables.RD, RC);
+        TablesRead5 = true;
     }
 
     private UnpackFilter RentFilter()
@@ -852,7 +617,6 @@ internal partial class Unpack
         filter.BlockStart = 0;
         filter.BlockLength = 0;
         filter.Channels = 0;
-        filter.NextWindow = false;
         FilterPool.Add(filter);
     }
 

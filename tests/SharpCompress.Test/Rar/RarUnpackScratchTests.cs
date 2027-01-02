@@ -142,7 +142,16 @@ public class RarUnpackScratchTests : TestBase
         var bitLengths = ArrayPool<byte>.Shared.Rent((int)PackDef.BC);
         bitLengths.AsSpan().Fill(0xCC);
         GetField("tableReadBitLengths").SetValue(unpack, bitLengths);
-        GetField("BlockHeader").SetValue(unpack, new UnpackBlockHeader { TablePresent = true });
+        GetField("BlockHeader")
+            .SetValue(
+                unpack,
+                new UnpackBlockHeader
+                {
+                    TablePresent = true,
+                    BlockSize = 4096,
+                    BlockBitSize = 8,
+                }
+            );
         using var input = new BitInput(false) { ExternalBuffer = true, InBuf = new byte[4096] };
         // Two runs of 17 zeros exceed the 20-symbol alphabet, but not the rented array.
         input.InBuf[0] = 0xFF;

@@ -73,13 +73,9 @@ internal partial class FileHeader
         }
 
         var compressionInfo = await reader
-            .ReadRarVIntUInt16Async(cancellationToken: cancellationToken)
+            .ReadRarVIntUInt32Async(cancellationToken: cancellationToken)
             .ConfigureAwait(false);
-
-        CompressionAlgorithm = (byte)((compressionInfo & 0x3f) + 50);
-        IsSolid = (compressionInfo & 0x40) == 0x40;
-        CompressionMethod = (byte)((compressionInfo >> 7) & 0x7);
-        WindowSize = IsDirectory ? 0 : ((size_t)0x20000) << ((compressionInfo >> 10) & 0xf);
+        ParseCompressionInfo(compressionInfo);
 
         IsUnixHost =
             (
