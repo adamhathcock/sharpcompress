@@ -202,7 +202,7 @@ If `LeaveStreamOpen` is `true`, `TarWriter` wraps the destination in a non-dispo
 
 ### File Writing
 
-`TarWriter.Write` and `WriteAsync` write a tar header followed by file contents, then pad the payload to the next 512-byte boundary.
+`TarWriter.Write` and `WriteAsync` write a tar header followed by file contents, then pad the payload to the next 512-byte boundary. Regular files get the POSIX type flag `0`, not the obsolete NUL of V7 archives.
 
 Direct writes start at the current source position. A `null` or omitted `size`
 uses `source.Length`, including any bytes already read. Rewind to write the

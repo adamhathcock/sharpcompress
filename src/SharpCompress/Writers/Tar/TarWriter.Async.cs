@@ -127,7 +127,7 @@ public partial class TarWriter
         header.Name = NormalizeFilename(filename);
         header.Size = realSize;
         header.Metadata = metadata;
-        SetLink(header, link);
+        SetEntryType(header, link);
         await header
             .WriteAsync(OutputStream.NotNull(), HeaderBuffer, cancellationToken)
             .ConfigureAwait(false);

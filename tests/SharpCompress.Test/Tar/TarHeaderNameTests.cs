@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SharpCompress.Archives.Tar;
 using SharpCompress.Common;
+using SharpCompress.Common.Tar.Headers;
 using SharpCompress.Readers;
 using SharpCompress.Readers.Tar;
 using SharpCompress.Test.Mocks;
@@ -55,6 +56,52 @@ public class TarHeaderNameTests
             keys.Add(entry.Key);
         }
         Assert.Equal(NamesWithSpaces, keys);
+    }
+
+    [Theory]
+    [InlineData(TarHeaderWriteFormat.GNU_TAR_LONG_LINK, false)]
+    [InlineData(TarHeaderWriteFormat.GNU_TAR_LONG_LINK, true)]
+    [InlineData(TarHeaderWriteFormat.USTAR, false)]
+    [InlineData(TarHeaderWriteFormat.USTAR, true)]
+    public async Task Regular_Files_Use_The_Posix_Type(TarHeaderWriteFormat format, bool useAsync)
+    {
+        // The shortened GNU name ends with the slash, like the name of a V7 directory.
+        var longName = new string('d', 93) + "/file.txt";
+        using var saved = new MemoryStream();
+        var options = new TarWriterOptions(CompressionType.None, true)
+        {
+            HeaderFormat = format,
+            ArchiveEncoding = new ArchiveEncoding { Default = Encoding.UTF8 },
+        };
+        using (var writer = new TarWriter(saved, options))
+        {
+            foreach (var name in new[] { "file.txt", longName })
+            {
+                var content = new MemoryStream(Encoding.ASCII.GetBytes("x"));
+                if (useAsync)
+                {
+                    await writer.WriteAsync(name, content, Modified, CancellationToken.None);
+                }
+                else
+                {
+                    writer.Write(name, content, Modified);
+                }
+            }
+        }
+
+        var data = saved.ToArray();
+        // A header and a block of content, then two blocks with the GNU long name.
+        var second = format == TarHeaderWriteFormat.GNU_TAR_LONG_LINK ? 4 * 512 : 2 * 512;
+        Assert.Equal((byte)'0', data[156]);
+        Assert.Equal((byte)'0', data[second + 156]);
+        if (format == TarHeaderWriteFormat.GNU_TAR_LONG_LINK)
+        {
+            Assert.Equal((byte)'/', data[second + 93]);
+            Assert.Equal(0, data[second + 94]);
+        }
+
+        saved.Position = 0;
+        Assert.Equal(new[] { "file.txt", longName }, await ReadKeys(saved, useAsync));
     }
 
     [Theory]
